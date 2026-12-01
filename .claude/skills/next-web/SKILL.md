@@ -22,9 +22,9 @@ Import with `@/…` inside the web app and `@atp/shared` for schemas. One compon
 
 ## Secrets
 
-- The only environment values the web reads are public by design: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`. Next.js inlines every `NEXT_PUBLIC_*` into the browser bundle.
+- The only environment values the web reads are public by design: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_MAP_STYLE_URL`. Next.js inlines every `NEXT_PUBLIC_*` into the browser bundle.
 - Never a model key, `DATABASE_URL` or the Supabase `service_role` key in `apps/web`, under any name, server-side code included. A new env var is added to `apps/web/.env.example` with an empty value and a comment.
-- The web talks to **our api and Supabase Auth only**. Weather, the LLM, anything with a key is called by the backend.
+- The web talks to **our api and Supabase Auth only**. Weather, the LLM, anything with a key is called by the backend. One exception: map tiles and styles (OpenFreeMap by default, `NEXT_PUBLIC_MAP_STYLE_URL`) are fetched by the browser directly, because they need no key; the map lives in `src/components/PlacesMap.tsx`.
 
 ## Server and client components
 
