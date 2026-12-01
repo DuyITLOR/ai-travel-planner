@@ -6,7 +6,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "dev": "pnpm -r --parallel --filter \"./apps/*\" dev",
     "dev:web": "pnpm --filter @atp/web dev",
     "dev:api": "pnpm --filter @atp/api dev",
     "board": "node docs/board-server.mjs",

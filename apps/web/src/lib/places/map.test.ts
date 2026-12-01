@@ -1,30 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { layoutPoints } from './map';
+import { focusBounds } from './map';
 
-describe('layoutPoints', () => {
-  it('một điểm nằm giữa', () => {
-    expect(layoutPoints([{ lat: 10.7, lon: 106.7 }])).toEqual([{ x: 0.5, y: 0.5, outside: false }]);
+describe('focusBounds', () => {
+  it('không có điểm thì null', () => {
+    expect(focusBounds([])).toBeNull();
   });
 
-  it('bắc ở trên, đông ở phải', () => {
-    const [sw, ne] = layoutPoints([
-      { lat: 10.7, lon: 106.6 },
+  it('một điểm thì khung nhỏ quanh điểm đó', () => {
+    const bounds = focusBounds([{ lat: 10.7, lon: 106.7 }]);
+    expect(bounds).not.toBeNull();
+    const [[minLon, minLat], [maxLon, maxLat]] = bounds ?? [
+      [0, 0],
+      [0, 0],
+    ];
+    expect(minLon).toBeLessThan(106.7);
+    expect(maxLon).toBeGreaterThan(106.7);
+    expect(minLat).toBeLessThan(10.7);
+    expect(maxLat).toBeGreaterThan(10.7);
+    expect(maxLon - minLon).toBeLessThan(0.05);
+    expect(maxLat - minLat).toBeLessThan(0.05);
+  });
+
+  it('hai điểm thì đúng góc tây nam và đông bắc', () => {
+    const bounds = focusBounds([
       { lat: 10.8, lon: 106.8 },
+      { lat: 10.7, lon: 106.6 },
     ]);
-    expect(sw).toMatchObject({ x: 0, y: 1, outside: false });
-    expect(ne).toMatchObject({ x: 1, y: 0, outside: false });
+    expect(bounds?.[0][0]).toBeCloseTo(106.6, 9);
+    expect(bounds?.[0][1]).toBeCloseTo(10.7, 9);
+    expect(bounds?.[1][0]).toBeCloseTo(106.8, 9);
+    expect(bounds?.[1][1]).toBeCloseTo(10.8, 9);
   });
 
-  it('điểm ở xa bị kẹp vào mép, phần còn lại không bị dồn cục', () => {
+  it('điểm ở xa không kéo khung, vùng trung tâm vẫn nằm trọn trong khung', () => {
     const center = Array.from({ length: 20 }, (_, i) => ({
       lat: 10.77 + (i % 5) * 0.005,
       lon: 106.69 + Math.floor(i / 5) * 0.005,
     }));
     const cuChi = { lat: 11.06, lon: 106.46 };
-    const pos = layoutPoints([...center, cuChi]);
-    const far = pos[pos.length - 1];
-    expect(far).toMatchObject({ x: 0, y: 0, outside: true });
-    const xs = pos.slice(0, -1).map((p) => p.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.5);
+    const bounds = focusBounds([...center, cuChi]);
+    expect(bounds).not.toBeNull();
+    const [[minLon, minLat], [maxLon, maxLat]] = bounds ?? [
+      [0, 0],
+      [0, 0],
+    ];
+    const inside = (p: { lat: number; lon: number }) =>
+      p.lon >= minLon && p.lon <= maxLon && p.lat >= minLat && p.lat <= maxLat;
+    expect(center.every(inside)).toBe(true);
+    expect(inside(cuChi)).toBe(false);
   });
 });

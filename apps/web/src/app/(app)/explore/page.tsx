@@ -1,17 +1,15 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
-import { CategoryIcon } from '../CategoryIcon';
-import { PlaceMap } from './PlaceMap';
+import { ExploreResults, type ExploreRow } from './ExploreResults';
+import { SearchBox, type SearchPlace } from './SearchBox';
+import { ViewToggle } from './ViewToggle';
 
 export const metadata: Metadata = { title: 'Khám phá · AI Travel Planner' };
-
-const PAGE = 20;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -28,57 +26,50 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   }
 
   const filters = parseFilters(params);
-  const limit = Math.min(Math.max(Number(params.limit) || PAGE, PAGE), 150);
   const now = saigonNow();
 
   const all = await listPlaces();
-  const results = filterPlaces(all, filters, now);
-  const shown = results.slice(0, limit);
+  // Từ khoá `q` được lọc ở client (ExploreResults) để gõ tới đâu lọc tới đó.
+  const results = filterPlaces(all, { ...filters, q: '' }, now);
   const districts = districtOptions(all.map((p) => p.district));
   const hasFilters =
     filters.q || filters.category || filters.district || filters.priceLevel || filters.openNow;
+  const view = params.view === 'map' ? 'map' : 'list';
+  // Khung bản đồ chỉ khớp lại khi bộ lọc đổi; ExploreResults ghép thêm từ khoá.
+  const fitKey = JSON.stringify({ ...filters, q: '' });
+  const rows: ExploreRow[] = results.map((p) => {
+    const status = openStatus(p.opening_hours, now);
+    return {
+      id: p.id,
+      name: p.name,
+      nameEn: p.name_en,
+      category: p.category,
+      categoryLabel: CATEGORY_LABEL[p.category],
+      district: p.district,
+      setting: p.indoor_outdoor === 'indoor' ? 'trong nhà' : 'ngoài trời',
+      lat: p.lat,
+      lon: p.lon,
+      open: status.open,
+      openLabel: openLabel(status),
+      priceLabel: priceLabel(p),
+    };
+  });
 
-  const moreHref = () => {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) {
-      if (typeof v === 'string' && k !== 'limit') qs.set(k, v);
-    }
-    qs.set('limit', String(limit + PAGE));
-    return `/explore?${qs.toString()}`;
-  };
+  const searchPlaces: SearchPlace[] = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    nameEn: r.nameEn,
+    category: r.category,
+    categoryLabel: r.categoryLabel,
+    district: r.district,
+  }));
 
   return (
     <main className={styles.main}>
       <h1 className={styles.title}>Khám phá Sài Gòn</h1>
 
       <form method="get" action="/explore" className={styles.filters} role="search">
-        <div className={styles.search}>
-          <label htmlFor="explore-q" className={styles.sr}>
-            Tìm địa điểm
-          </label>
-          <svg
-            aria-hidden="true"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#475467"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            id="explore-q"
-            name="q"
-            type="search"
-            defaultValue={filters.q}
-            placeholder="Tìm quán ăn, bảo tàng, cà phê…"
-            className={styles.searchInput}
-          />
-        </div>
+        <SearchBox places={searchPlaces} />
 
         <label className={styles.toggle}>
           <input type="checkbox" name="open" value="1" defaultChecked={filters.openNow} />
@@ -139,66 +130,24 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
         <button type="submit" className={styles.primaryButton}>
           Lọc
         </button>
+        <input type="hidden" name="view" value={view} />
         {hasFilters && (
-          <Link href="/explore" className={styles.ghostButton}>
+          // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
+          // điều hướng mềm giữ nguyên giá trị cũ trong ô.
+          <a href={`/explore?view=${view}`} className={styles.ghostButton}>
             Xoá lọc
-          </Link>
+          </a>
         )}
       </form>
 
-      <div className={styles.split}>
-        <section aria-label="Kết quả" className={styles.list}>
-          <span className={styles.count} aria-live="polite">
-            <strong>{results.length} điểm</strong>
-            {filters.openNow ? ' đang mở lúc này' : ` trên tổng ${all.length}`}
-            {results.length > 0 && ' · số trên sơ đồ khớp với danh sách'}
-          </span>
+      <ViewToggle view={view} />
 
-          {results.length === 0 ? (
-            <p className={styles.empty}>Không có điểm nào khớp bộ lọc. Thử bỏ bớt điều kiện.</p>
-          ) : (
-            <ol className={styles.list}>
-              {shown.map((p, i) => {
-                const status = openStatus(p.opening_hours, now);
-                return (
-                  <li key={p.id}>
-                    <Link href={`/places/${p.id}`} className={styles.card}>
-                      <span className={styles.pinNumber} aria-hidden="true">
-                        {i + 1}
-                      </span>
-                      <span className={styles.thumb}>
-                        <CategoryIcon category={p.category} size={28} />
-                      </span>
-                      <span className={styles.cardBody}>
-                        <span className={styles.cardName}>{p.name}</span>
-                        <span className={styles.cardMeta}>
-                          {CATEGORY_LABEL[p.category]} · {p.district} ·{' '}
-                          {p.indoor_outdoor === 'indoor' ? 'trong nhà' : 'ngoài trời'}
-                        </span>
-                        <span className={styles.row}>
-                          <span
-                            className={`${styles.badge} ${status.open ? '' : styles.badgeClosed}`}
-                          >
-                            {openLabel(status)}
-                          </span>
-                          <span className={styles.price}>{priceLabel(p)}</span>
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-
-          {results.length > shown.length && (
-            <Link href={moreHref()} className={styles.ghostButton} scroll={false}>
-              Xem thêm {Math.min(PAGE, results.length - shown.length)} điểm
-            </Link>
-          )}
-        </section>
-
-        <PlaceMap places={shown} />
+      <div className={`${styles.split} ${view === 'map' ? styles.showMap : styles.showList}`}>
+        <ExploreResults
+          rows={rows}
+          fitKey={fitKey}
+          scopeNote={filters.openNow ? 'đang mở lúc này' : `trên tổng ${all.length}`}
+        />
       </div>
     </main>
   );

@@ -6,6 +6,7 @@ import { dayLabel, openLabel, openStatus, saigonNow, slotsLabel } from '@/lib/pl
 import { getPlace, nearbyPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
 import { CategoryIcon } from '../../CategoryIcon';
 
@@ -192,10 +193,13 @@ export default async function PlacePage({ params }: { params: Params }) {
 
           <div className={styles.panel}>
             <h2 className={styles.h3}>Vị trí</h2>
-            <div className={styles.miniMap}>
-              <span className={styles.miniPin} />
-              <span className={styles.mapNote}>© OpenStreetMap</span>
-            </div>
+            <PlacesMap
+              points={[{ id: place.id, name: place.name, lat: place.lat, lon: place.lon }]}
+              ariaLabel={`Bản đồ vị trí ${place.name}`}
+              className={styles.miniMap}
+              compact
+            />
+            <span className={styles.small}>Bản đồ © OpenStreetMap · OpenFreeMap</span>
             <span className={styles.small}>{place.address}</span>
             {place.coord_precision === 'street' && (
               <span className={styles.small}>Toạ độ chỉ chính xác tới tên đường.</span>

@@ -1,0 +1,97 @@
+/* Bản đồ dùng chung, theo artboard 04 · Khám phá và 05 · Chi tiết địa điểm. */
+.frame {
+  --pin: var(--brand, #0e7c66);
+  --pin-hover: var(--brand-dark, #0a5c4c);
+  --pin-ring: #ffffff;
+  /* Ghim đang được tô sáng (rê dòng trong danh sách): khác hẳn màu ghim thường. */
+  --pin-active: var(--accent, #e0592a);
+  /* Tên điểm cạnh ghim khi zoom gần. */
+  --pin-label: var(--ink, #101828);
+  --pin-shadow: rgba(16, 24, 40, 0.25);
+  --frame-bg: var(--map, #e6ecef);
+  --note-bg: rgba(255, 255, 255, 0.92);
+  --note-ink: var(--ink-muted, #475467);
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--frame-bg);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.note,
+.error {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* Popup tóm tắt khi bấm ghim. `:global` vì khung popup do MapLibre tạo. */
+.popup :global(.maplibregl-popup-content) {
+  padding: 14px 16px;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px var(--pin-shadow, rgba(16, 24, 40, 0.25));
+  font: inherit;
+}
+
+.popup :global(.maplibregl-popup-close-button) {
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+  border-radius: 8px;
+}
+
+.popupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 20px;
+}
+
+.popupTitle {
+  color: var(--ink, #101828);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.popupMeta {
+  color: var(--ink-muted, #475467);
+  font-size: 13px;
+}
+
+.popup a.popupLink {
+  /* `a.` để thắng `.shell a` của layout, vốn tô màu mọi link. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--brand, #0e7c66);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.popup a.popupLink:hover,
+.popup a.popupLink:focus-visible {
+  color: #ffffff;
+  background: var(--brand-dark, #0a5c4c);
+}

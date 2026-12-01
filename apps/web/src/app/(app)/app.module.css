@@ -190,6 +190,108 @@
   color: var(--ink);
 }
 
+/* Ô tìm có nút xoá và danh sách gợi ý nổi bên dưới (trên cả bản đồ). */
+.search .searchInputClearable {
+  padding-right: 48px;
+}
+
+.search .searchClear {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.search .searchClear:hover {
+  color: var(--ink);
+}
+
+.search .searchClear:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.search .searchClear svg,
+.search .suggestion svg {
+  position: static;
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface, #ffffff);
+  box-shadow: 0 12px 32px var(--shadow-pop, rgba(16, 24, 40, 0.16));
+  list-style: none;
+}
+
+.suggestions[hidden] {
+  display: none;
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.suggestion:hover,
+.suggestionActive {
+  background: var(--panel);
+}
+
+.suggestionIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.suggestionBody {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.suggestionName {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestionMeta {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
 .select {
   height: 44px;
   padding: 0 12px;
@@ -247,6 +349,38 @@
 }
 
 /* ---------- Danh sách + bản đồ ---------- */
+.viewToggle {
+  display: none;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.viewOption {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border-radius: 10px;
+  color: var(--ink) !important;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.viewOption[aria-current='true'] {
+  background: #ffffff;
+  color: var(--brand-dark) !important;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
+}
+
+.viewOption:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
 .split {
   display: flex;
   flex-wrap: wrap;
@@ -286,23 +420,10 @@
   text-decoration: none;
 }
 
-.card:hover {
+.card:hover,
+.cardActive {
   border-color: var(--line);
   background: var(--panel);
-}
-
-.pinNumber {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  background: var(--brand);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
 }
 
 .thumb {
@@ -389,47 +510,6 @@
   border-radius: 20px;
   background: var(--map);
   overflow: hidden;
-}
-
-.mapPin {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  background: var(--brand);
-  border: 3px solid #ffffff;
-  color: #ffffff !important;
-  font-size: 12px;
-  font-weight: 700;
-  text-decoration: none;
-  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.25);
-}
-
-.mapPinFar {
-  border-style: dashed;
-  background: var(--ink-muted);
-}
-
-.mapPin:hover,
-.mapPin:focus-visible {
-  z-index: 2;
-  background: var(--brand-dark);
-  outline: 2px solid var(--ink);
-}
-
-.mapNote {
-  position: absolute;
-  right: 12px;
-  bottom: 10px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.9);
-  font-size: 11px;
-  color: var(--ink-muted);
 }
 
 /* ---------- Chi tiết ---------- */
@@ -616,19 +696,6 @@
   overflow: hidden;
 }
 
-.miniPin {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--brand);
-  border: 4px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.25);
-}
-
 .nearby {
   display: flex;
   flex-direction: column;
@@ -702,6 +769,13 @@
     top: 0;
     height: 360px;
     order: -1;
+  }
+  .viewToggle {
+    display: flex;
+  }
+  .showList > .map,
+  .showMap > .list {
+    display: none;
   }
   .h1 {
     font-size: 26px;

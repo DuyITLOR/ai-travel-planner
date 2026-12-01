@@ -4,7 +4,7 @@
   "private": true,
   "description": "Rust (Axum) — file này chỉ để pnpm gọi cargo từ root.",
   "scripts": {
-    "dev": "cargo run",
+    "dev": "cargo run --bin atp-api",
     "build": "cargo build --release --locked",
     "typecheck": "cargo check --all-targets --locked",
     "lint": "cargo clippy --all-targets --locked -- -D warnings",
