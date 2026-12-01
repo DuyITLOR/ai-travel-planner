@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useActionState } from 'react';
 import { useFormStatus } from 'react-dom';
-import { PASSWORD_MIN_LENGTH } from '@atp/shared';
+import { DISPLAY_NAME_MAX, PASSWORD_MIN_LENGTH } from '@atp/shared';
 import { SIGN_IN_PATH, SIGN_UP_PATH } from '@/lib/auth/routes';
 import {
   type AuthFormState,
@@ -78,6 +78,30 @@ export function AuthForm({
 
       <form action={formAction} className={styles.form} noValidate>
         <input type="hidden" name="next" value={next} />
+        {mode === 'sign-up' && (
+          <div className={styles.field}>
+            <label htmlFor="auth-name" className={styles.label}>
+              Tên hiển thị <span className={styles.optional}>(không bắt buộc)</span>
+            </label>
+            <input
+              id="auth-name"
+              name="displayName"
+              autoComplete="nickname"
+              maxLength={DISPLAY_NAME_MAX}
+              placeholder="Mọi người sẽ thấy tên này trên bài đăng"
+              defaultValue={state.displayName}
+              key={`name-${state.displayName ?? ''}`}
+              aria-invalid={fe.displayName ? true : undefined}
+              aria-describedby={fe.displayName ? 'auth-name-error' : undefined}
+              className={styles.input}
+            />
+            {fe.displayName && (
+              <p id="auth-name-error" className={styles.fieldError}>
+                {fe.displayName}
+              </p>
+            )}
+          </div>
+        )}
         <div className={styles.field}>
           <label htmlFor="auth-email" className={styles.label}>
             Email

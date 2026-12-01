@@ -1,0 +1,705 @@
+/* Bảng tin kiểu feed ảnh: một cột hẹp, không thẻ, ngăn bài bằng đường kẻ, bo góc nhỏ.
+   Dùng biến màu của .shell trong app.module.css. */
+.page {
+  flex: 1;
+  background: #ffffff;
+}
+
+.layout {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  display: grid;
+  /* Lọc | bảng tin | địa điểm được nhắc. */
+  grid-template-columns: 200px minmax(0, 470px) 300px;
+  justify-content: center;
+  align-items: start;
+  gap: 56px;
+  padding: 24px 16px 48px;
+}
+
+/* ---------- Cột trái: lọc ---------- */
+.filters {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filters .title {
+  margin: 0 0 12px 12px;
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--ink) !important;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.filter:hover {
+  background: var(--panel);
+}
+
+.filter[aria-current='page'] {
+  font-weight: 700;
+}
+
+.filter:focus-visible,
+.placeItem:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ---------- Cột phải: địa điểm được nhắc ---------- */
+.suggest {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.suggestTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.placeList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.placeItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-radius: 8px;
+  color: var(--ink) !important;
+  text-decoration: none;
+}
+
+.placeItem:hover .name {
+  text-decoration: underline;
+}
+
+.placeIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.placeItem .name,
+.placeItem .note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeItem .name {
+  font-size: 14px;
+}
+
+.seeAll {
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 470px) 280px;
+    gap: 12px 40px;
+  }
+  /* Lọc thành hàng tab ngang trên đầu. */
+  .filters {
+    position: static;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .filters .title {
+    margin: 0 12px 0 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 470px);
+    gap: 16px;
+  }
+  .filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .filter {
+    flex-shrink: 0;
+  }
+  .filters .title,
+  .suggest {
+    display: none;
+  }
+}
+
+.feed {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.note {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+/* ---------- Bài đăng ---------- */
+.post {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.avatarBusiness {
+  border-radius: 8px;
+  background: var(--ink);
+  font-size: 11px;
+}
+
+.who {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 18px;
+}
+
+.nameLine {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.dot {
+  color: var(--ink-muted);
+}
+
+.sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.sub a {
+  color: var(--ink) !important;
+  text-decoration: none;
+}
+
+.sub a:hover {
+  text-decoration: underline;
+}
+
+.sponsored {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.photo {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 585px;
+  object-fit: contain;
+  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -8px;
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.icon:hover:not(:disabled) {
+  color: var(--ink-muted);
+}
+
+.icon:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.icon:focus-visible,
+.textButton:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.liked {
+  color: #e0245e;
+}
+
+.liked:hover:not(:disabled) {
+  color: #e0245e;
+}
+
+.likes {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.caption {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comment strong {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.promoNote {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+.comments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comment {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.comment p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.textButton {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.textButton:hover {
+  color: var(--ink);
+}
+
+.postButton {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.postButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.commentForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.bare {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.bare:focus {
+  outline: none;
+}
+
+.commentForm:focus-within {
+  box-shadow: 0 1px 0 var(--ink-muted);
+}
+
+.inline {
+  display: contents;
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: #b42318;
+}
+
+/* ---------- Ô soạn bài ---------- */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.composerTop {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.composerTop > .avatar {
+  margin-right: 6px;
+}
+
+.textarea {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 9px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink);
+  resize: none;
+}
+
+.textarea:focus {
+  outline: none;
+}
+
+/* Viền nhạt dưới ô nhập khi focus, thay cho outline mặc định. */
+.composerTop:focus-within {
+  box-shadow: 0 1px 0 var(--ink-muted);
+}
+
+/* Dòng phụ dưới ô nhập: nhãn địa điểm, loại bài, đếm ký tự. */
+.composerMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 42px;
+}
+
+.fileLabel {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.fileLabel:hover,
+.fileLabel:focus-within {
+  background: var(--panel);
+}
+
+.fileLabel input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.select {
+  min-width: 0;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.counter {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0 0 42px;
+}
+
+.preview img {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.signInLine {
+  margin: 0;
+  padding: 8px 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.signInLine a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.empty {
+  padding: 48px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.more {
+  align-self: center;
+  margin-top: 16px;
+}
+
+/* ---------- Gắn địa điểm ---------- */
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.iconActive {
+  color: var(--brand);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 200px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chipClear:hover {
+  background: rgba(10, 92, 76, 0.12);
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  /* Icon nằm sát mép phải ô soạn: mở khung về phía trái. */
+  right: 0;
+  z-index: 10;
+  width: min(300px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12);
+  overflow: hidden;
+}
+
+.popoverSearch {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.popoverSearch:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.popoverList {
+  max-height: 260px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.popoverItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.popoverItem:hover,
+.popoverItem:focus-visible {
+  background: var(--panel);
+  outline: none;
+}
+
+.popoverItem[aria-current='true'] .name {
+  color: var(--brand-dark);
+}
+
+.composerError {
+  margin-left: 42px;
+}
+
+.emptyHint {
+  padding: 8px 12px;
+}

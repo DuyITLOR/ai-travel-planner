@@ -54,7 +54,7 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--brand);
   color: #ffffff;
 }
@@ -71,7 +71,7 @@
   align-items: center;
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: 8px;
   color: var(--ink) !important;
   font-size: 15px;
   font-weight: 500;
@@ -98,7 +98,7 @@
   align-items: center;
   height: 44px;
   padding: 0 16px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: #ffffff;
   color: var(--ink) !important;
@@ -115,7 +115,7 @@
   justify-content: center;
   height: 44px;
   padding: 0 16px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 0;
   background: var(--brand);
   color: #ffffff !important;
@@ -679,6 +679,23 @@
   .main {
     padding-left: 16px;
     padding-right: 16px;
+  }
+  /* Logo và tài khoản ở hàng trên; các mục điều hướng xuống hàng dưới, xếp ngang. */
+  .header {
+    justify-content: space-between;
+  }
+  .nav {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .navLink {
+    flex-shrink: 0;
+  }
+  /* Email dài chiếm chỗ trên điện thoại; nút Đăng xuất là đủ. */
+  .account span {
+    display: none;
   }
   .map {
     position: relative;

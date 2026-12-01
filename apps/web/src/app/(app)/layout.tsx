@@ -35,6 +35,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href="/explore" match={['/places']} className={styles.navLink}>
             Khám phá
           </NavLink>
+          <NavLink href="/community" className={styles.navLink}>
+            Cộng đồng
+          </NavLink>
         </nav>
         {user ? (
           <form action="/auth/sign-out" method="post" className={styles.account}>

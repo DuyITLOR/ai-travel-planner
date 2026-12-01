@@ -31,3 +31,17 @@ describe('SignUpInput', () => {
     expect(SignUpInput.safeParse({ email: 'a@b.vn', password: '12345678' }).success).toBe(true);
   });
 });
+
+describe('SignUpInput.displayName', () => {
+  const base = { email: 'a@b.vn', password: '12345678' };
+
+  it('không bắt buộc; để trống hoặc chỉ khoảng trắng coi như không nhập', () => {
+    expect(SignUpInput.parse(base).displayName).toBeUndefined();
+    expect(SignUpInput.parse({ ...base, displayName: '   ' }).displayName).toBeUndefined();
+  });
+
+  it('cắt khoảng trắng, tối đa 40 ký tự', () => {
+    expect(SignUpInput.parse({ ...base, displayName: ' Linh ' }).displayName).toBe('Linh');
+    expect(SignUpInput.safeParse({ ...base, displayName: 'a'.repeat(41) }).success).toBe(false);
+  });
+});

@@ -13,9 +13,11 @@ export type AuthFormState = {
   error?: string;
   /** Thông báo thành công (vd. đã gửi thư xác nhận). */
   notice?: string;
-  fieldErrors?: { email?: string; password?: string };
+  fieldErrors?: { email?: string; password?: string; displayName?: string };
   /** Giữ lại email đã nhập khi trả form về. */
   email?: string;
+  /** Giữ lại tên hiển thị đã nhập (form đăng ký). */
+  displayName?: string;
 };
 
 const NOT_CONFIGURED: AuthFormState = {
@@ -31,7 +33,7 @@ function readForm(formData: FormData) {
 }
 
 function firstFieldErrors(fe: Record<string, string[] | undefined>): AuthFormState['fieldErrors'] {
-  return { email: fe.email?.[0], password: fe.password?.[0] };
+  return { email: fe.email?.[0], password: fe.password?.[0], displayName: fe.displayName?.[0] };
 }
 
 /** Origin của web để Supabase gửi người dùng quay về (callback OAuth, link xác nhận email). */
@@ -82,18 +84,30 @@ export async function signUpWithPassword(
 ): Promise<AuthFormState> {
   if (!isSupabaseConfigured) return NOT_CONFIGURED;
   const { email, password, next } = readForm(formData);
+  const displayName = String(formData.get('displayName') ?? '');
 
-  const parsed = SignUpInput.safeParse({ email, password });
+  const parsed = SignUpInput.safeParse({ email, password, displayName });
   if (!parsed.success) {
-    return { email, fieldErrors: firstFieldErrors(parsed.error.flatten().fieldErrors) };
+    return {
+      email,
+      displayName,
+      fieldErrors: firstFieldErrors(parsed.error.flatten().fieldErrors),
+    };
   }
 
   const supabase = await supabaseServer();
   const { data, error } = await supabase.auth.signUp({
-    ...parsed.data,
-    options: { emailRedirectTo: callbackUrl(await siteOrigin(), next) },
+    email: parsed.data.email,
+    password: parsed.data.password,
+    options: {
+      emailRedirectTo: callbackUrl(await siteOrigin(), next),
+      // Trigger tạo hồ sơ (migration create_posts) lấy tên từ full_name; trống thì "Thành viên".
+      data: parsed.data.displayName ? { full_name: parsed.data.displayName } : undefined,
+    },
   });
-  if (error) return { email, error: authErrorMessage(logAuthError('sign-up', error)) };
+  if (error) {
+    return { email, displayName, error: authErrorMessage(logAuthError('sign-up', error)) };
+  }
 
   // Project bật xác nhận email thì chưa có phiên: báo người dùng mở hộp thư.
   if (!data.session) {
