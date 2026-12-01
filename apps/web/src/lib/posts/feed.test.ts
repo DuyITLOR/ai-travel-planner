@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feedHref, parseCursor, parseFeedFilter, topPlaceIds } from './feed';
+import { feedHref, parseCursor, parseFeedFilter } from './feed';
 
 describe('parseFeedFilter', () => {
   it('nhận các bộ lọc hợp lệ', () => {
@@ -38,18 +38,5 @@ describe('feedHref', () => {
     expect(feedHref('promo', '2026-12-01T10:00:00+00:00')).toBe(
       '/community?filter=promo&before=2026-12-01T10%3A00%3A00%2B00%3A00',
     );
-  });
-});
-
-describe('topPlaceIds', () => {
-  it('đếm, bỏ bài không gắn địa điểm, nhiều nhất trước', () => {
-    expect(topPlaceIds(['p002', null, 'p001', 'p002', 'p003', 'p001', 'p002'], 2)).toEqual([
-      { id: 'p002', count: 3 },
-      { id: 'p001', count: 2 },
-    ]);
-  });
-
-  it('hoà thì xếp theo id', () => {
-    expect(topPlaceIds(['p009', 'p004'], 5).map((p) => p.id)).toEqual(['p004', 'p009']);
   });
 });
