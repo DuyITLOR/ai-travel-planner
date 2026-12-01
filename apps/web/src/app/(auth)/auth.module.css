@@ -309,3 +309,8 @@
     align-items: flex-start;
   }
 }
+
+.optional {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
