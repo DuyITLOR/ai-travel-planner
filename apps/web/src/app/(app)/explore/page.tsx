@@ -5,13 +5,10 @@ import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
-import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../app.module.css';
-import { CategoryIcon } from '../CategoryIcon';
+import { ExploreResults, type ExploreRow } from './ExploreResults';
 
 export const metadata: Metadata = { title: 'Khám phá · AI Travel Planner' };
-
-const PAGE = 20;
 
 type View = 'list' | 'map';
 const VIEWS: [View, string][] = [
@@ -34,30 +31,32 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   }
 
   const filters = parseFilters(params);
-  const limit = Math.min(Math.max(Number(params.limit) || PAGE, PAGE), 150);
   const now = saigonNow();
 
   const all = await listPlaces();
   const results = filterPlaces(all, filters, now);
-  const shown = results.slice(0, limit);
   const districts = districtOptions(all.map((p) => p.district));
   const hasFilters =
     filters.q || filters.category || filters.district || filters.priceLevel || filters.openNow;
   const view: View = params.view === 'map' ? 'map' : 'list';
-  // Ghim khớp đúng các dòng đang hiện. Khung chỉ khớp lại khi bộ lọc đổi, không khi "Xem thêm".
+  // Khung bản đồ chỉ khớp lại khi bộ lọc đổi.
   const fitKey = JSON.stringify(filters);
-  const points = shown.map((p, i) => ({
-    id: p.id,
-    name: p.name,
-    lat: p.lat,
-    lon: p.lon,
-    label: String(i + 1),
-    href: `/places/${p.id}`,
-    details: [
-      `${CATEGORY_LABEL[p.category]} · ${p.district}`,
-      `${openLabel(openStatus(p.opening_hours, now))} · ${priceLabel(p)}`,
-    ],
-  }));
+  const rows: ExploreRow[] = results.map((p) => {
+    const status = openStatus(p.opening_hours, now);
+    return {
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      categoryLabel: CATEGORY_LABEL[p.category],
+      district: p.district,
+      setting: p.indoor_outdoor === 'indoor' ? 'trong nhà' : 'ngoài trời',
+      lat: p.lat,
+      lon: p.lon,
+      open: status.open,
+      openLabel: openLabel(status),
+      priceLabel: priceLabel(p),
+    };
+  });
 
   const withParams = (changes: Record<string, string>) => {
     const qs = new URLSearchParams();
@@ -183,66 +182,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
       </nav>
 
       <div className={`${styles.split} ${view === 'map' ? styles.showMap : styles.showList}`}>
-        <section aria-label="Kết quả" className={styles.list}>
-          <span className={styles.count} aria-live="polite">
-            <strong>{results.length} điểm</strong>
-            {filters.openNow ? ' đang mở lúc này' : ` trên tổng ${all.length}`}
-            {results.length > 0 && ' · số trên bản đồ khớp với danh sách'}
-          </span>
-
-          {results.length === 0 ? (
-            <p className={styles.empty}>Không có điểm nào khớp bộ lọc. Thử bỏ bớt điều kiện.</p>
-          ) : (
-            <ol className={styles.list}>
-              {shown.map((p, i) => {
-                const status = openStatus(p.opening_hours, now);
-                return (
-                  <li key={p.id}>
-                    <Link href={`/places/${p.id}`} className={styles.card}>
-                      <span className={styles.pinNumber} aria-hidden="true">
-                        {i + 1}
-                      </span>
-                      <span className={styles.thumb}>
-                        <CategoryIcon category={p.category} size={28} />
-                      </span>
-                      <span className={styles.cardBody}>
-                        <span className={styles.cardName}>{p.name}</span>
-                        <span className={styles.cardMeta}>
-                          {CATEGORY_LABEL[p.category]} · {p.district} ·{' '}
-                          {p.indoor_outdoor === 'indoor' ? 'trong nhà' : 'ngoài trời'}
-                        </span>
-                        <span className={styles.row}>
-                          <span
-                            className={`${styles.badge} ${status.open ? '' : styles.badgeClosed}`}
-                          >
-                            {openLabel(status)}
-                          </span>
-                          <span className={styles.price}>{priceLabel(p)}</span>
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-
-          {results.length > shown.length && (
-            <Link
-              href={withParams({ limit: String(limit + PAGE) })}
-              className={styles.ghostButton}
-              scroll={false}
-            >
-              Xem thêm {Math.min(PAGE, results.length - shown.length)} điểm
-            </Link>
-          )}
-        </section>
-
-        <PlacesMap
-          points={points}
+        <ExploreResults
+          rows={rows}
           fitKey={fitKey}
-          ariaLabel="Bản đồ kết quả"
-          className={styles.map}
+          scopeNote={filters.openNow ? 'đang mở lúc này' : `trên tổng ${all.length}`}
         />
       </div>
     </main>

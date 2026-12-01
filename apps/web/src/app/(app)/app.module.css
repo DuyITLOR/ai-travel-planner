@@ -318,23 +318,10 @@
   text-decoration: none;
 }
 
-.card:hover {
+.card:hover,
+.cardActive {
   border-color: var(--line);
   background: var(--panel);
-}
-
-.pinNumber {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  background: var(--brand);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
 }
 
 .thumb {
