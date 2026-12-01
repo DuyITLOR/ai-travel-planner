@@ -2,6 +2,8 @@
 name = "atp-api"
 version = "0.1.0"
 edition = "2024"
+# `cargo run` (pnpm dev) chạy server; công cụ khác chạy bằng `--bin`, vd. `--bin seed_places`.
+default-run = "atp-api"
 
 [dependencies]
 anyhow = "1.0.104"
