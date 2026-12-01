@@ -53,6 +53,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
     lon: p.lon,
     label: String(i + 1),
     href: `/places/${p.id}`,
+    details: [
+      `${CATEGORY_LABEL[p.category]} · ${p.district}`,
+      `${openLabel(openStatus(p.opening_hours, now))} · ${priceLabel(p)}`,
+    ],
   }));
 
   const withParams = (changes: Record<string, string>) => {

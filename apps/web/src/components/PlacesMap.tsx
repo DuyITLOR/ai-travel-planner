@@ -1,7 +1,7 @@
 'use client';
 
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { ErrorEvent, Map as MapLibreMap, Marker } from 'maplibre-gl';
+import type { ErrorEvent, Map as MapLibreMap, Marker, Popup } from 'maplibre-gl';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { MAP_CENTER, MAP_FIT_MAX_ZOOM, MAP_STYLE_URL, MAP_ZOOM } from '@/lib/map/config';
@@ -14,7 +14,10 @@ export type MapPoint = {
   lat: number;
   lon: number;
   label?: string;
+  /** Có `href` thì bấm ghim mở popup tóm tắt, trong popup có nút sang trang của điểm. */
   href?: string;
+  /** Các dòng tóm tắt trong popup (loại, quận, giờ mở, giá). */
+  details?: string[];
 };
 
 type MapLibre = typeof import('maplibre-gl');
@@ -140,8 +143,43 @@ export function PlacesMap({
     if (status !== 'ready' || !lib || !map) return;
 
     const current = pointsRef.current;
+    const navigate = (href: string) => router.push(href);
+    // Một popup dùng chung: mở ghim khác thì popup dời sang ghim đó.
+    const popup: Popup = new lib.Popup({
+      offset: 20,
+      maxWidth: '280px',
+      className: styles.popup ?? '',
+    });
+    let openId: string | null = null;
+    let openPin: HTMLElement | null = null;
+    popup.on('close', () => {
+      openPin?.setAttribute('aria-expanded', 'false');
+      openId = null;
+      openPin = null;
+    });
+
+    const toggle = (point: MapPoint, pin: HTMLElement) => {
+      if (popup.isOpen() && openId === point.id) {
+        popup.remove();
+        return;
+      }
+      if (popup.isOpen()) popup.remove();
+      popup
+        .setLngLat([point.lon, point.lat])
+        .setDOMContent(
+          popupContent(point, navigate, () => {
+            popup.remove();
+            pin.focus();
+          }),
+        )
+        .addTo(map);
+      openId = point.id;
+      openPin = pin;
+      pin.setAttribute('aria-expanded', 'true');
+    };
+
     const markers: Marker[] = current.map((p) => {
-      const element = pinElement(p, (href) => router.push(href));
+      const element = pinElement(p, toggle);
       return new lib.Marker({ element }).setLngLat([p.lon, p.lat]).addTo(map);
     });
 
@@ -152,6 +190,7 @@ export function PlacesMap({
     }
 
     return () => {
+      popup.remove();
       for (const m of markers) m.remove();
     };
   }, [status, pointsKey, fitOn, router]);
@@ -175,7 +214,10 @@ export function PlacesMap({
   );
 }
 
-function pinElement(point: MapPoint, navigate: (href: string) => void): HTMLElement {
+function pinElement(
+  point: MapPoint,
+  toggle: (point: MapPoint, pin: HTMLElement) => void,
+): HTMLElement {
   const label = point.label ? `${point.label}. ${point.name}` : point.name;
   const dot = document.createElement('span');
   dot.className = styles.dot ?? '';
@@ -191,19 +233,61 @@ function pinElement(point: MapPoint, navigate: (href: string) => void): HTMLElem
     return pin;
   }
 
-  const href = point.href;
-  const pin = document.createElement('a');
+  const pin = document.createElement('button');
+  pin.type = 'button';
   pin.className = styles.pin ?? '';
-  pin.href = href;
   pin.setAttribute('aria-label', label);
+  pin.setAttribute('aria-haspopup', 'dialog');
+  pin.setAttribute('aria-expanded', 'false');
   pin.title = point.name;
   pin.append(dot);
   pin.addEventListener('click', (event) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    event.preventDefault();
-    navigate(href);
+    // Bản đồ nghe `click` trên khung để đóng popup; không cho cú bấm này tới đó.
+    event.stopPropagation();
+    toggle(point, pin);
   });
   return pin;
+}
+
+function popupContent(
+  point: MapPoint,
+  navigate: (href: string) => void,
+  close: () => void,
+): HTMLElement {
+  const body = document.createElement('div');
+  body.className = styles.popupBody ?? '';
+  body.setAttribute('role', 'dialog');
+  body.setAttribute('aria-label', point.name);
+  body.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') close();
+  });
+
+  const title = document.createElement('strong');
+  title.className = styles.popupTitle ?? '';
+  title.textContent = point.label ? `${point.label}. ${point.name}` : point.name;
+  body.append(title);
+
+  for (const line of point.details ?? []) {
+    const row = document.createElement('span');
+    row.className = styles.popupMeta ?? '';
+    row.textContent = line;
+    body.append(row);
+  }
+
+  if (point.href) {
+    const href = point.href;
+    const link = document.createElement('a');
+    link.className = styles.popupLink ?? '';
+    link.href = href;
+    link.textContent = 'Xem chi tiết';
+    link.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      navigate(href);
+    });
+    body.append(link);
+  }
+  return body;
 }

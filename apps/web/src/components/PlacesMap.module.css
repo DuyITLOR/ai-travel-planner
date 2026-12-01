@@ -26,6 +26,10 @@
   justify-content: center;
   width: 44px;
   height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   text-decoration: none;
   cursor: pointer;
 }
@@ -60,7 +64,8 @@
 }
 
 .pin:hover .dot,
-.pin:focus-visible .dot {
+.pin:focus-visible .dot,
+.pin[aria-expanded='true'] .dot {
   background: var(--pin-hover);
   outline: 2px solid var(--ink, #101828);
 }
@@ -80,4 +85,59 @@
   color: var(--note-ink);
   font-size: 14px;
   text-align: center;
+}
+
+/* Popup tóm tắt khi bấm ghim. `:global` vì khung popup do MapLibre tạo. */
+.popup :global(.maplibregl-popup-content) {
+  padding: 14px 16px;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px var(--pin-shadow, rgba(16, 24, 40, 0.25));
+  font: inherit;
+}
+
+.popup :global(.maplibregl-popup-close-button) {
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+  border-radius: 8px;
+}
+
+.popupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 20px;
+}
+
+.popupTitle {
+  color: var(--ink, #101828);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.popupMeta {
+  color: var(--ink-muted, #475467);
+  font-size: 13px;
+}
+
+.popup a.popupLink {
+  /* `a.` để thắng `.shell a` của layout, vốn tô màu mọi link. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--brand, #0e7c66);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.popup a.popupLink:hover,
+.popup a.popupLink:focus-visible {
+  color: #ffffff;
+  background: var(--brand-dark, #0a5c4c);
 }
