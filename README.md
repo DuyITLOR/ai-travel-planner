@@ -79,16 +79,21 @@ cd apps/api && cargo run --bin seed_places
 
 ### Bài đăng (`/community`)
 
-Web đọc/ghi thẳng Supabase; mọi quyền nằm ở RLS và quyền cột trong `supabase/migrations/*_create_posts.sql`
-và `*_restrict_post_insert_columns.sql` (client không tự đặt được `id`, `created_at`).
+Web gọi api Rust (`/posts`, `/comments`, `/me`; contract: [`docs/contract/posts.md`](docs/contract/posts.md)),
+kèm access token của phiên Supabase. api chạy mỗi truy vấn trong một transaction đã chuyển sang vai trò
+`authenticated` (hoặc `anon` cho khách) với `sub` của token, nên RLS và quyền cột trong
+`supabase/migrations/*_create_posts.sql` và `*_restrict_post_insert_columns.sql` vẫn là lớp chặn cuối
+(client không tự đặt được `id`, `created_at`).
 
 - Bảng `profiles` (tên hiển thị, lấy từ ô "Tên hiển thị" lúc đăng ký hoặc tên Google), `posts`, `post_likes`, `post_comments`.
-- Ảnh: bucket public `post-images` (≤ 5 MB, JPG/PNG/WebP). Trình duyệt tải thẳng lên `<user id>/<uuid>.<ext>`,
-  server action chỉ nhận đường dẫn, nên không vướng giới hạn body 4,5 MB của Vercel.
+- Ảnh không đi qua api: bucket public `post-images` (≤ 5 MB, JPG/PNG/WebP). Trình duyệt tải thẳng lên
+  `<user id>/<uuid>.<ext>`, api chỉ nhận đường dẫn; khi xoá bài, api trả lại đường dẫn để web xoá ảnh khỏi Storage.
 - Bài "Quảng bá" chỉ cho tài khoản có `profiles.is_verified_business = true`. Tạm bật bằng SQL đến khi có trang duyệt (F9):
   `update public.profiles set is_verified_business = true where id = '<user id>';`
+- Cần chạy cả web lẫn api (`pnpm dev`); api tắt thì trang vẫn mở nhưng báo không tải được bảng tin.
 
 Test quyền (pgTAP, cần Docker): `supabase db start` rồi `supabase test db`. File test: `supabase/tests/database/`.
+Test contract của api: `apps/api/tests/posts_contract.rs` (chạy trong `pnpm test`, không cần database).
 
 ### Đăng nhập (Supabase Auth)
 
@@ -97,6 +102,8 @@ Web đăng nhập bằng email/mật khẩu hoặc Google; phiên lưu trong coo
 - Trang: `/sign-in`, `/sign-up`. Supabase gọi lại `/auth/callback` (Google, link xác nhận email); đăng xuất là `POST /auth/sign-out`.
 - `src/middleware.ts` làm mới phiên mỗi request và chặn route cần đăng nhập
   (danh sách `PROTECTED_PREFIXES` trong `src/lib/auth/routes.ts`; thêm tiền tố khi làm trang mới).
+- api kiểm tra token bằng khoá công khai của project (`SUPABASE_URL` trong `apps/api/.env`, api tự tải
+  `/auth/v1/.well-known/jwks.json`); `SUPABASE_JWT_SECRET` chỉ cần cho project còn ký token HS256.
 - Trong Server Component/Action: `currentUser()` hoặc `supabaseServer()` ở `src/lib/supabase/server.ts`;
   trong Client Component: `supabaseBrowser()` ở `src/lib/supabase/client.ts`.
 - **Cloud:** Authentication → URL Configuration: Site URL = domain web, Redirect URLs thêm
@@ -158,5 +165,5 @@ Clone mới, cài Node 20 + pnpm 10 + rustup (Rust 1.100.0 tự cài theo `rust-
 ## Deploy
 
 - **Web:** import repo vào Vercel, Root Directory = `apps/web`, đặt `NEXT_PUBLIC_*`.
-- **Api:** Render → New → Blueprint, chọn repo (đọc `render.yaml`, runtime Rust); điền `WEB_ORIGIN`, `DATABASE_URL`
-  và `SUPABASE_JWT_SECRET`.
+- **Api:** Render → New → Blueprint, chọn repo (đọc `render.yaml`, runtime Rust); điền `WEB_ORIGIN`, `DATABASE_URL`,
+  `SUPABASE_URL` (bắt buộc để nhận token đăng nhập) và `SUPABASE_JWT_SECRET` (nếu còn dùng HS256).
