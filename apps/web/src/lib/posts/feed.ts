@@ -38,16 +38,3 @@ export function feedHref(filter: FeedFilter, before?: string): string {
   const s = qs.toString();
   return s ? `/community?${s}` : '/community';
 }
-
-/** Đếm số bài gắn mỗi địa điểm, nhiều nhất trước; hoà thì theo id cho ổn định. */
-export function topPlaceIds(
-  placeIds: (string | null)[],
-  limit: number,
-): { id: string; count: number }[] {
-  const count = new Map<string, number>();
-  for (const id of placeIds) if (id) count.set(id, (count.get(id) ?? 0) + 1);
-  return [...count.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, limit)
-    .map(([id, n]) => ({ id, count: n }));
-}

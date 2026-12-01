@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CommentInput, PostInput } from './posts';
+import { CommentInput, Feed, Post, PostInput } from './posts';
 
 describe('PostInput', () => {
   it('mặc định là khoảnh khắc, không gắn địa điểm', () => {
@@ -40,5 +40,42 @@ describe('CommentInput', () => {
 
   it('từ chối postId không phải uuid', () => {
     expect(CommentInput.safeParse({ postId: '1', body: 'hay' }).success).toBe(false);
+  });
+});
+
+describe('response của api (docs/contract/posts.md)', () => {
+  const author = {
+    id: '6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22',
+    displayName: 'Linh',
+    isVerifiedBusiness: false,
+  };
+  const post = {
+    id: '11111111-2222-4333-8444-555555555555',
+    kind: 'moment',
+    body: 'Cà phê sáng',
+    imagePath: null,
+    createdAt: '2026-12-01T07:32:05.123456Z',
+    author,
+    place: { id: 'p001', name: 'Chợ Bến Thành' },
+    likeCount: 2,
+    likedByMe: true,
+    comments: [
+      {
+        id: '22222222-3333-4444-8555-666666666666',
+        postId: '11111111-2222-4333-8444-555555555555',
+        body: 'Đẹp',
+        createdAt: '2026-12-01T08:00:00.000000Z',
+        author,
+      },
+    ],
+  };
+
+  it('đọc được một trang bảng tin', () => {
+    expect(Feed.parse({ posts: [post], nextBefore: null }).posts[0]?.likeCount).toBe(2);
+  });
+
+  it('từ chối kind lạ và likeCount không nguyên', () => {
+    expect(Post.safeParse({ ...post, kind: 'ad' }).success).toBe(false);
+    expect(Post.safeParse({ ...post, likeCount: 1.5 }).success).toBe(false);
   });
 });

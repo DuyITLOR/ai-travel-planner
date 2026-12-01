@@ -1,5 +1,6 @@
-//! RFC 9457 problem details. Every slug here is listed in a table in
-//! `docs/contract/save-plan.md`; `tests/save_plan_contract.rs` fails if the two drift.
+//! RFC 9457 problem details. `ProblemType::ALL` is the table of `docs/contract/save-plan.md`
+//! and `ProblemType::POSTS` the table of `docs/contract/posts.md`; the contract tests
+//! (`tests/save_plan_contract.rs`, `tests/posts_contract.rs`) fail if code and file drift.
 
 use axum::{
     http::{HeaderValue, StatusCode, header},
@@ -26,9 +27,17 @@ pub enum ProblemType {
     PlanRejected,
     IdempotencyKeyReused,
     Internal,
+    NotVerifiedBusiness,
+    NotPostAuthor,
+    NotCommentAuthor,
+    PostNotFound,
+    CommentNotFound,
+    ProfileNotFound,
+    DatabaseUnavailable,
 }
 
 impl ProblemType {
+    /// The problems of `docs/contract/save-plan.md`.
     pub const ALL: [ProblemType; 13] = [
         Self::InvalidJson,
         Self::Validation,
@@ -43,6 +52,24 @@ impl ProblemType {
         Self::PlanRejected,
         Self::IdempotencyKeyReused,
         Self::Internal,
+    ];
+
+    /// The problems of `docs/contract/posts.md`.
+    pub const POSTS: [ProblemType; 14] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::NotVerifiedBusiness,
+        Self::NotPostAuthor,
+        Self::NotCommentAuthor,
+        Self::PostNotFound,
+        Self::CommentNotFound,
+        Self::ProfileNotFound,
+        Self::MethodNotAllowed,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
     ];
 
     pub fn slug(self) -> &'static str {
@@ -60,6 +87,13 @@ impl ProblemType {
             Self::PlanRejected => "plan-rejected",
             Self::IdempotencyKeyReused => "idempotency-key-reused",
             Self::Internal => "internal",
+            Self::NotVerifiedBusiness => "not-verified-business",
+            Self::NotPostAuthor => "not-post-author",
+            Self::NotCommentAuthor => "not-comment-author",
+            Self::PostNotFound => "post-not-found",
+            Self::CommentNotFound => "comment-not-found",
+            Self::ProfileNotFound => "profile-not-found",
+            Self::DatabaseUnavailable => "database-unavailable",
         }
     }
 
@@ -69,14 +103,21 @@ impl ProblemType {
                 StatusCode::BAD_REQUEST
             }
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
-            Self::NotPlanOwner => StatusCode::FORBIDDEN,
-            Self::PlanNotFound => StatusCode::NOT_FOUND,
+            Self::NotPlanOwner
+            | Self::NotVerifiedBusiness
+            | Self::NotPostAuthor
+            | Self::NotCommentAuthor => StatusCode::FORBIDDEN,
+            Self::PlanNotFound
+            | Self::PostNotFound
+            | Self::CommentNotFound
+            | Self::ProfileNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict => StatusCode::CONFLICT,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::PlanRejected | Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::DatabaseUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -95,6 +136,13 @@ impl ProblemType {
             Self::PlanRejected => "Plan rejected by the validator",
             Self::IdempotencyKeyReused => "Idempotency-Key reused",
             Self::Internal => "Internal error",
+            Self::NotVerifiedBusiness => "Not a verified business",
+            Self::NotPostAuthor => "Not the post's author",
+            Self::NotCommentAuthor => "Not the comment's author",
+            Self::PostNotFound => "Post not found",
+            Self::CommentNotFound => "Comment not found",
+            Self::ProfileNotFound => "Profile not found",
+            Self::DatabaseUnavailable => "Database unavailable",
         }
     }
 

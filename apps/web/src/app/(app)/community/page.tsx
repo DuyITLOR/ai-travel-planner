@@ -53,13 +53,13 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
   const filter = parseFeedFilter(params.filter, Boolean(user));
   // Cursor sai định dạng bị bỏ qua (coi như trang đầu), không làm trang lỗi.
   const before = parseCursor(params.before);
+  // Bảng tin đến từ api Rust: api tắt hay lỗi thì trang vẫn hiện, kèm một dòng báo.
   const [feed, me, places, mentioned] = await Promise.all([
-    listFeed(user?.id ?? null, before, filter),
-    user ? getMyProfile(user.id) : Promise.resolve(null),
+    orNull('feed', listFeed(before, filter)),
+    user ? orNull('profile', getMyProfile()) : Promise.resolve(null),
     user ? placeOptions() : Promise.resolve([]),
-    mentionedPlaces(),
+    orNull('mentioned places', mentionedPlaces()),
   ]);
-  const last = feed.posts[feed.posts.length - 1];
   const filters = FEED_FILTERS.filter((f) => f !== 'mine' || user);
 
   return (
@@ -81,11 +81,11 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
         </nav>
 
         <section aria-label="Bảng tin" className={styles.feed}>
-          {me ? (
+          {user && !me ? null : me ? (
             <Composer
               places={places}
-              canPromote={me.is_verified_business}
-              avatar={initials(me.display_name)}
+              canPromote={me.isVerifiedBusiness}
+              avatar={initials(me.displayName)}
               userId={me.id}
             />
           ) : (
@@ -95,15 +95,19 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
             </p>
           )}
 
-          {feed.posts.length === 0 ? (
+          {!feed ? (
+            <p role="alert" className={styles.empty}>
+              Không tải được bảng tin lúc này. Thử tải lại trang sau ít phút.
+            </p>
+          ) : feed.posts.length === 0 ? (
             <p className={styles.empty}>{before ? 'Không còn bài cũ hơn.' : EMPTY_TEXT[filter]}</p>
           ) : (
             feed.posts.map((p) => <Post key={p.id} post={p} viewerId={user?.id ?? null} />)
           )}
 
-          {feed.hasMore && last && (
+          {feed?.nextBefore && (
             <Link
-              href={feedHref(filter, last.created_at)}
+              href={feedHref(filter, feed.nextBefore)}
               className={`${appStyles.ghostButton} ${styles.more}`}
             >
               Xem bài cũ hơn
@@ -118,7 +122,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
 
         <aside aria-label="Địa điểm được nhắc" className={styles.suggest}>
           <h2 className={styles.suggestTitle}>Địa điểm được nhắc</h2>
-          {mentioned.length === 0 ? (
+          {!mentioned || mentioned.length === 0 ? (
             <p className={styles.note}>Chưa có bài nào gắn địa điểm.</p>
           ) : (
             <ul className={styles.placeList}>
@@ -150,6 +154,16 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
   );
 }
 
+/** Lỗi khi gọi api: ghi log và trả null để trang hiện phần còn lại. */
+async function orNull<T>(what: string, p: Promise<T>): Promise<T | null> {
+  try {
+    return await p;
+  } catch (e) {
+    console.error(`[community] loading ${what} failed:`, e);
+    return null;
+  }
+}
+
 const FILTER_ICON: Record<FeedFilter, string[]> = {
   all: ['M4 6h16M4 12h16M4 18h16'],
   photos: ['M4 5h16v14H4z', 'm4 15 5-5 4 4 3-3 4 4'],
@@ -178,9 +192,9 @@ function FilterIcon({ filter }: { filter: FeedFilter }) {
 }
 
 function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
-  const name = post.author?.display_name ?? 'Thành viên';
+  const name = post.author.displayName;
   const isPromo = post.kind === 'promo';
-  const mine = viewerId === post.author_id;
+  const mine = viewerId === post.author.id;
 
   return (
     <article className={styles.post}>
@@ -197,8 +211,8 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
             <span className={styles.dot} aria-hidden="true">
               •
             </span>
-            <time dateTime={post.created_at} className={styles.dot}>
-              {timeAgo(post.created_at)}
+            <time dateTime={post.createdAt} className={styles.dot}>
+              {timeAgo(post.createdAt)}
             </time>
           </span>
           {isPromo ? (
@@ -235,10 +249,10 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
         </span>
       )}
 
-      {post.image_path && (
+      {post.imagePath && (
         // Ảnh từ bucket public của Supabase; kích thước không biết trước nên dùng <img>.
         <img
-          src={postImageUrl(SUPABASE_URL, post.image_path)}
+          src={postImageUrl(SUPABASE_URL, post.imagePath)}
           alt={post.place ? `Ảnh tại ${post.place.name}` : `Ảnh của ${name}`}
           loading="lazy"
           className={styles.photo}
@@ -249,7 +263,7 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
         <PostActions
           postId={post.id}
           liked={post.likedByMe}
-          count={post.likes[0]?.count ?? 0}
+          count={post.likeCount}
           signedIn={Boolean(viewerId)}
         />
       </div>
@@ -259,10 +273,10 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
           {post.comments.map((c) => (
             <li key={c.id} className={styles.comment}>
               <p>
-                <strong>{c.author?.display_name ?? 'Thành viên'}</strong>
+                <strong>{c.author.displayName}</strong>
                 {c.body}
               </p>
-              {viewerId === c.author_id && (
+              {viewerId === c.author.id && (
                 <form action={deleteComment} className={styles.inline}>
                   <input type="hidden" name="commentId" value={c.id} />
                   <button
