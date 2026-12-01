@@ -51,6 +51,8 @@ const POINT_HOVER_LAYER = 'point-hover';
 const HIGHLIGHT_SOURCE = 'places-highlight';
 /** Số điểm tối đa liệt kê khi bấm một vòng nhóm không tách được nữa. */
 const CLUSTER_LIST_LIMIT = 20;
+/** Zoom tối thiểu khi bay tới một điểm được chọn từ ô tìm: đủ gần để thấy đường phố. */
+const FOCUS_MIN_ZOOM = 16;
 
 /**
  * Bản đồ MapLibre dùng chung (Khám phá, Chi tiết địa điểm; sau này F3, F5). Trang quyết định
@@ -61,6 +63,7 @@ const CLUSTER_LIST_LIMIT = 20;
  * `fitKey`: khung nhìn chỉ khớp lại vào các điểm khi giá trị này đổi (mặc định: khi tập điểm
  * đổi). `onAreaChange`: khung đang xem sau mỗi lần kéo, zoom; `null` khi bản đồ bị ẩn.
  * `highlightId`: điểm được tô sáng, vẽ đè lên trên cả vòng nhóm.
+ * `focus`: mở popup của điểm `id` rồi bay tới nó; mỗi `seq` mới làm lại một lần, kể cả cùng điểm.
  * `compact`: bản đồ nhỏ nằm giữa trang, không gom nhóm. Ghi nguồn thu thành nút "i" (trang tự
  * ghi nguồn bên dưới) và cần hai ngón / Ctrl + cuộn để kéo, zoom.
  */
@@ -72,6 +75,7 @@ export function PlacesMap({
   compact = false,
   onAreaChange,
   highlightId,
+  focus,
 }: {
   points: MapPoint[];
   ariaLabel: string;
@@ -80,6 +84,7 @@ export function PlacesMap({
   compact?: boolean;
   onAreaChange?: (area: Bounds | null) => void;
   highlightId?: string | null;
+  focus?: { id: string; seq: number } | null;
 }) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -89,6 +94,12 @@ export function PlacesMap({
   const onAreaChangeRef = useRef(onAreaChange);
   const fittedRef = useRef<string | null>(null);
   const popupRef = useRef<Popup | null>(null);
+  // Khung báo lần trước: `resize()` cũng phát `moveend`; khung không đổi thì không báo lại, để
+  // danh sách không bị đưa về trang đầu ("Xem thêm") vô cớ.
+  const lastAreaRef = useRef<string | null>(null);
+  /** Mở popup của một điểm (dùng chung cho bấm ghim và `focus`); trả về điểm đã mở. */
+  const openPointRef = useRef<((id: unknown, force: boolean) => MapPoint | undefined) | null>(null);
+  const focusRef = useRef(focus);
   const [status, setStatus] = useState<Status>('idle');
 
   const pointsKey = points.map((p) => `${p.id}:${p.lat},${p.lon}`).join('|');
@@ -101,6 +112,7 @@ export function PlacesMap({
     fitOnRef.current = fitOn;
     routerRef.current = router;
     onAreaChangeRef.current = onAreaChange;
+    focusRef.current = focus;
   });
 
   useEffect(() => {
@@ -109,9 +121,6 @@ export function PlacesMap({
     let cancelled = false;
     let started = false;
     let hidden = false;
-    // Khung báo lần trước: `resize()` cũng phát `moveend`; khung không đổi thì không báo lại,
-    // để danh sách không bị đưa về trang đầu ("Xem thêm") vô cớ.
-    let lastArea: string | null = null;
 
     const reportArea = (map: MapLibreMap) => {
       if (cancelled || hidden) return;
@@ -121,8 +130,8 @@ export function PlacesMap({
         [b.getEast(), b.getNorth()],
       ];
       const key = area.flat().join(',');
-      if (key === lastArea) return;
-      lastArea = key;
+      if (key === lastAreaRef.current) return;
+      lastAreaRef.current = key;
       onAreaChangeRef.current?.(area);
     };
 
@@ -205,11 +214,12 @@ export function PlacesMap({
         if (hit.length === 0) popup.remove();
       });
 
-      const showPopup = (key: string, at: LngLat, content: HTMLElement) => {
+      // Bấm lại ghim đang mở thì đóng popup; `force` (chọn từ ô tìm) thì luôn mở.
+      const showPopup = (key: string, at: LngLat, content: HTMLElement, force = false) => {
         if (popup.isOpen()) {
           const same = openKey === key;
           popup.remove();
-          if (same) return;
+          if (same && !force) return;
         }
         popup.setLngLat(at).setDOMContent(content).addTo(map);
         openKey = key;
@@ -222,6 +232,19 @@ export function PlacesMap({
 
       const findPoint = (id: unknown) =>
         typeof id === 'string' ? pointsRef.current.find((p) => p.id === id) : undefined;
+
+      const openPoint = (id: unknown, force: boolean) => {
+        const point = findPoint(id);
+        if (!point?.href) return undefined;
+        showPopup(
+          `point:${point.id}`,
+          [point.lon, point.lat],
+          popupContent(point, navigate),
+          force,
+        );
+        return point;
+      };
+      openPointRef.current = openPoint;
 
       const expandCluster = async (
         source: GeoJSONSource,
@@ -262,9 +285,7 @@ export function PlacesMap({
       });
 
       map.on('click', POINT_LAYER, (event) => {
-        const point = findPoint(event.features?.[0]?.properties['id']);
-        if (!point?.href) return;
-        showPopup(`point:${point.id}`, [point.lon, point.lat], popupContent(point, navigate));
+        openPoint(event.features?.[0]?.properties['id'], false);
       });
 
       map.on('mousemove', CLUSTER_LAYER, (event) => {
@@ -330,6 +351,7 @@ export function PlacesMap({
       cancelled = true;
       observer.disconnect();
       popupRef.current = null;
+      openPointRef.current = null;
       mapRef.current?.remove();
       mapRef.current = null;
     };
@@ -347,6 +369,8 @@ export function PlacesMap({
     if (fittedRef.current !== fitOnRef.current) {
       fittedRef.current = fitOnRef.current;
       const bounds = focusBounds(current);
+      // Báo lại khung kể cả khi khớp xong khung không đổi: tập điểm đã đổi, danh sách cần biết.
+      lastAreaRef.current = null;
       if (bounds) map.fitBounds(bounds, FIT_OPTIONS);
     }
   }, [status, pointsKey]);
@@ -358,6 +382,17 @@ export function PlacesMap({
     const point = highlightId ? pointsRef.current.find((p) => p.id === highlightId) : undefined;
     source?.setData(toFeatureCollection(point ? [point] : []));
   }, [status, highlightId]);
+
+  const focusSeq = focus?.seq;
+  useEffect(() => {
+    const map = mapRef.current;
+    const target = focusRef.current;
+    if (status !== 'ready' || !map || !target) return;
+    // Popup bám toạ độ (đã xếp lệch) nên mở ngay và đi theo trong lúc bay.
+    const point = openPointRef.current?.(target.id, true);
+    if (!point) return;
+    map.flyTo({ center: [point.lon, point.lat], zoom: Math.max(map.getZoom(), FOCUS_MIN_ZOOM) });
+  }, [status, focusSeq]);
 
   return (
     <section aria-label={ariaLabel} className={className}>

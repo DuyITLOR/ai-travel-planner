@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { listPlaces } from '@/lib/places/queries';
@@ -7,14 +6,10 @@ import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/t
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import { ExploreResults, type ExploreRow } from './ExploreResults';
+import { SearchBox, type SearchPlace } from './SearchBox';
+import { ViewToggle } from './ViewToggle';
 
 export const metadata: Metadata = { title: 'Khám phá · AI Travel Planner' };
-
-type View = 'list' | 'map';
-const VIEWS: [View, string][] = [
-  ['list', 'Danh sách'],
-  ['map', 'Bản đồ'],
-];
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -34,18 +29,20 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   const now = saigonNow();
 
   const all = await listPlaces();
-  const results = filterPlaces(all, filters, now);
+  // Từ khoá `q` được lọc ở client (ExploreResults) để gõ tới đâu lọc tới đó.
+  const results = filterPlaces(all, { ...filters, q: '' }, now);
   const districts = districtOptions(all.map((p) => p.district));
   const hasFilters =
     filters.q || filters.category || filters.district || filters.priceLevel || filters.openNow;
-  const view: View = params.view === 'map' ? 'map' : 'list';
-  // Khung bản đồ chỉ khớp lại khi bộ lọc đổi.
-  const fitKey = JSON.stringify(filters);
+  const view = params.view === 'map' ? 'map' : 'list';
+  // Khung bản đồ chỉ khớp lại khi bộ lọc đổi; ExploreResults ghép thêm từ khoá.
+  const fitKey = JSON.stringify({ ...filters, q: '' });
   const rows: ExploreRow[] = results.map((p) => {
     const status = openStatus(p.opening_hours, now);
     return {
       id: p.id,
       name: p.name,
+      nameEn: p.name_en,
       category: p.category,
       categoryLabel: CATEGORY_LABEL[p.category],
       district: p.district,
@@ -58,47 +55,21 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
     };
   });
 
-  const withParams = (changes: Record<string, string>) => {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) {
-      if (typeof v === 'string') qs.set(k, v);
-    }
-    for (const [k, v] of Object.entries(changes)) qs.set(k, v);
-    return `/explore?${qs.toString()}`;
-  };
+  const searchPlaces: SearchPlace[] = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    nameEn: r.nameEn,
+    category: r.category,
+    categoryLabel: r.categoryLabel,
+    district: r.district,
+  }));
 
   return (
     <main className={styles.main}>
       <h1 className={styles.title}>Khám phá Sài Gòn</h1>
 
       <form method="get" action="/explore" className={styles.filters} role="search">
-        <div className={styles.search}>
-          <label htmlFor="explore-q" className={styles.sr}>
-            Tìm địa điểm
-          </label>
-          <svg
-            aria-hidden="true"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#475467"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            id="explore-q"
-            name="q"
-            type="search"
-            defaultValue={filters.q}
-            placeholder="Tìm quán ăn, bảo tàng, cà phê…"
-            className={styles.searchInput}
-          />
-        </div>
+        <SearchBox places={searchPlaces} />
 
         <label className={styles.toggle}>
           <input type="checkbox" name="open" value="1" defaultChecked={filters.openNow} />
@@ -161,25 +132,15 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
         </button>
         <input type="hidden" name="view" value={view} />
         {hasFilters && (
-          <Link href={`/explore?view=${view}`} className={styles.ghostButton}>
+          // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
+          // điều hướng mềm giữ nguyên giá trị cũ trong ô.
+          <a href={`/explore?view=${view}`} className={styles.ghostButton}>
             Xoá lọc
-          </Link>
+          </a>
         )}
       </form>
 
-      <nav aria-label="Chế độ xem" className={styles.viewToggle}>
-        {VIEWS.map(([v, label]) => (
-          <Link
-            key={v}
-            href={withParams({ view: v })}
-            aria-current={view === v ? 'true' : undefined}
-            className={styles.viewOption}
-            scroll={false}
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
+      <ViewToggle view={view} />
 
       <div className={`${styles.split} ${view === 'map' ? styles.showMap : styles.showList}`}>
         <ExploreResults
