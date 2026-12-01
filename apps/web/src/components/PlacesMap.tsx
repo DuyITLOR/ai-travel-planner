@@ -21,6 +21,7 @@ import {
   MAP_ZOOM,
 } from '@/lib/map/config';
 import { focusBounds, type Bounds } from '@/lib/places/map';
+import { spreadDuplicates } from '@/lib/places/spread';
 import styles from './PlacesMap.module.css';
 
 export type MapPoint = {
@@ -83,7 +84,7 @@ export function PlacesMap({
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const pointsRef = useRef(points);
+  const pointsRef = useRef(spreadDuplicates(points));
   const routerRef = useRef(router);
   const onAreaChangeRef = useRef(onAreaChange);
   const fittedRef = useRef<string | null>(null);
@@ -95,7 +96,8 @@ export function PlacesMap({
   const fitOnRef = useRef(fitOn);
 
   useEffect(() => {
-    pointsRef.current = points;
+    // Điểm trùng toạ độ được xếp lệch nhau; mọi thứ trên bản đồ (ghim, popup, tô sáng) dùng vị trí đã xếp.
+    pointsRef.current = spreadDuplicates(points);
     fitOnRef.current = fitOn;
     routerRef.current = router;
     onAreaChangeRef.current = onAreaChange;
@@ -230,11 +232,12 @@ export function PlacesMap({
         try {
           const zoom = await source.getClusterExpansionZoom(clusterId);
           if (mapRef.current !== map) return;
-          if (zoom <= CLUSTER_MAX_ZOOM && map.getZoom() < CLUSTER_MAX_ZOOM) {
+          // Vòng nào cũng tách được ở zoom ngay trên CLUSTER_MAX_ZOOM (điểm trùng đã được xếp lệch).
+          if (zoom <= CLUSTER_MAX_ZOOM + 1) {
             map.easeTo({ center: at, zoom });
             return;
           }
-          // Các điểm trùng toạ độ không bao giờ tách ra: liệt kê chúng thay vì zoom tiếp.
+          // Phòng hờ: vòng vẫn không tách được thì liệt kê các điểm thay vì zoom mãi.
           const leaves = await source.getClusterLeaves(clusterId, CLUSTER_LIST_LIMIT, 0);
           if (mapRef.current !== map) return;
           const listed = leaves
