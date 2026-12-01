@@ -77,6 +77,19 @@ Nạp hoặc cập nhật sau khi sửa file JSON (cần `DATABASE_URL` trong `a
 cd apps/api && cargo run --bin seed_places
 ```
 
+### Bài đăng (`/community`)
+
+Web đọc/ghi thẳng Supabase; mọi quyền nằm ở RLS và quyền cột trong `supabase/migrations/*_create_posts.sql`
+và `*_restrict_post_insert_columns.sql` (client không tự đặt được `id`, `created_at`).
+
+- Bảng `profiles` (tên hiển thị, lấy từ ô "Tên hiển thị" lúc đăng ký hoặc tên Google), `posts`, `post_likes`, `post_comments`.
+- Ảnh: bucket public `post-images` (≤ 5 MB, JPG/PNG/WebP). Trình duyệt tải thẳng lên `<user id>/<uuid>.<ext>`,
+  server action chỉ nhận đường dẫn, nên không vướng giới hạn body 4,5 MB của Vercel.
+- Bài "Quảng bá" chỉ cho tài khoản có `profiles.is_verified_business = true`. Tạm bật bằng SQL đến khi có trang duyệt (F9):
+  `update public.profiles set is_verified_business = true where id = '<user id>';`
+
+Test quyền (pgTAP, cần Docker): `supabase db start` rồi `supabase test db`. File test: `supabase/tests/database/`.
+
 ### Đăng nhập (Supabase Auth)
 
 Web đăng nhập bằng email/mật khẩu hoặc Google; phiên lưu trong cookie (`@supabase/ssr`).
