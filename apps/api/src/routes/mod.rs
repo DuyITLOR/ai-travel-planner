@@ -1,9 +1,10 @@
 mod health;
 mod plans;
+mod posts;
 
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
 
 use crate::AppState;
@@ -19,5 +20,38 @@ pub fn router() -> Router<AppState> {
         .route(
             "/plans/{plan_id}/save",
             post(plans::save_plan).fallback(plans::method_not_allowed),
+        )
+        // Bài đăng: docs/contract/posts.md.
+        .route(
+            "/posts",
+            get(posts::list)
+                .post(posts::create)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, POST")),
+        )
+        .route(
+            "/posts/mentioned-places",
+            get(posts::mentioned_places).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/posts/{post_id}",
+            delete(posts::delete).fallback(|| posts::method_not_allowed("DELETE")),
+        )
+        .route(
+            "/posts/{post_id}/like",
+            put(posts::like)
+                .delete(posts::unlike)
+                .fallback(|| posts::method_not_allowed("PUT, DELETE")),
+        )
+        .route(
+            "/posts/{post_id}/comments",
+            post(posts::comment).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/comments/{comment_id}",
+            delete(posts::delete_comment).fallback(|| posts::method_not_allowed("DELETE")),
+        )
+        .route(
+            "/me",
+            get(posts::me).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
 }

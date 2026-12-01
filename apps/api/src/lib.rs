@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod plans;
+pub mod posts;
 pub mod problem;
 mod routes;
 
@@ -22,6 +23,7 @@ use crate::{
     config::Config,
     db::Db,
     plans::store::{InMemoryPlanStore, PlanStore},
+    posts::{pg::PgPostStore, store::PostStore},
 };
 
 /// State dùng chung cho mọi handler.
@@ -30,13 +32,16 @@ pub struct AppState {
     pub db: Db,
     pub started_at: Arc<Instant>,
     pub plans: Arc<dyn PlanStore>,
+    pub posts: Arc<dyn PostStore>,
     pub auth: JwtVerifier,
 }
 
 impl AppState {
-    /// Mặc định: plan lưu trong bộ nhớ, chưa có JWT secret nên mọi request cần đăng nhập nhận 401.
+    /// Mặc định: plan lưu trong bộ nhớ, bài đăng trong Postgres (không có database thì 503),
+    /// chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401.
     pub fn new(db: Db) -> Self {
         Self {
+            posts: Arc::new(PgPostStore::new(db.clone())),
             db,
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
@@ -46,6 +51,11 @@ impl AppState {
 
     pub fn with_plans(mut self, plans: Arc<dyn PlanStore>) -> Self {
         self.plans = plans;
+        self
+    }
+
+    pub fn with_posts(mut self, posts: Arc<dyn PostStore>) -> Self {
+        self.posts = posts;
         self
     }
 
