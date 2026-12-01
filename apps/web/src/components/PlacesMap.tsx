@@ -3,6 +3,8 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
   ErrorEvent,
+  ExpressionSpecification,
+  FilterSpecification,
   GeoJSONSource,
   Map as MapLibreMap,
   MapGeoJSONFeature,
@@ -41,6 +43,9 @@ const FIT_OPTIONS = { padding: 48, maxZoom: MAP_FIT_MAX_ZOOM, animate: false } a
 const SOURCE = 'places';
 const CLUSTER_LAYER = 'clusters';
 const POINT_LAYER = 'point';
+/** Bản sao của vòng/ghim đang được rê chuột, vẽ to và đậm hơn; lọc theo id lúc rê. */
+const CLUSTER_HOVER_LAYER = 'clusters-hover';
+const POINT_HOVER_LAYER = 'point-hover';
 /** Nguồn riêng, không gom nhóm, chỉ chứa điểm đang được tô sáng: thấy được cả khi điểm đó đang nằm trong một vòng nhóm. */
 const HIGHLIGHT_SOURCE = 'places-highlight';
 /** Số điểm tối đa liệt kê khi bấm một vòng nhóm không tách được nữa. */
@@ -259,19 +264,42 @@ export function PlacesMap({
         showPopup(`point:${point.id}`, [point.lon, point.lat], popupContent(point, navigate));
       });
 
-      map.on('mouseenter', CLUSTER_LAYER, () => {
+      map.on('mousemove', CLUSTER_LAYER, (event) => {
+        const clusterId: unknown = event.features?.[0]?.properties['cluster_id'];
+        if (typeof clusterId !== 'number') return;
         map.getCanvas().style.cursor = 'pointer';
+        map.setFilter(CLUSTER_HOVER_LAYER, [
+          'all',
+          ['has', 'point_count'],
+          ['==', ['get', 'cluster_id'], clusterId],
+        ]);
       });
-      map.on('mouseenter', POINT_LAYER, (event) => {
-        if (findPoint(event.features?.[0]?.properties['id'])?.href) {
-          map.getCanvas().style.cursor = 'pointer';
-        }
+      map.on('mousemove', POINT_LAYER, (event) => {
+        const point = findPoint(event.features?.[0]?.properties['id']);
+        if (!point?.href) return;
+        map.getCanvas().style.cursor = 'pointer';
+        map.setFilter(POINT_HOVER_LAYER, [
+          'all',
+          ['!', ['has', 'point_count']],
+          ['==', ['get', 'id'], point.id],
+        ]);
       });
-      for (const layer of [CLUSTER_LAYER, POINT_LAYER]) {
-        map.on('mouseleave', layer, () => {
-          map.getCanvas().style.cursor = '';
-        });
-      }
+      map.on('mouseleave', CLUSTER_LAYER, () => {
+        map.getCanvas().style.cursor = '';
+        map.setFilter(CLUSTER_HOVER_LAYER, [
+          'all',
+          ['has', 'point_count'],
+          ['==', ['get', 'cluster_id'], -1],
+        ]);
+      });
+      map.on('mouseleave', POINT_LAYER, () => {
+        map.getCanvas().style.cursor = '';
+        map.setFilter(POINT_HOVER_LAYER, [
+          'all',
+          ['!', ['has', 'point_count']],
+          ['==', ['get', 'id'], ''],
+        ]);
+      });
     };
 
     const observer = new ResizeObserver(([entry]) => {
@@ -347,29 +375,69 @@ export function PlacesMap({
   );
 }
 
-/** Nguồn `places` và ba layer: vòng nhóm, số trên vòng, ghim. Màu đọc từ biến CSS của khung. */
+/**
+ * Nguồn `places` và các layer, dưới lên trên: quầng vòng nhóm, vòng nhóm, vòng đang rê, số,
+ * bóng ghim, ghim, ghim đang rê, điểm tô sáng. Màu đọc từ biến CSS của khung.
+ */
 function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: boolean) {
   const css = getComputedStyle(container);
   const pin = css.getPropertyValue('--pin').trim();
+  const pinHover = css.getPropertyValue('--pin-hover').trim();
   const pinActive = css.getPropertyValue('--pin-active').trim();
   const ring = css.getPropertyValue('--pin-ring').trim();
+  const shadow = css.getPropertyValue('--pin-shadow').trim();
+  const isCluster: FilterSpecification = ['has', 'point_count'];
+  const isPoint: FilterSpecification = ['!', ['has', 'point_count']];
+  // Vòng to dần theo số điểm: 2–9, 10–29, từ 30.
+  const clusterRadius: ExpressionSpecification = [
+    'step',
+    ['get', 'point_count'],
+    15,
+    10,
+    19,
+    30,
+    24,
+  ];
 
   map.addSource(SOURCE, {
     type: 'geojson',
     data: toFeatureCollection([]),
     cluster,
-    clusterRadius: 44,
+    clusterRadius: 48,
     clusterMaxZoom: CLUSTER_MAX_ZOOM,
+  });
+  map.addLayer({
+    id: 'cluster-halo',
+    type: 'circle',
+    source: SOURCE,
+    filter: isCluster,
+    paint: {
+      'circle-color': pin,
+      'circle-opacity': 0.18,
+      'circle-radius': ['+', clusterRadius, 7],
+    },
   });
   map.addLayer({
     id: CLUSTER_LAYER,
     type: 'circle',
     source: SOURCE,
-    filter: ['has', 'point_count'],
+    filter: isCluster,
     paint: {
       'circle-color': pin,
-      'circle-radius': ['step', ['get', 'point_count'], 16, 10, 19, 50, 23],
-      'circle-stroke-width': 3,
+      'circle-radius': clusterRadius,
+      'circle-stroke-width': 2,
+      'circle-stroke-color': ring,
+    },
+  });
+  map.addLayer({
+    id: CLUSTER_HOVER_LAYER,
+    type: 'circle',
+    source: SOURCE,
+    filter: ['all', isCluster, ['==', ['get', 'cluster_id'], -1]],
+    paint: {
+      'circle-color': pinHover,
+      'circle-radius': ['+', clusterRadius, 2],
+      'circle-stroke-width': 2,
       'circle-stroke-color': ring,
     },
   });
@@ -377,7 +445,7 @@ function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: bool
     id: 'cluster-count',
     type: 'symbol',
     source: SOURCE,
-    filter: ['has', 'point_count'],
+    filter: isCluster,
     layout: {
       'text-field': ['get', 'point_count_abbreviated'],
       'text-font': clusterFont(map),
@@ -387,26 +455,56 @@ function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: bool
     paint: { 'text-color': ring },
   });
   map.addLayer({
+    id: 'point-shadow',
+    type: 'circle',
+    source: SOURCE,
+    filter: isPoint,
+    paint: {
+      'circle-color': shadow,
+      'circle-radius': 10,
+      'circle-blur': 0.7,
+      'circle-translate': [0, 1.5],
+    },
+  });
+  map.addLayer({
     id: POINT_LAYER,
     type: 'circle',
     source: SOURCE,
-    filter: ['!', ['has', 'point_count']],
+    filter: isPoint,
     paint: {
       'circle-color': pin,
-      'circle-radius': 8,
+      'circle-radius': 6.5,
+      'circle-stroke-width': 2.5,
+      'circle-stroke-color': ring,
+    },
+  });
+  map.addLayer({
+    id: POINT_HOVER_LAYER,
+    type: 'circle',
+    source: SOURCE,
+    filter: ['all', isPoint, ['==', ['get', 'id'], '']],
+    paint: {
+      'circle-color': pinHover,
+      'circle-radius': 8.5,
       'circle-stroke-width': 3,
       'circle-stroke-color': ring,
     },
   });
   map.addSource(HIGHLIGHT_SOURCE, { type: 'geojson', data: toFeatureCollection([]) });
   map.addLayer({
+    id: 'highlight-halo',
+    type: 'circle',
+    source: HIGHLIGHT_SOURCE,
+    paint: { 'circle-color': pinActive, 'circle-opacity': 0.25, 'circle-radius': 20 },
+  });
+  map.addLayer({
     id: 'highlight',
     type: 'circle',
     source: HIGHLIGHT_SOURCE,
     paint: {
       'circle-color': pinActive,
-      'circle-radius': 12,
-      'circle-stroke-width': 4,
+      'circle-radius': 9,
+      'circle-stroke-width': 3,
       'circle-stroke-color': ring,
     },
   });
