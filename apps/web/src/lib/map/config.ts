@@ -8,10 +8,7 @@ export const MAP_CENTER: [number, number] = [106.7009, 10.7769];
 export const MAP_ZOOM = 12;
 /** Zoom tối đa khi tự khớp khung, để một điểm không bị phóng sát tận mái nhà. */
 export const MAP_FIT_MAX_ZOOM = 16;
-/**
- * Trên zoom này ghim không còn gom nhóm (như Google Maps: tới mức thấy rõ đường phố thì mỗi điểm
- * một ghim). Điểm trùng toạ độ đã được xếp lệch nhau (`spreadDuplicates`), nên luôn tách được.
- */
-export const CLUSTER_MAX_ZOOM = 14;
-/** Font cho số trên vòng nhóm khi style không có layer chữ nào (tên font của OpenFreeMap). */
-export const CLUSTER_FONT_FALLBACK = ['Noto Sans Bold'];
+/** Từ zoom này tên điểm hiện cạnh ghim (mức thấy rõ quận, phường). */
+export const LABEL_MIN_ZOOM = 14;
+/** Font cho tên điểm khi style không có layer chữ nào (tên font của OpenFreeMap). */
+export const LABEL_FONT_FALLBACK = ['Noto Sans Regular'];

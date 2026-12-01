@@ -4,17 +4,15 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
   ErrorEvent,
   ExpressionSpecification,
-  FilterSpecification,
   GeoJSONSource,
   Map as MapLibreMap,
-  MapGeoJSONFeature,
   Popup,
 } from 'maplibre-gl';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
-  CLUSTER_FONT_FALLBACK,
-  CLUSTER_MAX_ZOOM,
+  LABEL_FONT_FALLBACK,
+  LABEL_MIN_ZOOM,
   MAP_CENTER,
   MAP_FIT_MAX_ZOOM,
   MAP_STYLE_URL,
@@ -42,15 +40,15 @@ type SourceData = Parameters<GeoJSONSource['setData']>[0];
 
 const FIT_OPTIONS = { padding: 48, maxZoom: MAP_FIT_MAX_ZOOM, animate: false } as const;
 const SOURCE = 'places';
-const CLUSTER_LAYER = 'clusters';
 const POINT_LAYER = 'point';
-/** Bản sao của vòng/ghim đang được rê chuột, vẽ to và đậm hơn; lọc theo id lúc rê. */
-const CLUSTER_HOVER_LAYER = 'clusters-hover';
+/** Tên điểm cạnh ghim khi zoom gần; bấm vào tên cũng mở popup như bấm ghim. */
+const LABEL_LAYER = 'point-label';
+/** Bản sao của ghim đang được rê chuột, vẽ to và đậm hơn; lọc theo id lúc rê. */
 const POINT_HOVER_LAYER = 'point-hover';
-/** Nguồn riêng, không gom nhóm, chỉ chứa điểm đang được tô sáng: thấy được cả khi điểm đó đang nằm trong một vòng nhóm. */
+/** Nguồn riêng chỉ chứa điểm đang được tô sáng, vẽ trên cùng. */
 const HIGHLIGHT_SOURCE = 'places-highlight';
-/** Số điểm tối đa liệt kê khi bấm một vòng nhóm không tách được nữa. */
-const CLUSTER_LIST_LIMIT = 20;
+/** Không lọc id nào: layer rê chuột trống khi không rê ghim nào. */
+const NO_HOVER: ExpressionSpecification = ['==', ['get', 'id'], ''];
 /** Zoom tối thiểu khi bay tới một điểm được chọn từ ô tìm: đủ gần để thấy đường phố. */
 const FOCUS_MIN_ZOOM = 16;
 
@@ -59,12 +57,13 @@ const FOCUS_MIN_ZOOM = 16;
  * kích thước khung qua `className`. Thư viện chỉ được nạp khi khung có kích thước, nên bản đồ
  * đang bị ẩn (màn hẹp, chế độ Danh sách) không tải gì.
  *
- * Ghim vẽ trên canvas từ một nguồn GeoJSON; zoom xa thì ghim gần nhau gom thành vòng ghi số.
+ * Ghim vẽ trên canvas từ một nguồn GeoJSON, như Google Maps: zoom xa mỗi điểm là một chấm nhỏ,
+ * zoom gần chấm to dần và tên điểm hiện bên cạnh (tên đè nhau thì MapLibre tự ẩn bớt). Không gom nhóm.
  * `fitKey`: khung nhìn chỉ khớp lại vào các điểm khi giá trị này đổi (mặc định: khi tập điểm
  * đổi). `onAreaChange`: khung đang xem sau mỗi lần kéo, zoom; `null` khi bản đồ bị ẩn.
- * `highlightId`: điểm được tô sáng, vẽ đè lên trên cả vòng nhóm.
+ * `highlightId`: điểm được tô sáng, vẽ đè lên trên mọi ghim.
  * `focus`: mở popup của điểm `id` rồi bay tới nó; mỗi `seq` mới làm lại một lần, kể cả cùng điểm.
- * `compact`: bản đồ nhỏ nằm giữa trang, không gom nhóm. Ghi nguồn thu thành nút "i" (trang tự
+ * `compact`: bản đồ nhỏ nằm giữa trang. Ghi nguồn thu thành nút "i" (trang tự
  * ghi nguồn bên dưới) và cần hai ngón / Ctrl + cuộn để kéo, zoom.
  */
 export function PlacesMap({
@@ -162,7 +161,7 @@ export function PlacesMap({
         map.once('style.load', () => {
           styleLoaded = true;
           if (cancelled) return;
-          addPlacesLayers(map, container, !compact);
+          addPlacesLayers(map, container);
           bindHandlers(lib, map);
           setStatus('ready');
         });
@@ -209,7 +208,7 @@ export function PlacesMap({
       });
       map.on('click', (event) => {
         const hit = map.queryRenderedFeatures(event.point, {
-          layers: [CLUSTER_LAYER, POINT_LAYER],
+          layers: [POINT_LAYER, LABEL_LAYER],
         });
         if (hit.length === 0) popup.remove();
       });
@@ -246,83 +245,21 @@ export function PlacesMap({
       };
       openPointRef.current = openPoint;
 
-      const expandCluster = async (
-        source: GeoJSONSource,
-        clusterId: number,
-        count: number,
-        at: LngLat,
-      ) => {
-        try {
-          const zoom = await source.getClusterExpansionZoom(clusterId);
-          if (mapRef.current !== map) return;
-          // Vòng nào cũng tách được ở zoom ngay trên CLUSTER_MAX_ZOOM (điểm trùng đã được xếp lệch).
-          if (zoom <= CLUSTER_MAX_ZOOM + 1) {
-            map.easeTo({ center: at, zoom });
-            return;
-          }
-          // Phòng hờ: vòng vẫn không tách được thì liệt kê các điểm thay vì zoom mãi.
-          const leaves = await source.getClusterLeaves(clusterId, CLUSTER_LIST_LIMIT, 0);
-          if (mapRef.current !== map) return;
-          const listed = leaves
-            .map((leaf) => findPoint(leaf.properties?.['id']))
-            .filter((p): p is MapPoint => p !== undefined);
-          if (listed.length > 0) {
-            showPopup(`cluster:${clusterId}`, at, clusterContent(listed, count, navigate));
-          }
-        } catch {
-          // Nguồn được thay dữ liệu trong lúc chờ: vòng nhóm này không còn, bỏ qua cú bấm.
-        }
-      };
+      for (const layer of [POINT_LAYER, LABEL_LAYER]) {
+        map.on('click', layer, (event) => {
+          openPoint(event.features?.[0]?.properties['id'], false);
+        });
+      }
 
-      map.on('click', CLUSTER_LAYER, (event) => {
-        const feature = event.features?.[0];
-        const source = map.getSource<GeoJSONSource>(SOURCE);
-        const clusterId: unknown = feature?.properties['cluster_id'];
-        const count: unknown = feature?.properties['point_count'];
-        const at = feature && pointOf(feature);
-        if (!source || typeof clusterId !== 'number' || typeof count !== 'number' || !at) return;
-        void expandCluster(source, clusterId, count, at);
-      });
-
-      map.on('click', POINT_LAYER, (event) => {
-        openPoint(event.features?.[0]?.properties['id'], false);
-      });
-
-      map.on('mousemove', CLUSTER_LAYER, (event) => {
-        const clusterId: unknown = event.features?.[0]?.properties['cluster_id'];
-        if (typeof clusterId !== 'number') return;
-        map.getCanvas().style.cursor = 'pointer';
-        map.setFilter(CLUSTER_HOVER_LAYER, [
-          'all',
-          ['has', 'point_count'],
-          ['==', ['get', 'cluster_id'], clusterId],
-        ]);
-      });
       map.on('mousemove', POINT_LAYER, (event) => {
         const point = findPoint(event.features?.[0]?.properties['id']);
         if (!point?.href) return;
         map.getCanvas().style.cursor = 'pointer';
-        map.setFilter(POINT_HOVER_LAYER, [
-          'all',
-          ['!', ['has', 'point_count']],
-          ['==', ['get', 'id'], point.id],
-        ]);
-      });
-      map.on('mouseleave', CLUSTER_LAYER, () => {
-        map.getCanvas().style.cursor = '';
-        map.setFilter(CLUSTER_HOVER_LAYER, [
-          'all',
-          ['has', 'point_count'],
-          ['==', ['get', 'cluster_id'], -1],
-        ]);
+        map.setFilter(POINT_HOVER_LAYER, ['==', ['get', 'id'], point.id]);
       });
       map.on('mouseleave', POINT_LAYER, () => {
         map.getCanvas().style.cursor = '';
-        map.setFilter(POINT_HOVER_LAYER, [
-          'all',
-          ['!', ['has', 'point_count']],
-          ['==', ['get', 'id'], ''],
-        ]);
+        map.setFilter(POINT_HOVER_LAYER, NO_HOVER);
       });
     };
 
@@ -414,92 +351,38 @@ export function PlacesMap({
 }
 
 /**
- * Nguồn `places` và các layer, dưới lên trên: quầng vòng nhóm, vòng nhóm, vòng đang rê, số,
- * bóng ghim, ghim, ghim đang rê, điểm tô sáng. Màu đọc từ biến CSS của khung.
+ * Nguồn `places` và các layer, dưới lên trên: bóng ghim, ghim, ghim đang rê, tên, điểm tô sáng.
+ * Ghim to dần theo zoom (chấm nhỏ khi nhìn cả thành phố). Màu đọc từ biến CSS của khung.
  */
-function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: boolean) {
+function addPlacesLayers(map: MapLibreMap, container: HTMLElement) {
   const css = getComputedStyle(container);
   const pin = css.getPropertyValue('--pin').trim();
   const pinHover = css.getPropertyValue('--pin-hover').trim();
   const pinActive = css.getPropertyValue('--pin-active').trim();
   const ring = css.getPropertyValue('--pin-ring').trim();
   const shadow = css.getPropertyValue('--pin-shadow').trim();
-  const isCluster: FilterSpecification = ['has', 'point_count'];
-  const isPoint: FilterSpecification = ['!', ['has', 'point_count']];
-  // Vòng to dần theo số điểm: 2–9, 10–29, từ 30.
-  const clusterRadius: ExpressionSpecification = [
-    'step',
-    ['get', 'point_count'],
-    15,
-    10,
-    19,
-    30,
-    24,
+  const label = css.getPropertyValue('--pin-label').trim();
+  // [zoom, giá trị] nối thẳng: zoom 11 (cả thành phố) → 14 (quận) → 17 (đường phố).
+  const byZoom = (at11: number, at14: number, at17: number): ExpressionSpecification => [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    11,
+    at11,
+    14,
+    at14,
+    17,
+    at17,
   ];
 
-  map.addSource(SOURCE, {
-    type: 'geojson',
-    data: toFeatureCollection([]),
-    cluster,
-    clusterRadius: 48,
-    clusterMaxZoom: CLUSTER_MAX_ZOOM,
-  });
-  map.addLayer({
-    id: 'cluster-halo',
-    type: 'circle',
-    source: SOURCE,
-    filter: isCluster,
-    paint: {
-      'circle-color': pin,
-      'circle-opacity': 0.18,
-      'circle-radius': ['+', clusterRadius, 7],
-    },
-  });
-  map.addLayer({
-    id: CLUSTER_LAYER,
-    type: 'circle',
-    source: SOURCE,
-    filter: isCluster,
-    paint: {
-      'circle-color': pin,
-      'circle-radius': clusterRadius,
-      'circle-stroke-width': 2,
-      'circle-stroke-color': ring,
-    },
-  });
-  map.addLayer({
-    id: CLUSTER_HOVER_LAYER,
-    type: 'circle',
-    source: SOURCE,
-    filter: ['all', isCluster, ['==', ['get', 'cluster_id'], -1]],
-    paint: {
-      'circle-color': pinHover,
-      'circle-radius': ['+', clusterRadius, 2],
-      'circle-stroke-width': 2,
-      'circle-stroke-color': ring,
-    },
-  });
-  map.addLayer({
-    id: 'cluster-count',
-    type: 'symbol',
-    source: SOURCE,
-    filter: isCluster,
-    layout: {
-      'text-field': ['get', 'point_count_abbreviated'],
-      'text-font': clusterFont(map),
-      'text-size': 13,
-      'text-allow-overlap': true,
-    },
-    paint: { 'text-color': ring },
-  });
+  map.addSource(SOURCE, { type: 'geojson', data: toFeatureCollection([]) });
   map.addLayer({
     id: 'point-shadow',
     type: 'circle',
     source: SOURCE,
-    filter: isPoint,
     paint: {
       'circle-color': shadow,
-      'circle-radius': 10,
+      'circle-radius': byZoom(5.5, 9, 11),
       'circle-blur': 0.7,
       'circle-translate': [0, 1.5],
     },
@@ -508,11 +391,10 @@ function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: bool
     id: POINT_LAYER,
     type: 'circle',
     source: SOURCE,
-    filter: isPoint,
     paint: {
       'circle-color': pin,
-      'circle-radius': 6.5,
-      'circle-stroke-width': 2.5,
+      'circle-radius': byZoom(4, 6, 7.5),
+      'circle-stroke-width': byZoom(1.5, 2, 2.5),
       'circle-stroke-color': ring,
     },
   });
@@ -520,12 +402,32 @@ function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: bool
     id: POINT_HOVER_LAYER,
     type: 'circle',
     source: SOURCE,
-    filter: ['all', isPoint, ['==', ['get', 'id'], '']],
+    filter: NO_HOVER,
     paint: {
       'circle-color': pinHover,
-      'circle-radius': 8.5,
-      'circle-stroke-width': 3,
+      'circle-radius': byZoom(6, 8, 9.5),
+      'circle-stroke-width': byZoom(2, 2.5, 3),
       'circle-stroke-color': ring,
+    },
+  });
+  map.addLayer({
+    id: LABEL_LAYER,
+    type: 'symbol',
+    source: SOURCE,
+    minzoom: LABEL_MIN_ZOOM,
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': labelFont(map),
+      'text-size': 12,
+      'text-anchor': 'left',
+      'text-offset': [0.9, 0],
+      'text-max-width': 9,
+      'text-optional': true,
+    },
+    paint: {
+      'text-color': label,
+      'text-halo-color': ring,
+      'text-halo-width': 1.5,
     },
   });
   map.addSource(HIGHLIGHT_SOURCE, { type: 'geojson', data: toFeatureCollection([]) });
@@ -549,10 +451,10 @@ function addPlacesLayers(map: MapLibreMap, container: HTMLElement, cluster: bool
 }
 
 /**
- * Font cho số trên vòng nhóm: phải là font style đang dùng có sẵn. Ưu tiên font đậm, rồi font
- * của layer chữ đầu tiên, cuối cùng là `CLUSTER_FONT_FALLBACK`.
+ * Font cho tên điểm: phải là font style đang dùng có sẵn. Ưu tiên font thường (không nghiêng),
+ * rồi font của layer chữ đầu tiên, cuối cùng là `LABEL_FONT_FALLBACK`.
  */
-function clusterFont(map: MapLibreMap): string[] {
+function labelFont(map: MapLibreMap): string[] {
   const fonts: string[][] = [];
   for (const layer of map.getStyle().layers) {
     if (layer.type !== 'symbol') continue;
@@ -566,9 +468,9 @@ function clusterFont(map: MapLibreMap): string[] {
     }
   }
   return (
-    fonts.find((font) => font.some((name) => /bold/i.test(name))) ??
+    fonts.find((font) => font.some((name) => /regular/i.test(name))) ??
     fonts[0] ??
-    CLUSTER_FONT_FALLBACK
+    LABEL_FONT_FALLBACK
   );
 }
 
@@ -578,15 +480,9 @@ function toFeatureCollection(points: MapPoint[]): SourceData {
     features: points.map((p) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-      properties: { id: p.id },
+      properties: { id: p.id, name: p.name },
     })),
   };
-}
-
-function pointOf(feature: MapGeoJSONFeature): LngLat | null {
-  if (feature.geometry.type !== 'Point') return null;
-  const [lon, lat] = feature.geometry.coordinates;
-  return lon === undefined || lat === undefined ? null : [lon, lat];
 }
 
 function detailLink(
@@ -628,42 +524,5 @@ function popupContent(point: MapPoint, navigate: (href: string) => void): HTMLEl
   }
 
   if (point.href) body.append(detailLink(point.href, 'Xem chi tiết', styles.popupLink, navigate));
-  return body;
-}
-
-/** Popup cho một vòng nhóm không tách thêm được: mỗi điểm một link sang trang chi tiết. */
-function clusterContent(
-  points: MapPoint[],
-  count: number,
-  navigate: (href: string) => void,
-): HTMLElement {
-  const body = document.createElement('div');
-  body.className = styles.popupBody ?? '';
-  body.setAttribute('role', 'dialog');
-  body.setAttribute('aria-label', `${count} điểm ở sát nhau`);
-
-  const title = document.createElement('strong');
-  title.className = styles.popupTitle ?? '';
-  title.textContent = `${count} điểm ở sát nhau`;
-  body.append(title);
-
-  const list = document.createElement('ul');
-  list.className = styles.popupList ?? '';
-  for (const point of points) {
-    const item = document.createElement('li');
-    item.append(
-      point.href
-        ? detailLink(point.href, point.name, styles.popupListLink, navigate)
-        : document.createTextNode(point.name),
-    );
-    list.append(item);
-  }
-  body.append(list);
-  if (count > points.length) {
-    const more = document.createElement('span');
-    more.className = styles.popupMeta ?? '';
-    more.textContent = `…và ${count - points.length} điểm khác`;
-    body.append(more);
-  }
   return body;
 }

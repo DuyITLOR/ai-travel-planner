@@ -5,6 +5,8 @@
   --pin-ring: #ffffff;
   /* Ghim đang được tô sáng (rê dòng trong danh sách): khác hẳn màu ghim thường. */
   --pin-active: var(--accent, #e0592a);
+  /* Tên điểm cạnh ghim khi zoom gần. */
+  --pin-label: var(--ink, #101828);
   --pin-shadow: rgba(16, 24, 40, 0.25);
   --frame-bg: var(--map, #e6ecef);
   --note-bg: rgba(255, 255, 255, 0.92);
@@ -92,21 +94,4 @@
 .popup a.popupLink:focus-visible {
   color: #ffffff;
   background: var(--brand-dark, #0a5c4c);
-}
-
-.popupList {
-  display: flex;
-  flex-direction: column;
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.popup a.popupListLink {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--brand-dark, #0a5c4c);
-  font-size: 14px;
-  font-weight: 600;
 }
