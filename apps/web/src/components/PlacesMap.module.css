@@ -1,0 +1,83 @@
+/* Bản đồ dùng chung, theo artboard 04 · Khám phá và 05 · Chi tiết địa điểm. */
+.frame {
+  --pin: var(--brand, #0e7c66);
+  --pin-hover: var(--brand-dark, #0a5c4c);
+  --pin-ring: #ffffff;
+  --pin-shadow: rgba(16, 24, 40, 0.25);
+  --frame-bg: var(--map, #e6ecef);
+  --note-bg: rgba(255, 255, 255, 0.92);
+  --note-ink: var(--ink-muted, #475467);
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--frame-bg);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.dot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--pin);
+  border: 3px solid var(--pin-ring);
+  color: var(--pin-ring);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 6px var(--pin-shadow);
+}
+
+.dot:empty {
+  min-width: 22px;
+  height: 22px;
+  border-width: 4px;
+}
+
+.pin:hover,
+.pin:focus-visible {
+  z-index: 2;
+}
+
+.pin:hover .dot,
+.pin:focus-visible .dot {
+  background: var(--pin-hover);
+  outline: 2px solid var(--ink, #101828);
+}
+
+.note,
+.error {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 14px;
+  text-align: center;
+}

@@ -5,13 +5,19 @@ import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../app.module.css';
 import { CategoryIcon } from '../CategoryIcon';
-import { PlaceMap } from './PlaceMap';
 
 export const metadata: Metadata = { title: 'Khám phá · AI Travel Planner' };
 
 const PAGE = 20;
+
+type View = 'list' | 'map';
+const VIEWS: [View, string][] = [
+  ['list', 'Danh sách'],
+  ['map', 'Bản đồ'],
+];
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -37,13 +43,24 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   const districts = districtOptions(all.map((p) => p.district));
   const hasFilters =
     filters.q || filters.category || filters.district || filters.priceLevel || filters.openNow;
+  const view: View = params.view === 'map' ? 'map' : 'list';
+  // Ghim khớp đúng các dòng đang hiện. Khung chỉ khớp lại khi bộ lọc đổi, không khi "Xem thêm".
+  const fitKey = JSON.stringify(filters);
+  const points = shown.map((p, i) => ({
+    id: p.id,
+    name: p.name,
+    lat: p.lat,
+    lon: p.lon,
+    label: String(i + 1),
+    href: `/places/${p.id}`,
+  }));
 
-  const moreHref = () => {
+  const withParams = (changes: Record<string, string>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (typeof v === 'string' && k !== 'limit') qs.set(k, v);
+      if (typeof v === 'string') qs.set(k, v);
     }
-    qs.set('limit', String(limit + PAGE));
+    for (const [k, v] of Object.entries(changes)) qs.set(k, v);
     return `/explore?${qs.toString()}`;
   };
 
@@ -139,19 +156,34 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
         <button type="submit" className={styles.primaryButton}>
           Lọc
         </button>
+        <input type="hidden" name="view" value={view} />
         {hasFilters && (
-          <Link href="/explore" className={styles.ghostButton}>
+          <Link href={`/explore?view=${view}`} className={styles.ghostButton}>
             Xoá lọc
           </Link>
         )}
       </form>
 
-      <div className={styles.split}>
+      <nav aria-label="Chế độ xem" className={styles.viewToggle}>
+        {VIEWS.map(([v, label]) => (
+          <Link
+            key={v}
+            href={withParams({ view: v })}
+            aria-current={view === v ? 'true' : undefined}
+            className={styles.viewOption}
+            scroll={false}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+
+      <div className={`${styles.split} ${view === 'map' ? styles.showMap : styles.showList}`}>
         <section aria-label="Kết quả" className={styles.list}>
           <span className={styles.count} aria-live="polite">
             <strong>{results.length} điểm</strong>
             {filters.openNow ? ' đang mở lúc này' : ` trên tổng ${all.length}`}
-            {results.length > 0 && ' · số trên sơ đồ khớp với danh sách'}
+            {results.length > 0 && ' · số trên bản đồ khớp với danh sách'}
           </span>
 
           {results.length === 0 ? (
@@ -192,13 +224,22 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
           )}
 
           {results.length > shown.length && (
-            <Link href={moreHref()} className={styles.ghostButton} scroll={false}>
+            <Link
+              href={withParams({ limit: String(limit + PAGE) })}
+              className={styles.ghostButton}
+              scroll={false}
+            >
               Xem thêm {Math.min(PAGE, results.length - shown.length)} điểm
             </Link>
           )}
         </section>
 
-        <PlaceMap places={shown} />
+        <PlacesMap
+          points={points}
+          fitKey={fitKey}
+          ariaLabel="Bản đồ kết quả"
+          className={styles.map}
+        />
       </div>
     </main>
   );
