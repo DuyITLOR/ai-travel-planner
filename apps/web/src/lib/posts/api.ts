@@ -1,30 +1,14 @@
 import { DeletedPost, Feed, MentionedPlaces, Post, PostComment, Profile } from '@atp/shared';
-import { apiCall } from '@/lib/api';
-import { supabaseServer } from '@/lib/supabase/server';
+import { ApiProblem, apiCall as call } from '@/lib/api-server';
 import type { FeedFilter } from './feed';
 
-// Bài đăng đi qua api Rust (docs/contract/posts.md). Chỉ chạy trên server (đọc cookie phiên qua
-// next/headers): gửi kèm access token của phiên Supabase, api tự kiểm tra token.
+// Bài đăng đi qua api Rust (docs/contract/posts.md). Chỉ chạy trên server: `apiCall` gửi kèm
+// access token của phiên Supabase, api tự kiểm tra token.
 
-export { ApiProblem } from '@/lib/api';
+export { ApiProblem };
 
-async function accessToken(): Promise<string | null> {
-  const supabase = await supabaseServer();
-  const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
-}
-
-async function call<T>(
-  method: string,
-  path: string,
-  schema: { parse: (value: unknown) => T },
-  body?: unknown,
-): Promise<T> {
-  return apiCall(method, path, schema, { token: await accessToken(), body });
-}
-
-async function send(method: string, path: string): Promise<void> {
-  return apiCall(method, path, null, { token: await accessToken() });
+function send(method: string, path: string): Promise<void> {
+  return call(method, path, null);
 }
 
 export function fetchFeed(filter: FeedFilter, before?: string) {

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { SIGN_IN_PATH, TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { currentUser } from '@/lib/supabase/server';
 import styles from './app.module.css';
@@ -41,6 +41,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
             Lập lịch
           </NavLink>
+          {user && (
+            <NavLink href={TRAVEL_PROFILE_PATH} match={['/profile']} className={styles.navLink}>
+              Hồ sơ
+            </NavLink>
+          )}
         </nav>
         {user ? (
           <form action="/auth/sign-out" method="post" className={styles.account}>

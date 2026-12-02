@@ -95,6 +95,19 @@ kèm access token của phiên Supabase. api chạy mỗi truy vấn trong một
 Test quyền (pgTAP, cần Docker): `supabase db start` rồi `supabase test db`. File test: `supabase/tests/database/`.
 Test contract của api: `apps/api/tests/posts_contract.rs` (chạy trong `pnpm test`, không cần database).
 
+### Hồ sơ du lịch (`/profile/travel`)
+
+Người đã đăng nhập chọn sở thích, nhịp đi, mức chi một ngày và thời gian thường rảnh (mục "Hồ sơ" trên thanh
+điều hướng). Web gọi api Rust (`GET` và `PUT /me/travel-profile`; contract:
+[`docs/contract/travel-profile.md`](docs/contract/travel-profile.md)), cũng dưới vai trò `authenticated` của người gọi.
+
+- Bảng `travel_profiles` (`supabase/migrations/*_create_travel_profiles.sql`): hồ sơ là riêng tư, mỗi người
+  chỉ đọc và ghi dòng của mình; `updated_at` do database đặt.
+- Sở thích dùng đúng 17 tag của `places.interests` (`data/README.md`) để Agent so được với địa điểm. Danh sách
+  tag có ba bản phải khớp nhau: check trong migration, `INTERESTS` trong `apps/api/src/travel_profile/model.rs`
+  và trong `packages/shared/src/travelProfile.ts` (test của api và của shared so chúng với migration và contract).
+- Test: `apps/api/tests/travel_profile_contract.rs` và `supabase/tests/database/travel_profiles_rls.test.sql`.
+
 ### Đăng nhập (Supabase Auth)
 
 Web đăng nhập bằng email/mật khẩu hoặc Google; phiên lưu trong cookie (`@supabase/ssr`).
