@@ -2,6 +2,7 @@ mod agent;
 mod health;
 mod plans;
 mod posts;
+mod travel_profile;
 
 use axum::{
     Router,
@@ -54,6 +55,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/me",
             get(posts::me).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Hồ sơ du lịch: docs/contract/travel-profile.md.
+        .route(
+            "/me/travel-profile",
+            get(travel_profile::read)
+                .put(travel_profile::replace)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, PUT")),
         )
         // Agent lập lịch: docs/contract/agent.md.
         .route(

@@ -33,7 +33,7 @@ type Params = Result<Query<Vec<(String, String)>>, QueryRejection>;
 
 // ---------- helpers ----------
 
-fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
+pub(super) fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
     match serde_json::to_string(body) {
         Ok(text) => (status, [(header::CONTENT_TYPE, "application/json")], text).into_response(),
         Err(err) => {
@@ -43,7 +43,7 @@ fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
     }
 }
 
-fn validation(errors: Vec<Value>) -> Problem {
+pub(super) fn validation(errors: Vec<Value>) -> Problem {
     let detail = if errors.len() == 1 {
         "1 field is invalid.".to_string()
     } else {
@@ -103,7 +103,10 @@ fn to_problem(err: StoreError) -> Problem {
 }
 
 /// Content-Type, size and JSON of a request body (section 1); the body must be an object.
-async fn read_object(headers: &HeaderMap, body: Body) -> Result<Map<String, Value>, Problem> {
+pub(super) async fn read_object(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Map<String, Value>, Problem> {
     let is_json = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())

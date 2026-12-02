@@ -1,7 +1,8 @@
-//! RFC 9457 problem details. `ProblemType::ALL` is the table of `docs/contract/save-plan.md`
-//! `ProblemType::POSTS` the table of `docs/contract/posts.md` and `ProblemType::AGENT` the table
-//! of `docs/contract/agent.md`; the contract tests (`tests/save_plan_contract.rs`,
-//! `tests/posts_contract.rs`, `tests/agent_contract.rs`) fail if code and file drift.
+//! RFC 9457 problem details. `ProblemType::ALL` is the table of `docs/contract/save-plan.md`,
+//! `ProblemType::POSTS` the table of `docs/contract/posts.md`, `ProblemType::AGENT` the table of
+//! `docs/contract/agent.md` and `ProblemType::TRAVEL_PROFILE` the table of
+//! `docs/contract/travel-profile.md`; the contract tests (`tests/*_contract.rs`) fail if code
+//! and file drift.
 
 use axum::{
     http::{HeaderValue, StatusCode, header},
@@ -86,6 +87,19 @@ impl ProblemType {
         Self::Internal,
         Self::AgentFailed,
         Self::AgentUnavailable,
+        Self::DatabaseUnavailable,
+    ];
+
+    /// The problems of `docs/contract/travel-profile.md`.
+    pub const TRAVEL_PROFILE: [ProblemType; 9] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::ProfileNotFound,
+        Self::MethodNotAllowed,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
         Self::DatabaseUnavailable,
     ];
 
