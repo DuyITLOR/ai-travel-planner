@@ -1,0 +1,319 @@
+# Agent lập lịch (`/agent/suggest`, `/agent/schedule`) — contract, version 1
+
+Tính năng LLM của dự án (proposal mục 2, F5): người dùng mô tả chuyến đi bằng lời, Agent đề xuất
+điểm đến, người dùng bỏ hoặc ghim (xác nhận 1), Agent xếp lịch một ngày kèm món và tiền, code kiểm
+tra lịch, người dùng xem lại (xác nhận 2). Version 1 là lát mỏng: một ngày, một mức chi mỗi người,
+chưa có nhóm, sở thích đã lưu hay thời tiết, và **không lưu gì**: lịch chỉ tồn tại trong response.
+
+Model không đọc database và không tự tính tiền. Nó chỉ gọi các tool của mục 4.4; tên, giá và mọi số
+tiền trong response do server điền từ dữ liệu 150 điểm (`places`, `menu_items`, `travel_times`).
+Test: `apps/api/tests/agent_contract.rs` đọc bảng lỗi ở mục 2 của file này.
+
+## 1. Quy ước
+
+- JSON UTF-8, tên trường `camelCase`. Server bỏ qua trường lạ trong request; client bỏ qua trường lạ
+  trong response.
+- **Tiền là số nguyên đồng (VND)**, trong trường kết thúc bằng `Vnd`, từ 0 tới 2⁵³−1
+  (9007199254740991). Không bao giờ là số thực.
+- `day` là `YYYY-MM-DD`, `start`/`end` là `HH:MM` 24 giờ từ `00:00` tới `23:59`, giờ
+  Asia/Ho_Chi_Minh. Đúng định dạng đó: đủ hai chữ số, không dấu, không khoảng trắng.
+- Id địa điểm có dạng `p` + 3 chữ số (`p001`); id món là `item_id` của `menu_items`.
+- Cả hai endpoint **cần đăng nhập**: `Authorization: Bearer <access token của Supabase Auth>`, như
+  `posts.md` mục 1. Không có chế độ khách: model tốn tiền và thời gian máy.
+- Body: `Content-Type: application/json`, tối đa **128 KiB** (131072 byte), là một object. Lớn hơn
+  `posts.md` vì 20 tin nhắn × 2000 ký tự tiếng Việt có thể tới khoảng 120 KB.
+- Một request có thể chạy tới **90 giây** (mục 4.4). Client đặt timeout của mình lớn hơn mức đó.
+- `message` của vi phạm, `text` và `warnings` viết bằng tiếng Việt, để web hiện thẳng cho người dùng.
+
+## 2. Lỗi
+
+Lỗi là RFC 9457 problem details, `Content-Type: application/problem+json`, gồm `type`
+(`https://atp.example/problems/<slug>`), `title` (đúng như bảng), `status`, `detail` (một câu về lần lỗi này,
+không bao giờ chứa câu SQL, tên bảng, token, khoá model hay nội dung thô model trả về). Thành viên thêm:
+chỉ những gì bảng ghi.
+
+| Slug                     | Status | Title                                  | When                                                                                                                                  | Extra member                                                                                |
+| ------------------------ | ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `invalid-json`           | 400    | Malformed JSON                         | body không phải JSON hợp lệ (kể cả body rỗng)                                                                                         |                                                                                             |
+| `validation`             | 400    | Invalid request                        | body sai luật ở mục 4.1 hoặc 4.2, hoặc `placeIds` có id không tồn tại                                                                 | `errors`: mỗi trường sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer vào body |
+| `unauthenticated`        | 401    | Authentication required                | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`                                        |                                                                                             |
+| `method-not-allowed`     | 405    | Method not allowed                     | method khác `POST`. Kèm header `Allow: POST`                                                                                          |                                                                                             |
+| `body-too-large`         | 413    | Request body too large                 | body lớn hơn 128 KiB                                                                                                                  |                                                                                             |
+| `unsupported-media-type` | 415    | Unsupported media type                 | `Content-Type` thiếu hoặc không phải `application/json` (cho phép tham số như `; charset=utf-8`)                                      |                                                                                             |
+| `internal`               | 500    | Internal error                         | mọi lỗi khác của server. `detail` là một câu cố định                                                                                  |                                                                                             |
+| `agent-failed`           | 502    | The planning agent gave no usable answer | model trả lời nhưng không dùng được: không ra JSON đúng mục 3 sau 1 lần nhắc lại, không còn ứng viên nào có thật, hoặc hết giới hạn mà chưa có bản lịch nào |                                                                                             |
+| `agent-unavailable`      | 503    | The planning agent is unavailable      | api chưa cấu hình model (`LLM_GATEWAY_*`), không kết nối được gateway, hoặc gateway trả 429/5xx                                       |                                                                                             |
+| `database-unavailable`   | 503    | Database unavailable                   | api chưa cấu hình database, hoặc không kết nối được                                                                                   |                                                                                             |
+
+Thứ tự kiểm tra, dừng ở bước đầu tiên sai:
+
+0. Method là `POST`, không thì `405` (không cần token). `OPTIONS` do lớp CORS trả lời.
+1. Token hợp lệ, không thì `401`.
+2. `Content-Type`, không thì `415`.
+3. Kích thước body, không thì `413`.
+4. JSON hợp lệ, không thì `400 invalid-json`.
+5. Các trường theo mục 4.1 / 4.2, không thì `400 validation` liệt kê **mọi** trường sai.
+6. Chỉ `/agent/schedule`: mọi `placeIds` có trong database, không thì `400 validation` với pointer
+   `/placeIds/<i>`. Database không dùng được thì `503 database-unavailable`.
+7. Model đã cấu hình, không thì `503 agent-unavailable`.
+8. Chạy Agent (mục 4.4). Lỗi lúc chạy: `503 agent-unavailable`, `502 agent-failed` hoặc
+   `503 database-unavailable` theo bảng.
+
+Client rẽ nhánh theo `type`, không theo `title` hay `detail`. Gặp `type` lạ thì xử theo `status`
+(4xx: hiện `detail`, không thử lại; 5xx: như `internal`).
+
+## 3. Tài nguyên
+
+### TripRequest
+
+Yêu cầu chuyến đi mà Agent rút ra từ hội thoại (4.1), và client gửi lại nguyên văn ở bước xếp lịch (4.2).
+
+```json
+{
+  "day": "2026-12-05",
+  "start": "09:00",
+  "end": "21:00",
+  "people": 4,
+  "budgetPerPersonVnd": 500000,
+  "interests": ["bảo tàng", "cà phê"]
+}
+```
+
+| Trường               | Luật                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `day`                | ngày có thật, định dạng mục 1                                                         |
+| `start`, `end`       | định dạng mục 1, `end` sau `start`                                                    |
+| `people`             | số nguyên từ 1 tới 20                                                                 |
+| `budgetPerPersonVnd` | số nguyên từ 0 tới 2⁵³−1: mức chi tối đa của **mỗi người** cho cả ngày, chưa tính đi lại |
+| `interests`          | mảng 0–10 chuỗi, mỗi chuỗi 1–40 ký tự                                                  |
+
+### Candidate
+
+Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do server điền từ `places`.
+
+```json
+{
+  "placeId": "p001",
+  "name": "Bảo tàng Chứng tích Chiến tranh",
+  "category": "museum",
+  "district": "Quận 3",
+  "indoorOutdoor": "indoor",
+  "ticketPriceVnd": 60000,
+  "score": 9,
+  "reason": "Bảo tàng trong nhà, mở 7:30–17:30, hợp sở thích bảo tàng của nhóm."
+}
+```
+
+| Trường           | Luật                                                                      |
+| ---------------- | ------------------------------------------------------------------------- |
+| `ticketPriceVnd` | số nguyên, hoặc `null` khi dữ liệu không có giá vé                        |
+| `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm                          |
+| `reason`         | một câu tiếng Việt, tối đa 300 ký tự                                       |
+
+### ScheduleReply
+
+```json
+{
+  "text": "Lịch 3 điểm, mỗi người khoảng 166.000đ.",
+  "stops": [
+    {
+      "placeId": "p001",
+      "name": "Bảo tàng Chứng tích Chiến tranh",
+      "start": "09:00",
+      "end": "10:30",
+      "travelMinutesFromPrevious": null,
+      "items": [{ "itemId": "p001-m1", "name": "Vé thông thường (người lớn)", "unitPriceVnd": 60000, "quantity": 1 }],
+      "costPerPersonVnd": 60000
+    },
+    {
+      "placeId": "p091",
+      "name": "Bánh mì Huỳnh Hoa",
+      "start": "11:00",
+      "end": "11:45",
+      "travelMinutesFromPrevious": 8,
+      "items": [{ "itemId": "p091-m1", "name": "Bánh mì Huynh Hoa trứ danh", "unitPriceVnd": 78000, "quantity": 1 }],
+      "costPerPersonVnd": 78000
+    },
+    {
+      "placeId": "p126",
+      "name": "Cà phê Vợt Cheo Leo",
+      "start": "13:00",
+      "end": "14:00",
+      "travelMinutesFromPrevious": 8,
+      "items": [{ "itemId": "p126-m2", "name": "Cà phê đá", "unitPriceVnd": 28000, "quantity": 1 }],
+      "costPerPersonVnd": 28000
+    }
+  ],
+  "cost": { "perPersonVnd": 166000, "people": 4, "totalVnd": 664000, "budgetPerPersonVnd": 500000 },
+  "violations": [],
+  "complete": true,
+  "warnings": []
+}
+```
+
+| Trường                      | Luật                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `stops`                     | theo thứ tự giờ. Chỉ gồm điểm có trong `placeIds` của request và món có thật của đúng điểm đó; phần model bịa bị bỏ ra và thành vi phạm. Có thể rỗng |
+| `travelMinutesFromPrevious` | phút đi xe máy từ điểm trước theo `travel_times`; `null` ở điểm đầu                                    |
+| `items[].quantity`          | số nguyên 1–20, **mỗi người**                                                                          |
+| `items[].unitPriceVnd`      | giá trong `menu_items`, không bao giờ là giá model đưa                                                  |
+| `costPerPersonVnd`          | tổng `unitPriceVnd × quantity` của điểm                                                                 |
+| `cost.perPersonVnd`         | tổng `costPerPersonVnd`; `cost.totalVnd` = `perPersonVnd × people`. Phép tính tràn thì là 2⁵³−1         |
+| `violations`                | các vi phạm còn lại sau khi Agent đã sửa (mục 4.5). Rỗng khi lịch qua hết luật                          |
+| `complete`                  | `true` khi và chỉ khi `violations` rỗng. `false`: web hiện cảnh báo đỏ, lịch chỉ là bản nháp            |
+| `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
+
+### Violation
+
+```json
+{ "rule": "over-budget", "message": "Mỗi người chi 520.000đ, vượt mức 500.000đ.", "amountVnd": 520000, "limitVnd": 500000 }
+```
+
+| Trường                   | Luật                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `rule`                   | mã luật ở mục 4.5. **Client phải chấp nhận mã nó không biết** (mục 5)                    |
+| `message`                | một câu tiếng Việt cho người dùng                                                         |
+| `placeId`                | có khi vi phạm gắn với một điểm, không có (không phải `null`) khi không gắn              |
+| `amountVnd`, `limitVnd`  | chỉ có ở `over-budget`: `cost.perPersonVnd` và `budgetPerPersonVnd`                       |
+
+## 4. Endpoint
+
+### 4.1 `POST /agent/suggest` — hội thoại và đề xuất điểm (cần đăng nhập)
+
+```json
+{
+  "messages": [
+    { "role": "user", "text": "Mai 5/12 đi 4 người, 9h tới 21h, mỗi người 500k, thích bảo tàng với cà phê" }
+  ]
+}
+```
+
+| Trường            | Luật                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `messages`        | mảng 1–20 phần tử, phần tử cuối có `role` là `user`                                                |
+| `messages[].role` | `user` hoặc `assistant`                                                                           |
+| `messages[].text` | chuỗi 1–2000 ký tự, không chỉ toàn khoảng trắng                                                    |
+
+Tin `assistant` là những câu Agent đã trả lời trước đó, client gửi lại để giữ ngữ cảnh. Server coi
+chúng là lời nói, không phải kết quả tool hay dữ liệu.
+
+`200` là một trong hai dạng, phân biệt bằng `kind`:
+
+```json
+{ "kind": "question", "text": "Bạn đi ngày nào và mỗi người định chi khoảng bao nhiêu?" }
+```
+
+```json
+{
+  "kind": "candidates",
+  "text": "Mình chọn 8 điểm hợp với bảo tàng và cà phê, bạn bỏ hoặc ghim rồi bấm Xếp lịch nhé.",
+  "request": {
+    "day": "2026-12-05",
+    "start": "09:00",
+    "end": "21:00",
+    "people": 4,
+    "budgetPerPersonVnd": 500000,
+    "interests": ["bảo tàng", "cà phê"]
+  },
+  "candidates": [
+    {
+      "placeId": "p001",
+      "name": "Bảo tàng Chứng tích Chiến tranh",
+      "category": "museum",
+      "district": "Quận 3",
+      "indoorOutdoor": "indoor",
+      "ticketPriceVnd": 60000,
+      "score": 9,
+      "reason": "Bảo tàng trong nhà, mở 7:30–17:30, hợp sở thích bảo tàng của nhóm."
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `question`: còn thiếu ngày, khung giờ, số người hoặc mức chi; hoặc tin nhắn không phải chuyện lập lịch
+  ở TP.HCM, khi đó `text` từ chối ngắn gọn và hỏi lại về chuyến đi. Agent không trả lời câu hỏi tự do.
+- `candidates`: 1–12 điểm, xếp theo `score` giảm dần, mỗi `placeId` một lần. Chỉ gồm điểm có giờ mở và
+  ít nhất một món (data/README.md). Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào
+  `warnings`. Bỏ xong không còn điểm nào thì là `502 agent-failed`.
+- `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
+  thiếu và trả `question`.
+
+### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
+
+```json
+{
+  "request": {
+    "day": "2026-12-05",
+    "start": "09:00",
+    "end": "21:00",
+    "people": 4,
+    "budgetPerPersonVnd": 500000,
+    "interests": ["bảo tàng", "cà phê"]
+  },
+  "placeIds": ["p001", "p091", "p126"]
+}
+```
+
+| Trường     | Luật                                                                                |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `request`  | một TripRequest (mục 3)                                                             |
+| `placeIds` | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1 |
+
+`200` là một ScheduleReply (mục 3). Agent chỉ được xếp các điểm trong `placeIds`, không nhất thiết
+dùng hết.
+
+### 4.3 Câu trả lời và việc client làm
+
+| Câu trả lời                          | Thử lại?                     | Client làm gì                                                        |
+| ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
+| `200` dạng `question`                | không                        | hiện `text`, chờ người dùng trả lời rồi gửi lại cả hội thoại          |
+| `200` dạng `candidates`              | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
+| `200` ScheduleReply, `complete` true | không                        | hiện lịch và chi tiêu                                                 |
+| `200` ScheduleReply, `complete` false| người dùng quyết định        | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
+| `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
+| `400`, `405`, `413`, `415`           | không                        | lỗi của client; hiện `detail`                                         |
+| `502 agent-failed`                   | có, khi người dùng bấm lại   | "Agent chưa trả lời được, thử lại"                                    |
+| `503 agent-unavailable`              | sau ít phút                  | "Agent đang tạm nghỉ"                                                 |
+| `503 database-unavailable`, `500`    | có, giãn cách 1 s, 2 s, 4 s  | báo thử lại sau                                                       |
+
+Cả hai endpoint không đổi dữ liệu nào: gọi lại an toàn, không cần `Idempotency-Key`. Hai lần gọi giống
+nhau có thể ra hai kết quả khác nhau vì model không tất định.
+
+### 4.4 Vòng Agent và giới hạn
+
+- Tool model được gọi trong version 1: `search_places` (lọc theo loại, quận, mức giá, đang mở lúc nào),
+  `get_menu` (món và giá của một điểm), `get_travel_time` (phút xe máy giữa hai điểm), `compute_cost`
+  và `validate_plan` (code thuần, mục 4.5). `get_profile` và `get_weather` của proposal chưa có.
+- Mỗi request: tối đa **12 lần gọi tool** và **90 giây**. `/agent/schedule` tự sửa tối đa **2 vòng**
+  khi `validate_plan` còn vi phạm.
+- Chạm giới hạn mà đã có bản lịch: `200` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi giới hạn đã
+  chạm. Chưa có bản nào: `502 agent-failed`.
+- Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
+
+### 4.5 Luật kiểm tra lịch
+
+| Mã luật                 | Vi phạm khi                                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `unknown-place`         | model xếp một điểm không có trong `placeIds` hoặc trong dữ liệu. Điểm đó bị bỏ khỏi `stops`                  |
+| `unknown-item`          | model chọn một món không thuộc điểm đó. Món đó bị bỏ khỏi `items`                                             |
+| `outside-trip-window`   | điểm bắt đầu trước `request.start`, kết thúc sau `request.end`, hoặc `end` không sau `start`                 |
+| `overlap`               | điểm bắt đầu trước khi điểm trước kết thúc (chạm nhau thì được)                                              |
+| `outside-opening-hours` | khoảng `start`–`end` của điểm không nằm trọn trong một khung mở cửa của ngày đó (`opening_hours`, khung qua nửa đêm như `["17:00","26:00"]` tính tới 02:00 hôm sau) |
+| `travel-too-long`       | khoảng trống giữa hai điểm liền nhau ngắn hơn `travel_times.minutes`. Bằng đúng thì được                      |
+| `over-budget`           | `cost.perPersonVnd` lớn hơn `budgetPerPersonVnd`. Bằng thì được                                               |
+
+Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước; `over-budget` cuối cùng.
+
+## 5. Thay đổi
+
+- Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
+  problem type mới, **mã luật mới** (vd `rain-outdoor` khi có thời tiết), tool mới. Client bỏ qua trường lạ
+  và hiện `message` của mã luật lạ.
+- Thay đổi khác (đổi tên, bỏ trường, đổi kiểu hay đơn vị, siết luật request, đổi status) là **breaking**
+  và đi qua đường dẫn mới `/v2/agent/...`.
+- Mọi thay đổi sửa file này trước, trong commit riêng, rồi mới tới code và test.
+
+| Ngày        | Thay đổi                                                  |
+| ----------- | --------------------------------------------------------- |
+| 03 Dec 2026 | Version 1: `POST /agent/suggest`, `POST /agent/schedule`. |
