@@ -234,7 +234,8 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
       "options": ["200.000đ mỗi người", "500.000đ mỗi người", "1.000.000đ mỗi người", "2.000.000đ mỗi người"],
       "multiple": false
     }
-  ]
+  ],
+  "context": { "tokens": 3120, "limit": 65536 }
 }
 ```
 
@@ -262,7 +263,8 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
       "reason": "Bảo tàng trong nhà, mở 7:30–17:30, hợp sở thích bảo tàng của nhóm."
     }
   ],
-  "warnings": []
+  "warnings": [],
+  "context": { "tokens": 9840, "limit": 65536 }
 }
 ```
 
@@ -277,6 +279,11 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
   hoạch (mục 4.4) biết trường nào còn thiếu (mỗi trường thiếu một câu, theo thứ tự `day`, `time`,
   `people`, `budget`, rồi tới câu Agent đề xuất về điều khác). Rỗng khi `text` là câu hỏi tự do hay lời
   từ chối; câu hỏi do vòng tool trả luôn rỗng.
+- `context` của cả hai dạng, **luôn có mặt**: ngữ cảnh lớn nhất model đã dùng trong request này, để
+  client cho thấy hội thoại chiếm bao nhiêu. `tokens` là `prompt_tokens + completion_tokens` lớn nhất
+  trong các lần gọi model của request (số nguyên ≥ 0, theo `usage` mà gateway báo); `limit` là cửa sổ
+  ngữ cảnh của model, server cấu hình (số nguyên ≥ 1). `context` là `null` khi gateway không báo
+  `usage` cho lần gọi nào. `tokens` có thể lớn hơn `limit` nếu cấu hình sai; client hiện tối đa 100%.
 
 ### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
 
@@ -372,3 +379,4 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | 03 Dec 2026 | Version 1: `POST /agent/suggest`, `POST /agent/schedule`. |
 | 04 Dec 2026 | Thêm: tài nguyên Question; `questions` trong dạng `question` của 4.1 (không breaking). |
 | 04 Dec 2026 | Mô tả bước lập kế hoạch và lần nhắc lại ở lượt cuối (4.4); response không đổi. |
+| 04 Dec 2026 | Thêm: `context` (tokens, limit) trong cả hai dạng của 4.1 (không breaking).     |
