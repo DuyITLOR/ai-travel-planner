@@ -1362,3 +1362,280 @@ async fn s4_4_a_gateway_answer_over_the_cap_is_a_bad_response() {
         Err(ModelError::BadResponse(_))
     ));
 }
+
+// ---------- 4.4 the planning step (AGENT_PLANNER=plan) ----------
+//
+// The planner is server behaviour inside section 4.4: the contract's answers, limits and
+// problem types are the same with it or without it. These tests turn it on; every test above
+// runs the loop alone.
+
+fn app_planner(model: &Arc<Scripted>) -> Router {
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_agent_planner(true),
+    )
+}
+
+fn planned(request: Value, searches: Value) -> Step {
+    says(json!({ "kind": "plan", "request": request, "searches": searches }))
+}
+
+fn candidates(ids: &[&str]) -> Step {
+    let list: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "placeId": id, "score": 8, "reason": "Hợp với chuyến đi." }))
+        .collect();
+    says(json!({
+        "kind": "candidates", "text": "Mình chọn vài điểm.",
+        "request": trip("2026-12-05"), "candidates": list
+    }))
+}
+
+/// The progress note: the last message the model got on call `n`.
+fn note(model: &Scripted, n: usize) -> String {
+    match model.request(n).last() {
+        Some(Message::User(text)) if text.starts_with("Tiến độ") => text.clone(),
+        other => panic!("call {n} did not end with the progress note: {other:?}"),
+    }
+}
+
+/// The server-run searches of call `n`: their arguments and the place ids each one found.
+fn seeded(model: &Scripted, n: usize) -> Vec<(Value, Vec<String>)> {
+    let sent = model.request(n);
+    let Some(calls) = sent.iter().find_map(|m| match m {
+        Message::Assistant { tool_calls, .. } if !tool_calls.is_empty() => Some(tool_calls),
+        _ => None,
+    }) else {
+        panic!("no planned search reached the model");
+    };
+    calls
+        .iter()
+        .map(|c| {
+            let result = sent
+                .iter()
+                .find_map(|m| match m {
+                    Message::Tool { call_id, content } if *call_id == c.id => Some(content),
+                    _ => None,
+                })
+                .expect("every planned call has a result");
+            let result: Value = serde_json::from_str(result).unwrap();
+            let ids = result["places"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["placeId"].as_str().unwrap().to_string())
+                .collect();
+            (serde_json::from_str(&c.arguments).unwrap(), ids)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn s4_4_planner_asks_for_missing_information_after_one_call_without_tools() {
+    let model = Scripted::new(vec![says(
+        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?" }),
+    )]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi bảo tàng")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        res.json,
+        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?" })
+    );
+    assert_eq!(model.calls(), 1);
+    assert_eq!(model.choice(0), ToolChoice::None);
+}
+
+#[tokio::test]
+async fn s4_4_planner_searches_run_on_the_server_then_the_loop_reads_them_and_the_note() {
+    let model = Scripted::new(vec![
+        planned(
+            trip("2026-12-05"),
+            json!([{ "category": "cafe", "day": "1999-01-01" }]),
+        ),
+        candidates(&["p126", "p130"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["kind"], "candidates");
+    assert_eq!(model.calls(), 2, "one plan call, one loop call");
+
+    // The day is the request's, not the model's; the trip's hours do not filter out a place
+    // open only part of them.
+    assert_eq!(
+        seeded(&model, 1),
+        vec![(
+            json!({ "category": "cafe", "day": "2026-12-05", "limit": 8 }),
+            vec!["p126".to_string(), "p130".to_string()]
+        )]
+    );
+    let note = note(&model, 1);
+    assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
+    assert!(note.contains("Còn 11 lượt gọi tool"), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_planner_widens_a_search_that_finds_too_few_places() {
+    // Only p002 of the museums is in Quận 1; without the district p001 comes too.
+    let model = Scripted::new(vec![
+        planned(
+            trip("2026-12-05"),
+            json!([{ "category": "museum", "district": "Quận 1" }]),
+        ),
+        candidates(&["p001"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        seeded(&model, 1),
+        vec![(
+            json!({ "category": "museum", "day": "2026-12-05", "limit": 8 }),
+            vec!["p001".to_string(), "p002".to_string()]
+        )]
+    );
+    let note = note(&model, 1);
+    assert!(
+        note.contains("- museum: chỉ 1 điểm, đã tìm rộng hơn (bỏ quận, sở thích): 2 điểm ✓"),
+        "{note}"
+    );
+    // The first search and its widening are two tool calls.
+    assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_planner_drops_places_whose_ticket_is_over_the_budget_per_person() {
+    let mut cheap = trip("2026-12-05");
+    cheap["budgetPerPersonVnd"] = json!(50000);
+    let model = Scripted::new(vec![
+        planned(cheap, json!([{ "category": "museum" }])),
+        says(json!({ "kind": "question", "text": "Bạn có muốn tăng mức chi không?" })),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    // Both museums of the fixture cost 60 000 VND a ticket.
+    assert_eq!(seeded(&model, 1)[0].1, Vec::<String>::new());
+    let note = note(&model, 1);
+    assert!(
+        note.contains("- museum: không có điểm nào hợp, đã bỏ 2 điểm có vé vượt mức chi"),
+        "{note}"
+    );
+}
+
+#[tokio::test]
+async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_search() {
+    let repeat = ToolCall {
+        id: "again".into(),
+        name: "search_places".into(),
+        // The planned search, keys in another order.
+        arguments: r#"{"limit":8,"day":"2026-12-05","category":"cafe"}"#.into(),
+    };
+    let fresh = ToolCall {
+        id: "more".into(),
+        name: "search_places".into(),
+        arguments: r#"{"category":"street_food","day":"2026-12-05"}"#.into(),
+    };
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        Step::Answer(Reply {
+            content: None,
+            tool_calls: vec![repeat, fresh],
+        }),
+        candidates(&["p126", "p091"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 3);
+
+    let sent = model.request(2);
+    let cached = sent
+        .iter()
+        .find_map(|m| match m {
+            Message::Tool { call_id, content } if call_id == "again" => Some(content),
+            _ => None,
+        })
+        .expect("the repeated call is answered");
+    let cached: Value = serde_json::from_str(cached).unwrap();
+    assert_eq!(cached["fromCache"], true);
+    assert_eq!(cached["count"], 2);
+
+    // One note only, the latest, at the end.
+    let notes = sent
+        .iter()
+        .filter(|m| matches!(m, Message::User(t) if t.starts_with("Tiến độ")))
+        .count();
+    assert_eq!(notes, 1);
+    let note = note(&model, 2);
+    assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
+    assert!(
+        note.contains("- [Agent tìm thêm] street_food: 2 điểm ✓"),
+        "{note}"
+    );
+    // The planned search and the new one count; the repeated one does not.
+    assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_an_unusable_plan_falls_back_to_the_loop() {
+    let model = Scripted::new(vec![
+        says(json!({ "kind": "plan", "request": {}, "searches": [] })),
+        says(json!({ "kind": "question", "text": "Bạn đi mấy người?" })),
+    ]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["text"], "Bạn đi mấy người?");
+    assert_eq!(model.calls(), 2);
+    let sent = model.request(1);
+    assert!(!sent.iter().any(|m| matches!(m, Message::Tool { .. })));
+    assert!(matches!(sent.last(), Some(Message::User(t)) if t == "Đi chơi"));
+    assert_eq!(model.choice(1), ToolChoice::Auto);
+}
+
+#[tokio::test]
+async fn s4_4_a_plan_that_hangs_gives_the_loop_the_rest_of_the_time() {
+    let model = Scripted::new(vec![
+        Step::Hang,
+        says(json!({ "kind": "question", "text": "Bạn đi mấy người?" })),
+    ]);
+    let app = build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_agent_planner(true)
+            .with_agent_deadline(Duration::from_millis(900)),
+    );
+    let res = post(&app, "/agent/suggest", ask("Đi chơi")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["text"], "Bạn đi mấy người?");
+    assert_eq!(model.calls(), 2);
+}
+
+#[tokio::test]
+async fn s4_4_an_unreachable_gateway_during_the_plan_is_503() {
+    let model = Scripted::new(vec![Step::Fail(ModelError::Unavailable(
+        "gateway answered 503".into(),
+    ))]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
+    assert_problem(&res, ProblemType::AgentUnavailable);
+    assert_eq!(model.calls(), 1);
+}
