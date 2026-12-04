@@ -3,6 +3,7 @@
 import {
   AGENT_MESSAGE_MAX,
   AGENT_MESSAGES_MAX,
+  type AgentQuestion,
   type Candidate,
   type ScheduleReply,
   type TripRequest,
@@ -15,10 +16,12 @@ import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import appStyles from '../../app.module.css';
 import { CandidateList } from './CandidateList';
 import styles from './chat.module.css';
+import { QuestionForm } from './QuestionForm';
 import { ScheduleView } from './ScheduleView';
 
 type Line = { id: string; role: 'user' | 'assistant'; text: string };
 type Offer = { id: string; request: TripRequest; candidates: Candidate[]; warnings: string[] };
+type Asking = { id: string; questions: AgentQuestion[] };
 type Failure = { text: string; signIn: boolean; canRetry: boolean };
 type Busy = 'suggest' | 'schedule' | null;
 
@@ -68,6 +71,7 @@ export function AgentChat() {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [plan, setPlan] = useState<ScheduleReply | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
 
   const controller = useRef<AbortController | null>(null);
   const retry = useRef<(() => void) | null>(null);
@@ -113,7 +117,9 @@ export function AgentChat() {
       const messages = history.slice(-AGENT_MESSAGES_MAX).map(({ role, text }) => ({ role, text }));
       const reply = await suggest(messages, signal);
       setLines([...history, { id: newId(), role: 'assistant', text: reply.text }]);
-      if (reply.kind === 'candidates') {
+      if (reply.kind === 'question') {
+        setAsking(reply.questions.length > 0 ? { id: newId(), questions: reply.questions } : null);
+      } else {
         setOffer({
           id: newId(),
           request: reply.request,
@@ -140,15 +146,29 @@ export function AgentChat() {
     }
   }
 
+  /**
+   * Gửi một tin của người dùng kèm cả hội thoại. Form câu hỏi đóng lại: lỗi thì nút Thử lại gửi lại
+   * đúng lịch sử này, câu trả lời đã nằm trong đó.
+   */
+  function send(text: string) {
+    const history: Line[] = [...lines, { id: newId(), role: 'user', text }];
+    setLines(history);
+    setAsking(null);
+    void ask(history);
+  }
+
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const text = draft.trim();
     if (busy || text === '') return;
-    const history: Line[] = [...lines, { id: newId(), role: 'user', text }];
-    setLines(history);
     setDraft('');
     if (inputRef.current) inputRef.current.style.height = '';
-    void ask(history);
+    send(text);
+  }
+
+  function onAnswer(text: string) {
+    if (busy || text === '') return;
+    send(text);
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -221,6 +241,15 @@ export function AgentChat() {
         )}
         <div ref={endRef} />
       </div>
+
+      {asking && (
+        <QuestionForm
+          key={asking.id}
+          questions={asking.questions}
+          disabled={busy !== null}
+          onAnswer={onAnswer}
+        />
+      )}
 
       <form onSubmit={onSubmit} className={styles.composer}>
         <label htmlFor="agent-message" className={appStyles.sr}>
