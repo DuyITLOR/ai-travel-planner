@@ -45,16 +45,26 @@ export function CandidateList({
     ...kept.filter((c) => choices[c.placeId] !== 'pinned'),
   ].map((c) => c.placeId);
 
+  const pinned = kept.filter((c) => choices[c.placeId] === 'pinned').length;
+
   return (
     <section className={styles.panel} aria-labelledby="candidates-title">
       <h2 id="candidates-title" className={styles.panelTitle}>
         Điểm Agent đề xuất
       </h2>
-      <p className={styles.summary}>
-        {request.day} · {request.start}–{request.end} · {request.people} người · tối đa{' '}
-        {money.format(request.budgetPerPersonVnd)}đ mỗi người
-        {request.interests.length > 0 && ` · ${request.interests.join(', ')}`}
-      </p>
+      <ul className={styles.meta} aria-label="Yêu cầu chuyến đi">
+        <li className={styles.metaChip}>{request.day}</li>
+        <li className={styles.metaChip}>
+          {request.start}–{request.end}
+        </li>
+        <li className={styles.metaChip}>{request.people} người</li>
+        <li className={styles.metaChip}>
+          tối đa {money.format(request.budgetPerPersonVnd)}đ/người
+        </li>
+        {request.interests.length > 0 && (
+          <li className={styles.metaChip}>{request.interests.join(', ')}</li>
+        )}
+      </ul>
       {warnings.length > 0 && (
         <ul className={styles.notes}>
           {warnings.map((w) => (
@@ -72,6 +82,58 @@ export function CandidateList({
                 choice === 'pinned' ? styles.cardPinned : ''
               }`}
             >
+              <div className={styles.cardTop}>
+                <span className={styles.score} aria-label={`Điểm phù hợp ${c.score} trên 10`}>
+                  {c.score}/10
+                </span>
+                <div className={styles.cardActions}>
+                  <button
+                    type="button"
+                    className={styles.toggle}
+                    aria-pressed={choice === 'pinned'}
+                    disabled={disabled}
+                    onClick={() => toggle(c.placeId, 'pinned')}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M12 17v5" />
+                      <path d="M9 4h6l-1 6 3 4H7l3-4z" />
+                    </svg>
+                    Ghim
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.toggle}
+                    aria-pressed={choice === 'dropped'}
+                    disabled={disabled}
+                    onClick={() => toggle(c.placeId, 'dropped')}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                    Bỏ
+                  </button>
+                </div>
+              </div>
               <div className={styles.cardHead}>
                 <span className={styles.cardIcon}>
                   {isCategory(c.category) && <CategoryIcon category={c.category} size={22} />}
@@ -88,46 +150,27 @@ export function CandidateList({
                       : ''}
                   </span>
                 </div>
-                <span className={styles.score} aria-label={`Điểm phù hợp ${c.score} trên 10`}>
-                  {c.score}/10
-                </span>
               </div>
               <p className={styles.reason}>{c.reason}</p>
-              <div className={styles.cardActions}>
-                <button
-                  type="button"
-                  className={styles.toggle}
-                  aria-pressed={choice === 'pinned'}
-                  disabled={disabled}
-                  onClick={() => toggle(c.placeId, 'pinned')}
-                >
-                  Ghim
-                </button>
-                <button
-                  type="button"
-                  className={styles.toggle}
-                  aria-pressed={choice === 'dropped'}
-                  disabled={disabled}
-                  onClick={() => toggle(c.placeId, 'dropped')}
-                >
-                  Bỏ
-                </button>
-              </div>
             </li>
           );
         })}
       </ul>
-      <button
-        type="button"
-        className={styles.confirm}
-        disabled={disabled || ordered.length === 0}
-        onClick={() => onSchedule(ordered)}
-      >
-        Xếp lịch ({ordered.length} điểm)
-      </button>
-      {ordered.length === 0 && (
-        <p className={styles.summary}>Giữ lại ít nhất một điểm để xếp lịch.</p>
-      )}
+      <div className={styles.panelFoot}>
+        <p className={styles.footNote}>
+          {ordered.length === 0
+            ? 'Giữ lại ít nhất một điểm để xếp lịch.'
+            : `${ordered.length} điểm · ${pinned} đã ghim`}
+        </p>
+        <button
+          type="button"
+          className={styles.confirm}
+          disabled={disabled || ordered.length === 0}
+          onClick={() => onSchedule(ordered)}
+        >
+          Xếp lịch
+        </button>
+      </div>
     </section>
   );
 }

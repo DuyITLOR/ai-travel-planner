@@ -2,12 +2,15 @@ import type { AgentContext } from '@atp/shared';
 import { contextLabel, contextPercent } from '@/lib/agent/context';
 import styles from './chat.module.css';
 
-const RADIUS = 16;
+const RADIUS = 10.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const WARNING_AT = 75;
 const DANGER_AT = 90;
 
-/** Vòng cho biết hội thoại đã dùng bao nhiêu cửa sổ ngữ cảnh của model (docs/contract/agent.md 4.1). */
+/**
+ * Vòng cho biết hội thoại đã dùng bao nhiêu cửa sổ ngữ cảnh của model (docs/contract/agent.md 4.1).
+ * Con số luôn hiện, đổi màu từ mức cảnh báo.
+ */
 export function ContextMeter({ context }: { context: AgentContext }) {
   const percent = contextPercent(context);
   const label = contextLabel(context);
@@ -19,20 +22,21 @@ export function ContextMeter({ context }: { context: AgentContext }) {
 
   return (
     <div role="img" aria-label={text} title={text} className={`${styles.meter} ${level}`}>
-      <svg viewBox="0 0 40 40" className={styles.meterRing} aria-hidden="true">
-        <circle cx="20" cy="20" r={RADIUS} className={styles.meterTrack} />
+      <svg viewBox="0 0 24 24" className={styles.meterRing} aria-hidden="true">
+        <circle cx="12" cy="12" r={RADIUS} className={styles.meterTrack} />
         <circle
-          cx="20"
-          cy="20"
+          cx="12"
+          cy="12"
           r={RADIUS}
           className={styles.meterValue}
           strokeDasharray={CIRCUMFERENCE}
           strokeDashoffset={CIRCUMFERENCE * (1 - percent / 100)}
-          transform="rotate(-90 20 20)"
+          transform="rotate(-90 12 12)"
         />
       </svg>
+      {/* Always shown: a nearly empty ring alone reads as a loading spinner. */}
       <span className={styles.meterNumber} aria-hidden="true">
-        {percent}
+        {percent}%
       </span>
     </div>
   );

@@ -7,7 +7,7 @@ const vnd = (amount: number) => `${money.format(amount)}đ`;
 
 /**
  * Xác nhận 2: lịch, món, chi phí và mọi vi phạm còn lại. Mọi số tiền lấy nguyên từ response,
- * web không tự tính. Chưa có nút Lưu thật (lát mỏng F5).
+ * web không tự tính. Chưa có nút Lưu thật (lát mỏng F5), chỉ một nhãn "sắp có".
  */
 export function ScheduleView({ plan }: { plan: ScheduleReply }) {
   const draft = !plan.complete || plan.violations.length > 0;
@@ -20,14 +20,31 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
 
       {draft && (
         <div role="alert" className={styles.danger}>
-          <strong>Lịch này chỉ là bản nháp: còn vi phạm, hãy kiểm tra trước khi đi.</strong>
-          {plan.violations.length > 0 && (
-            <ul>
-              {plan.violations.map((v, i) => (
-                <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>{v.message}</li>
-              ))}
-            </ul>
-          )}
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={styles.dangerIcon}
+          >
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            <path d="M12 9v4M12 17h.01" />
+          </svg>
+          <div className={styles.dangerBody}>
+            <strong>Lịch này chỉ là bản nháp: còn vi phạm, hãy kiểm tra trước khi đi.</strong>
+            {plan.violations.length > 0 && (
+              <ul>
+                {plan.violations.map((v, i) => (
+                  <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>{v.message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
       {plan.warnings.length > 0 && (
@@ -39,7 +56,7 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
       )}
 
       {plan.stops.length === 0 ? (
-        <p className={styles.hint}>Chưa có điểm nào trong lịch.</p>
+        <p className={styles.summary}>Chưa có điểm nào trong lịch.</p>
       ) : (
         <ol className={styles.timeline}>
           {plan.stops.map((s, i) => (
@@ -48,27 +65,29 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
               {s.travelMinutesFromPrevious !== null && (
                 <p className={styles.travel}>{s.travelMinutesFromPrevious} phút xe máy</p>
               )}
-              <div className={styles.stopHead}>
-                <span className={styles.time}>
-                  {s.start}–{s.end}
-                </span>
-                <Link href={`/places/${s.placeId}`} className={styles.cardName}>
-                  {s.name}
-                </Link>
-                <span className={styles.stopCost}>{vnd(s.costPerPersonVnd)}/người</span>
+              <span className={styles.time}>
+                {s.start}–{s.end}
+              </span>
+              <div className={styles.stopMain}>
+                <div className={styles.stopHead}>
+                  <Link href={`/places/${s.placeId}`} className={styles.cardName}>
+                    {s.name}
+                  </Link>
+                  <span className={styles.stopCost}>{vnd(s.costPerPersonVnd)}/người</span>
+                </div>
+                {s.items.length > 0 && (
+                  <ul className={styles.items}>
+                    {s.items.map((it) => (
+                      <li key={it.itemId}>
+                        <span>
+                          {it.quantity} × {it.name}
+                        </span>
+                        <span className={styles.price}>{vnd(it.unitPriceVnd)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {s.items.length > 0 && (
-                <ul className={styles.items}>
-                  {s.items.map((it) => (
-                    <li key={it.itemId}>
-                      <span>
-                        {it.quantity} × {it.name}
-                      </span>
-                      <span>{vnd(it.unitPriceVnd)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </li>
           ))}
         </ol>
@@ -77,7 +96,7 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
       <dl className={styles.totals}>
         <div>
           <dt>Mỗi người</dt>
-          <dd>{vnd(plan.cost.perPersonVnd)}</dd>
+          <dd className={styles.totalMain}>{vnd(plan.cost.perPersonVnd)}</dd>
         </div>
         <div>
           <dt>Mức chi mỗi người</dt>
@@ -89,14 +108,7 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
         </div>
       </dl>
 
-      <div className={styles.saveRow}>
-        <button type="button" className={styles.confirm} disabled aria-describedby="save-soon">
-          Lưu
-        </button>
-        <span id="save-soon" className={styles.summary}>
-          Sắp có
-        </span>
-      </div>
+      <p className={styles.badge}>Lưu lịch: sắp có</p>
     </section>
   );
 }
