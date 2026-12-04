@@ -3,6 +3,7 @@
 import {
   AGENT_MESSAGE_MAX,
   AGENT_MESSAGES_MAX,
+  type AgentContext,
   type AgentQuestion,
   type Candidate,
   type ScheduleReply,
@@ -16,6 +17,7 @@ import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import appStyles from '../../app.module.css';
 import { CandidateList } from './CandidateList';
 import styles from './chat.module.css';
+import { ContextMeter } from './ContextMeter';
 import { QuestionForm } from './QuestionForm';
 import { ScheduleView } from './ScheduleView';
 
@@ -72,6 +74,8 @@ export function AgentChat() {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [plan, setPlan] = useState<ScheduleReply | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
+  // Ngữ cảnh của câu trả lời gần nhất; request lỗi giữ giá trị cũ.
+  const [context, setContext] = useState<AgentContext | null>(null);
 
   const controller = useRef<AbortController | null>(null);
   const retry = useRef<(() => void) | null>(null);
@@ -117,6 +121,7 @@ export function AgentChat() {
       const messages = history.slice(-AGENT_MESSAGES_MAX).map(({ role, text }) => ({ role, text }));
       const reply = await suggest(messages, signal);
       setLines([...history, { id: newId(), role: 'assistant', text: reply.text }]);
+      setContext(reply.context);
       if (reply.kind === 'question') {
         setAsking(reply.questions.length > 0 ? { id: newId(), questions: reply.questions } : null);
       } else {
@@ -181,6 +186,11 @@ export function AgentChat() {
 
   return (
     <section className={styles.chat} aria-busy={busy !== null} aria-label="Trò chuyện với Agent">
+      {context && (
+        <div className={styles.chatHead}>
+          <ContextMeter context={context} />
+        </div>
+      )}
       <div className={styles.log} role="log" aria-live="polite">
         {lines.length === 0 && (
           <p className={styles.hint}>

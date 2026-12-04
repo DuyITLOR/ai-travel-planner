@@ -6,6 +6,10 @@
   --danger-line: #fda29b;
   --note-bg: #fffaeb;
   --note-ink: #93370d;
+  --meter-track: var(--line-soft);
+  --meter-ok: var(--brand);
+  --meter-warning: #dc6803;
+  --meter-danger: var(--danger);
 
   flex: 1;
   max-width: 880px;
@@ -26,6 +30,62 @@
   flex: 1;
   flex-direction: column;
   gap: 16px;
+}
+
+/* ---------- Vòng ngữ cảnh, góc trên phải ---------- */
+.chatHead {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.meter {
+  --meter-color: var(--meter-ok);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.meterWarning {
+  --meter-color: var(--meter-warning);
+}
+
+.meterDanger {
+  --meter-color: var(--meter-danger);
+}
+
+.meterRing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.meterTrack,
+.meterValue {
+  fill: none;
+  stroke-width: 4;
+}
+
+.meterTrack {
+  stroke: var(--meter-track);
+}
+
+.meterValue {
+  stroke: var(--meter-color);
+  stroke-linecap: round;
+}
+
+.meterNumber {
+  position: relative;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
 }
 
 .log {
