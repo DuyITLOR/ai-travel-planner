@@ -1,6 +1,7 @@
 //! RFC 9457 problem details. `ProblemType::ALL` is the table of `docs/contract/save-plan.md`
-//! and `ProblemType::POSTS` the table of `docs/contract/posts.md`; the contract tests
-//! (`tests/save_plan_contract.rs`, `tests/posts_contract.rs`) fail if code and file drift.
+//! `ProblemType::POSTS` the table of `docs/contract/posts.md` and `ProblemType::AGENT` the table
+//! of `docs/contract/agent.md`; the contract tests (`tests/save_plan_contract.rs`,
+//! `tests/posts_contract.rs`, `tests/agent_contract.rs`) fail if code and file drift.
 
 use axum::{
     http::{HeaderValue, StatusCode, header},
@@ -34,6 +35,8 @@ pub enum ProblemType {
     CommentNotFound,
     ProfileNotFound,
     DatabaseUnavailable,
+    AgentFailed,
+    AgentUnavailable,
 }
 
 impl ProblemType {
@@ -72,6 +75,20 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/agent.md`.
+    pub const AGENT: [ProblemType; 10] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::MethodNotAllowed,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::AgentFailed,
+        Self::AgentUnavailable,
+        Self::DatabaseUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -94,6 +111,8 @@ impl ProblemType {
             Self::CommentNotFound => "comment-not-found",
             Self::ProfileNotFound => "profile-not-found",
             Self::DatabaseUnavailable => "database-unavailable",
+            Self::AgentFailed => "agent-failed",
+            Self::AgentUnavailable => "agent-unavailable",
         }
     }
 
@@ -117,7 +136,8 @@ impl ProblemType {
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::PlanRejected | Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::DatabaseUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::AgentFailed => StatusCode::BAD_GATEWAY,
+            Self::DatabaseUnavailable | Self::AgentUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -143,6 +163,8 @@ impl ProblemType {
             Self::CommentNotFound => "Comment not found",
             Self::ProfileNotFound => "Profile not found",
             Self::DatabaseUnavailable => "Database unavailable",
+            Self::AgentFailed => "The planning agent gave no usable answer",
+            Self::AgentUnavailable => "The planning agent is unavailable",
         }
     }
 

@@ -36,3 +36,55 @@ impl Config {
         })
     }
 }
+
+/// The OpenAI-compatible gateway the planning agent calls (docs/contract/agent.md section 4.4).
+/// Kept apart from `Config` so that a missing model never stops the api from starting:
+/// `from_env` is `None` and the agent endpoints answer `503 agent-unavailable`.
+#[derive(Clone)]
+pub struct LlmGatewayConfig {
+    /// `LLM_GATEWAY_BASE_URL`; `/chat/completions` is appended to it.
+    pub base_url: String,
+    /// `LLM_GATEWAY_API_KEY`. Never logged: `Debug` prints it redacted.
+    pub api_key: String,
+    /// `LLM_GATEWAY_MODEL`.
+    pub model: String,
+    /// `LLM_GATEWAY_SEND_TIMEOUT` (`1` or `true`; default off): add a top-level `timeout`
+    /// member to each request. A LiteLLM proxy needs it, because it cuts each upstream call at
+    /// its own default (30 s); OpenAI and Gemini's OpenAI-compat endpoint may refuse an
+    /// unknown member with 400, so it is not sent unless asked for.
+    pub send_timeout: bool,
+}
+
+impl std::fmt::Debug for LlmGatewayConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LlmGatewayConfig")
+            .field("base_url", &self.base_url)
+            .field("api_key", &"<redacted>")
+            .field("model", &self.model)
+            .field("send_timeout", &self.send_timeout)
+            .finish()
+    }
+}
+
+impl LlmGatewayConfig {
+    /// All three required variables set and non-empty, or `None`.
+    pub fn from_env() -> Option<Self> {
+        let var = |name: &str| {
+            env::var(name)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        Some(Self {
+            base_url: var("LLM_GATEWAY_BASE_URL")?,
+            api_key: var("LLM_GATEWAY_API_KEY")?,
+            model: var("LLM_GATEWAY_MODEL")?,
+            send_timeout: var("LLM_GATEWAY_SEND_TIMEOUT").is_some_and(|v| is_truthy(&v)),
+        })
+    }
+}
+
+/// `1` or `true` (any case); anything else, including an unset variable, is off.
+fn is_truthy(v: &str) -> bool {
+    v == "1" || v.eq_ignore_ascii_case("true")
+}

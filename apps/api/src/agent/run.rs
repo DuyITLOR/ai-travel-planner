@@ -1,0 +1,780 @@
+//! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
+//! final JSON answer, within 12 tool calls and 90 seconds per request; `/agent/schedule`
+//! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
+//! model says, the server builds the reply: names, prices and amounts come from the data, and
+//! the rules run a last time on the schedule returned.
+
+use std::{cmp::Reverse, collections::HashSet, time::Duration};
+
+use chrono::{Datelike, NaiveDate};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use super::{
+    llm::{ChatModel, Message, ModelError, Reply, ToolCall, ToolChoice},
+    model::{
+        CANDIDATES_MAX, CandidateView, ChatLine, PlaceData, REASON_LEN_MAX, ScheduleReply, Speaker,
+        SuggestReply, TripRequest, format_hhmm, is_place_id, parse_trip_request, truncate_utf16,
+        vnd, weekday_key,
+    },
+    store::{LOOKUP_IDS_MAX, PlaceStore, StoreError},
+    tools::{ScheduleContext, parse_draft, run_suggest_tool, schedule_specs, suggest_specs},
+    validator::{Checked, check},
+};
+
+/// Section 4.4: tool calls per request.
+pub const MAX_TOOL_CALLS: usize = 12;
+/// Section 4.4: time per request.
+pub const DEADLINE: Duration = Duration::from_secs(90);
+/// Section 4.4: repair rounds of `/agent/schedule`.
+pub const REPAIR_ROUNDS: usize = 2;
+/// Section 2 `agent-failed`: one reminder after an answer that is not the JSON asked for.
+const REPROMPTS: usize = 1;
+/// The gateway's own timeout is a little longer than the deadline, so the deadline decides.
+const GATEWAY_GRACE: Duration = Duration::from_secs(1);
+/// Stands in for a candidate `reason` with a digit: the model's numbers (prices, hours) may be
+/// wrong next to the price the server shows, so none of them reaches the client.
+pub const NEUTRAL_REASON: &str = "Hợp với yêu cầu của bạn.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentError {
+    /// `503 agent-unavailable`.
+    Unavailable(String),
+    /// `502 agent-failed`.
+    Failed(String),
+    /// The data store failed while a tool ran.
+    Store(StoreError),
+}
+
+impl From<StoreError> for AgentError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+/// What one run did, for the log (section 4.4; the proposal's "how do we know it is wrong").
+#[derive(Debug, Default)]
+struct Stats {
+    tool_calls: usize,
+    repair_rounds: usize,
+    violations: Vec<&'static str>,
+}
+
+fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(
+        endpoint,
+        tool_calls = stats.tool_calls,
+        repair_rounds = stats.repair_rounds,
+        violations = ?stats.violations,
+        elapsed_ms,
+        outcome,
+        "agent run"
+    );
+}
+
+/// One model call, bounded by the deadline. `Ok(None)` means the deadline passed.
+async fn ask(
+    model: &dyn ChatModel,
+    messages: &[Message],
+    tools: &[Value],
+    choice: ToolChoice,
+    deadline: Instant,
+) -> Result<Option<Reply>, AgentError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Ok(None);
+    }
+    match tokio::time::timeout_at(
+        deadline,
+        model.complete(messages, tools, choice, remaining + GATEWAY_GRACE),
+    )
+    .await
+    {
+        Err(_) => Ok(None),
+        Ok(Ok(reply)) => Ok(Some(reply)),
+        Ok(Err(ModelError::Unavailable(e))) => Err(AgentError::Unavailable(e)),
+        Ok(Err(ModelError::BadResponse(e))) => Err(AgentError::Failed(e)),
+    }
+}
+
+/// The arguments of a tool call; anything but an object is answered with an error.
+fn tool_args(call_arguments: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(call_arguments)
+        .ok()
+        .filter(Value::is_object)
+}
+
+fn bad_args() -> Value {
+    json!({ "error": "arguments phải là một JSON object" })
+}
+
+/// The answer to a call made past the limit: not run, but answered, because a gateway refuses
+/// a history where a tool call has no result.
+fn over_limit(call: &ToolCall) -> Message {
+    Message::Tool {
+        call_id: call.id.clone(),
+        content: json!({ "error": format!("đã hết {MAX_TOOL_CALLS} lượt gọi tool, tool này không chạy") })
+            .to_string(),
+    }
+}
+
+/// The model's turn once the 12 tool calls of section 4.4 are spent: tools are listed but not
+/// offered (`tool_choice: none`), so the extra call is not a tool call.
+fn choice_for(last_turn: bool) -> ToolChoice {
+    if last_turn {
+        ToolChoice::None
+    } else {
+        ToolChoice::Auto
+    }
+}
+
+/// The JSON object in a final answer, tolerating code fences or a sentence around it.
+pub fn extract_json(content: &str) -> Option<Value> {
+    let text = content.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(text)
+        && v.is_object()
+    {
+        return Some(v);
+    }
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    // Both are ASCII, so the range falls on character boundaries; `get` checks anyway.
+    let inner = text.get(start..=end)?;
+    serde_json::from_str::<Value>(inner)
+        .ok()
+        .filter(Value::is_object)
+}
+
+fn weekday_vi(day: NaiveDate) -> &'static str {
+    match weekday_key(day.weekday()) {
+        "mon" => "thứ Hai",
+        "tue" => "thứ Ba",
+        "wed" => "thứ Tư",
+        "thu" => "thứ Năm",
+        "fri" => "thứ Sáu",
+        "sat" => "thứ Bảy",
+        _ => "Chủ nhật",
+    }
+}
+
+fn chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+// ---------- /agent/suggest ----------
+
+fn suggest_prompt(today: NaiveDate) -> String {
+    format!(
+        "Bạn là Agent lập lịch du lịch MỘT NGÀY ở TP.HCM của ứng dụng AI Travel Planner. \
+Hôm nay là {weekday}, {today} (giờ Việt Nam).\n\
+Việc của bạn: từ hội thoại, rút ra yêu cầu chuyến đi rồi đề xuất 8–12 địa điểm hợp nhất.\n\
+Luật:\n\
+- Chỉ nói chuyện lập lịch ở TP.HCM. Câu hỏi khác thì từ chối ngắn gọn, lịch sự và hỏi lại về chuyến đi.\n\
+- Cần đủ: ngày (YYYY-MM-DD), giờ bắt đầu và kết thúc (HH:MM), số người (1–20), mức chi tối đa mỗi người (VND). \
+Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
+- Chỉ dùng địa điểm lấy từ tool search_places; mỗi placeId phải đúng như tool trả về. Không bịa địa điểm.\n\
+- Chấm mỗi điểm 0–10 theo độ hợp với yêu cầu, kèm một câu lý do tiếng Việt nói vì sao điểm đó hợp \
+(loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
+- Trong reason và text TUYỆT ĐỐI không viết con số, giá tiền hay giờ giấc: server tự hiện giá và giờ \
+từ dữ liệu. Không tự tính tiền.\n\
+- Dùng ít tool nhất có thể (tối đa {max_tools} lần cho cả lượt).\n\
+Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác, theo một trong hai dạng:\n\
+{{\"kind\":\"question\",\"text\":\"<câu hỏi tiếng Việt>\"}}\n\
+{{\"kind\":\"candidates\",\"text\":\"<một câu tiếng Việt>\",\
+\"request\":{{\"day\":\"YYYY-MM-DD\",\"start\":\"HH:MM\",\"end\":\"HH:MM\",\"people\":4,\
+\"budgetPerPersonVnd\":500000,\"interests\":[\"bảo tàng\"]}},\
+\"candidates\":[{{\"placeId\":\"p001\",\"score\":9,\"reason\":\"<một câu>\"}}]}}",
+        weekday = weekday_vi(today),
+        max_tools = MAX_TOOL_CALLS,
+    )
+}
+
+/// The model's final answer to `/agent/suggest`, before the server checks it.
+enum SuggestAnswer {
+    Question(String),
+    Candidates {
+        text: String,
+        request: Value,
+        picks: Vec<(String, u8, String)>,
+    },
+}
+
+fn score_of(v: Option<&Value>) -> u8 {
+    let Some(r) = v.and_then(Value::as_f64).filter(|f| f.is_finite()) else {
+        return 0;
+    };
+    let r = r.round().clamp(0.0, 10.0);
+    (0u8..=10).find(|n| f64::from(*n) == r).unwrap_or(0)
+}
+
+fn parse_suggest_answer(content: &str) -> Result<SuggestAnswer, &'static str> {
+    let v = extract_json(content).ok_or("câu trả lời không phải một JSON object")?;
+    let text = v
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| chars(t, 2000));
+    match v.get("kind").and_then(Value::as_str) {
+        Some("question") => text
+            .map(SuggestAnswer::Question)
+            .ok_or("dạng question cần text"),
+        Some("candidates") => {
+            let list = v
+                .get("candidates")
+                .and_then(Value::as_array)
+                .ok_or("dạng candidates cần mảng candidates")?;
+            let picks = list
+                .iter()
+                .filter_map(|c| {
+                    let id = c.get("placeId").and_then(Value::as_str)?;
+                    let reason = c
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .map_or_else(
+                            || "Agent không nêu lý do.".to_string(),
+                            |r| {
+                                if r.chars().any(char::is_numeric) {
+                                    NEUTRAL_REASON.to_string()
+                                } else {
+                                    truncate_utf16(r, REASON_LEN_MAX)
+                                }
+                            },
+                        );
+                    Some((chars(id, 20), score_of(c.get("score")), reason))
+                })
+                .take(LOOKUP_IDS_MAX)
+                .collect();
+            Ok(SuggestAnswer::Candidates {
+                text: text.unwrap_or_else(|| {
+                    "Đây là các điểm hợp với chuyến đi, bạn bỏ hoặc ghim rồi bấm Xếp lịch nhé."
+                        .to_string()
+                }),
+                request: v.get("request").cloned().unwrap_or(Value::Null),
+                picks,
+            })
+        }
+        _ => Err("kind phải là \"question\" hoặc \"candidates\""),
+    }
+}
+
+/// Section 4.1: a TripRequest that breaks the rules counts as missing information.
+fn missing_info_question(errors: &[Value]) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for e in errors {
+        let pointer = e.get("pointer").and_then(Value::as_str).unwrap_or("");
+        let part = match pointer.split('/').nth(1).unwrap_or("") {
+            "day" => "ngày đi",
+            "start" | "end" => "giờ bắt đầu và kết thúc",
+            "people" => "số người (1–20)",
+            "budgetPerPersonVnd" => "mức chi tối đa mỗi người",
+            "interests" => "sở thích",
+            _ => "ngày, khung giờ, số người và mức chi mỗi người",
+        };
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    format!(
+        "Mình cần thêm thông tin để lên lịch: {}. Bạn cho mình biết nhé?",
+        parts.join(", ")
+    )
+}
+
+/// Turns the model's picks into candidates: unknown or ineligible ids are dropped with a
+/// warning; every field but score and reason comes from the data.
+async fn resolve_candidates(
+    store: &dyn PlaceStore,
+    picks: Vec<(String, u8, String)>,
+) -> Result<(Vec<CandidateView>, Vec<String>), AgentError> {
+    let mut seen = HashSet::new();
+    let picks: Vec<(String, u8, String)> = picks
+        .into_iter()
+        .filter(|(id, _, _)| seen.insert(id.clone()))
+        .collect();
+    let ids: Vec<String> = picks
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .filter(|id| is_place_id(id))
+        .collect();
+    let (places, menu) = if ids.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        (store.places(&ids).await?, store.menus(&ids).await?)
+    };
+    let with_items: HashSet<&str> = menu.iter().map(|m| m.place_id.as_str()).collect();
+
+    let mut unknown = Vec::new();
+    let mut out = Vec::new();
+    for (id, score, reason) in picks {
+        match places.iter().find(|p| p.id == id) {
+            Some(p) if p.has_hours() && with_items.contains(p.id.as_str()) => {
+                out.push(CandidateView::new(p, score, reason));
+            }
+            _ => unknown.push(id),
+        }
+    }
+    out.sort_by_key(|c| std::cmp::Reverse(c.score));
+    let mut warnings = Vec::new();
+    if !unknown.is_empty() {
+        let shown: Vec<&str> = unknown.iter().take(5).map(String::as_str).collect();
+        warnings.push(format!(
+            "Đã bỏ {} điểm Agent đưa ra nhưng không có trong dữ liệu (hoặc không có giờ mở cửa, món): {}.",
+            unknown.len(),
+            shown.join(", ")
+        ));
+    }
+    if out.len() > CANDIDATES_MAX {
+        out.truncate(CANDIDATES_MAX);
+    }
+    Ok((out, warnings))
+}
+
+/// `POST /agent/suggest` after its checks (section 4.1).
+pub async fn suggest(
+    model: &dyn ChatModel,
+    store: &dyn PlaceStore,
+    lines: &[ChatLine],
+    today: NaiveDate,
+    limit: Duration,
+) -> Result<SuggestReply, AgentError> {
+    let started = Instant::now();
+    let mut stats = Stats::default();
+    let result = suggest_inner(model, store, lines, today, started + limit, &mut stats).await;
+    let outcome = match &result {
+        Ok(SuggestReply::Question { .. }) => "question",
+        Ok(SuggestReply::Candidates { .. }) => "candidates",
+        Err(AgentError::Unavailable(_)) => "agent-unavailable",
+        Err(AgentError::Failed(_)) => "agent-failed",
+        Err(AgentError::Store(_)) => "store-error",
+    };
+    log_run("suggest", &stats, started, outcome);
+    result
+}
+
+async fn suggest_inner(
+    model: &dyn ChatModel,
+    store: &dyn PlaceStore,
+    lines: &[ChatLine],
+    today: NaiveDate,
+    deadline: Instant,
+    stats: &mut Stats,
+) -> Result<SuggestReply, AgentError> {
+    let tools = suggest_specs();
+    let mut messages = vec![Message::System(suggest_prompt(today))];
+    // Earlier answers are conversation, never tool results or data.
+    messages.extend(lines.iter().map(|l| match l.role {
+        Speaker::User => Message::User(l.text.clone()),
+        Speaker::Assistant => Message::Assistant {
+            content: Some(l.text.clone()),
+            tool_calls: Vec::new(),
+        },
+    }));
+    let mut reprompts = 0;
+
+    loop {
+        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
+        if last_turn {
+            messages.push(Message::User(format!(
+                "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
+                 một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng placeId đã thấy \
+                 trong kết quả tool."
+            )));
+        }
+        let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
+        else {
+            return Err(AgentError::Failed(
+                "deadline reached without an answer".into(),
+            ));
+        };
+
+        // On the last turn tool calls are not run: only the text can still be an answer.
+        if !last_turn && !reply.tool_calls.is_empty() {
+            messages.push(Message::Assistant {
+                content: reply.content.clone(),
+                tool_calls: reply.tool_calls.clone(),
+            });
+            for call in &reply.tool_calls {
+                if stats.tool_calls >= MAX_TOOL_CALLS {
+                    messages.push(over_limit(call));
+                    continue;
+                }
+                stats.tool_calls += 1;
+                let result = match tool_args(&call.arguments) {
+                    Some(args) => {
+                        match tokio::time::timeout_at(
+                            deadline,
+                            run_suggest_tool(store, &call.name, &args),
+                        )
+                        .await
+                        {
+                            Ok(r) => r?,
+                            Err(_) => {
+                                return Err(AgentError::Failed(
+                                    "deadline reached during a tool".into(),
+                                ));
+                            }
+                        }
+                    }
+                    None => bad_args(),
+                };
+                messages.push(Message::Tool {
+                    call_id: call.id.clone(),
+                    content: result.to_string(),
+                });
+            }
+            continue;
+        }
+
+        let content = reply.content.unwrap_or_default();
+        match parse_suggest_answer(&content) {
+            Ok(SuggestAnswer::Question(text)) => return Ok(SuggestReply::Question { text }),
+            Ok(SuggestAnswer::Candidates {
+                text,
+                request,
+                picks,
+            }) => {
+                let request = match parse_trip_request(Some(&request), "") {
+                    Ok(r) => r,
+                    Err(errors) => {
+                        return Ok(SuggestReply::Question {
+                            text: missing_info_question(&errors),
+                        });
+                    }
+                };
+                let (candidates, warnings) = resolve_candidates(store, picks).await?;
+                if candidates.is_empty() {
+                    return Err(AgentError::Failed(
+                        "no candidate left after the check".into(),
+                    ));
+                }
+                return Ok(SuggestReply::Candidates {
+                    text,
+                    request,
+                    candidates,
+                    warnings,
+                });
+            }
+            Err(why) if reprompts < REPROMPTS && !last_turn => {
+                reprompts += 1;
+                messages.push(Message::Assistant {
+                    content: Some(content),
+                    tool_calls: Vec::new(),
+                });
+                messages.push(Message::User(format!(
+                    "Câu trả lời chưa đúng định dạng ({why}). Trả lời lại CHỈ bằng một JSON object \
+                     theo đúng một trong hai dạng đã nêu."
+                )));
+            }
+            Err(why) => return Err(AgentError::Failed(format!("unusable answer: {why}"))),
+        }
+    }
+}
+
+// ---------- /agent/schedule ----------
+
+fn schedule_prompt() -> String {
+    format!(
+        "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
+dùng đã chọn, kèm giờ mở cửa ngày đó, thực đơn và thời gian đi xe máy giữa các điểm.\n\
+Luật:\n\
+- Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
+- Mỗi điểm nằm trọn trong khung giờ chuyến đi và trong một khung giờ mở cửa của ngày đó.\n\
+- Các điểm không chồng giờ; khoảng trống giữa hai điểm liền nhau ít nhất bằng số phút đi xe máy.\n\
+- Tổng tiền mỗi người không vượt mức chi mỗi người. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
+- Gọi validate_plan để kiểm tra trước khi trả lời. Tối đa {max_tools} lần gọi tool cho cả lượt.\n\
+- quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
+Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
+{{\"stops\":[{{\"placeId\":\"p001\",\"start\":\"09:00\",\"end\":\"10:30\",\
+\"items\":[{{\"itemId\":\"p001-m1\",\"quantity\":1}}]}}]}}",
+        max_tools = MAX_TOOL_CALLS,
+    )
+}
+
+/// The request and the chosen places, written out so the model needs few tool calls.
+fn schedule_brief(request: &TripRequest, ids: &[String], data: &PlaceData) -> String {
+    let (today, _) = request.weekday_keys().unwrap_or(("", ""));
+    let places: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| data.places.get(id))
+        .map(|p| {
+            let hours: Vec<String> = p
+                .ranges(today)
+                .into_iter()
+                .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
+                .collect();
+            let menu: Vec<Value> = data
+                .menus
+                .get(&p.id)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|m| json!({ "itemId": m.item_id, "name": m.name, "priceVnd": m.price_vnd }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({
+                "placeId": p.id,
+                "name": p.name,
+                "category": p.category,
+                "hoursThatDay": hours,
+                "typicalDurationMin": p.typical_duration_min,
+                "menu": menu,
+            })
+        })
+        .collect();
+    let mut travel = Vec::new();
+    for a in ids {
+        for b in ids {
+            if a != b
+                && let Some(m) = data.minutes(a, b)
+            {
+                travel.push(format!("{a}->{b}: {m}"));
+            }
+        }
+    }
+    format!(
+        "Yêu cầu: {}\nCác điểm đã chọn: {}\nPhút đi xe máy: {}",
+        json!(request),
+        Value::Array(places),
+        travel.join(", ")
+    )
+}
+
+fn repair_message(checked: &Checked) -> String {
+    let list: Vec<String> = checked
+        .violations
+        .iter()
+        .map(|v| format!("- [{}] {}", v.rule, v.message))
+        .collect();
+    format!(
+        "Server kiểm tra lịch và thấy còn vi phạm:\n{}\nSửa lịch (đổi giờ, bỏ hoặc thay điểm, bớt món) \
+         rồi trả lại CHỈ một JSON object đúng dạng như trước.",
+        list.join("\n")
+    )
+}
+
+/// Where a draft came from. The order is the preference on a tie: a final answer is what the
+/// model meant to return, a `validate_plan` call may be a partial probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Answer,
+    Probe,
+}
+
+struct Draft {
+    checked: Checked,
+    source: Source,
+}
+
+/// Smaller is better: fewer violations, then more stops, then a final answer over a probe.
+fn rank(checked: &Checked, source: Source) -> (usize, Reverse<usize>, Source) {
+    (
+        checked.violations.len(),
+        Reverse(checked.stops.len()),
+        source,
+    )
+}
+
+/// Keeps the best draft so far (section 4.4 "bản tốt nhất"); on a full tie the later one. A
+/// draft without a stop is no schedule at all, so it never counts.
+fn keep_best(best: &mut Option<Draft>, checked: Checked, source: Source) {
+    if checked.stops.is_empty() {
+        return;
+    }
+    if best
+        .as_ref()
+        .is_none_or(|b| rank(&checked, source) <= rank(&b.checked, b.source))
+    {
+        *best = Some(Draft { checked, source });
+    }
+}
+
+fn schedule_text(checked: &Checked) -> String {
+    if checked.stops.is_empty() {
+        return "Agent chưa xếp được điểm nào vào lịch.".to_string();
+    }
+    let mut text = format!(
+        "Lịch {} điểm, mỗi người khoảng {}.",
+        checked.stops.len(),
+        vnd(checked.cost.per_person_vnd)
+    );
+    if !checked.violations.is_empty() {
+        text.push_str(&format!(
+            " Lịch còn {} vi phạm, chỉ là bản nháp.",
+            checked.violations.len()
+        ));
+    }
+    text
+}
+
+/// `POST /agent/schedule` after its checks (section 4.2). `ids` are the request's `placeIds`
+/// in order, `data` their places, menus and travel times.
+pub async fn schedule(
+    model: &dyn ChatModel,
+    request: &TripRequest,
+    ids: &[String],
+    data: &PlaceData,
+    limit: Duration,
+) -> Result<ScheduleReply, AgentError> {
+    let started = Instant::now();
+    let mut stats = Stats::default();
+    let result = schedule_inner(model, request, ids, data, started + limit, &mut stats).await;
+    let outcome = match &result {
+        Ok(r) if r.complete => "complete",
+        Ok(_) => "draft",
+        Err(AgentError::Unavailable(_)) => "agent-unavailable",
+        Err(AgentError::Failed(_)) => "agent-failed",
+        Err(AgentError::Store(_)) => "store-error",
+    };
+    if let Ok(r) = &result {
+        stats.violations = r.violations.iter().map(|v| v.rule).collect();
+    }
+    log_run("schedule", &stats, started, outcome);
+    result
+}
+
+async fn schedule_inner(
+    model: &dyn ChatModel,
+    request: &TripRequest,
+    ids: &[String],
+    data: &PlaceData,
+    deadline: Instant,
+    stats: &mut Stats,
+) -> Result<ScheduleReply, AgentError> {
+    let allowed: HashSet<String> = ids.iter().cloned().collect();
+    let ctx = ScheduleContext {
+        request,
+        allowed: &allowed,
+        data,
+    };
+    let tools = schedule_specs();
+    let mut messages = vec![
+        Message::System(schedule_prompt()),
+        Message::User(schedule_brief(request, ids, data)),
+    ];
+    let mut best: Option<Draft> = None;
+    let mut warnings = Vec::new();
+    let mut reprompts = 0;
+    let mut repairs_spent = false;
+
+    loop {
+        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
+        if last_turn {
+            warnings.push(format!(
+                "Agent đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool nên phải trả lời ngay; \
+                 đây là bản lịch tốt nhất đã có."
+            ));
+            messages.push(Message::User(format!(
+                "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
+                 một JSON object {{\"stops\":[...]}} như đã nêu."
+            )));
+        }
+        let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
+        else {
+            warnings.push(
+                "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),
+            );
+            break;
+        };
+
+        // On the last turn tool calls are not run: only the text can still be an answer.
+        if !last_turn && !reply.tool_calls.is_empty() {
+            messages.push(Message::Assistant {
+                content: reply.content.clone(),
+                tool_calls: reply.tool_calls.clone(),
+            });
+            for call in &reply.tool_calls {
+                if stats.tool_calls >= MAX_TOOL_CALLS {
+                    messages.push(over_limit(call));
+                    continue;
+                }
+                stats.tool_calls += 1;
+                let result = match tool_args(&call.arguments) {
+                    Some(args) => {
+                        let outcome = ctx.run(&call.name, &args);
+                        if let Some(draft) = outcome.draft {
+                            keep_best(&mut best, draft, Source::Probe);
+                        }
+                        outcome.result
+                    }
+                    None => bad_args(),
+                };
+                messages.push(Message::Tool {
+                    call_id: call.id.clone(),
+                    content: result.to_string(),
+                });
+            }
+            continue;
+        }
+
+        let content = reply.content.unwrap_or_default();
+        let parsed = extract_json(&content)
+            .ok_or_else(|| "câu trả lời không phải một JSON object".to_string())
+            .and_then(|v| parse_draft(&v));
+        match parsed {
+            Ok(draft) => {
+                let checked = check(request, &draft, &allowed, data);
+                let done = checked.violations.is_empty();
+                let feedback = (!done).then(|| repair_message(&checked));
+                keep_best(&mut best, checked, Source::Answer);
+                let Some(feedback) = feedback else {
+                    break;
+                };
+                if last_turn {
+                    break;
+                }
+                if stats.repair_rounds >= REPAIR_ROUNDS {
+                    repairs_spent = true;
+                    break;
+                }
+                stats.repair_rounds += 1;
+                messages.push(Message::Assistant {
+                    content: Some(content),
+                    tool_calls: Vec::new(),
+                });
+                messages.push(Message::User(feedback));
+            }
+            Err(why) if reprompts < REPROMPTS && !last_turn => {
+                reprompts += 1;
+                messages.push(Message::Assistant {
+                    content: Some(content),
+                    tool_calls: Vec::new(),
+                });
+                messages.push(Message::User(format!(
+                    "Câu trả lời chưa đúng định dạng ({why}). Trả lời lại CHỈ bằng một JSON object \
+                     {{\"stops\":[...]}} như đã nêu."
+                )));
+            }
+            Err(_) => {
+                // The last turn already carries the tool-limit warning.
+                if !last_turn {
+                    warnings.push(
+                        "Agent trả lời sai định dạng; đây là bản lịch tốt nhất đã có.".into(),
+                    );
+                }
+                break;
+            }
+        }
+    }
+
+    let Some(Draft { checked: best, .. }) = best else {
+        return Err(AgentError::Failed("no schedule before the limits".into()));
+    };
+    if repairs_spent && !best.violations.is_empty() {
+        warnings.push(format!(
+            "Sau {REPAIR_ROUNDS} lần sửa lịch vẫn còn vi phạm; đây là bản nháp tốt nhất."
+        ));
+    }
+    Ok(ScheduleReply {
+        text: schedule_text(&best),
+        complete: best.violations.is_empty(),
+        stops: best.stops,
+        cost: best.cost,
+        violations: best.violations,
+        warnings,
+    })
+}
