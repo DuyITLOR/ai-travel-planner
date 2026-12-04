@@ -404,6 +404,8 @@ ghi những gì người dùng đã nói rõ về chuyến đi, trường chưa 
 tối đa {questions_max} câu, mỗi câu tối đa {options_max} lựa chọn ngắn) chỉ dành cho điều khác, vd sở thích; \
 mỗi câu ghi about là day, time, people, budget hoặc other (câu nói về điều gì). \
 Chuyện không phải lập lịch thì missing và questions để rỗng và BỎ request.\n\
+Viết `text` bằng chữ thường, không dùng markdown (không `**`, `#`, gạch đầu dòng `-`/`*`, bảng hay \
+code block); xuống dòng bình thường nếu cần.\n\
 Trả lời CHỈ là một JSON object, không thêm chữ nào khác, theo một trong hai dạng:\n\
 {{\"kind\":\"question\",\"text\":\"<câu hỏi tiếng Việt>\",\"missing\":[\"day\",\"people\"],\
 \"request\":{{\"start\":\"09:00\",\"end\":\"18:00\",\"budgetPerPersonVnd\":500000,\"interests\":[\"bảo tàng\"]}},\

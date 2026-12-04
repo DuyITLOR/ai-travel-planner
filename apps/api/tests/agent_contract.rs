@@ -2199,6 +2199,32 @@ async fn s4_1_a_question_about_a_required_field_is_the_servers() {
     );
 }
 
+// ---------- 4.4 prompts ----------
+
+#[tokio::test]
+async fn s4_4_prompts_ask_for_plain_text() {
+    // The web shows `text` as plain text, so both prompts whose answer carries `text` say so.
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        candidates(&["p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 2, "one plan call, one loop call");
+    for n in 0..2 {
+        let prompt = match &model.request(n)[0] {
+            Message::System(text) => text.clone(),
+            other => panic!("call {n} starts with the prompt, not {other:?}"),
+        };
+        assert!(prompt.contains("không dùng markdown"), "call {n}: {prompt}");
+    }
+}
+
 // ---------- 4.1 context ----------
 
 /// The scripted answer `step`, reporting `prompt + completion` tokens like a gateway's `usage`.

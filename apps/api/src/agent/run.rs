@@ -227,6 +227,8 @@ Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
 (loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
 - Trong reason và text TUYỆT ĐỐI không viết con số, giá tiền hay giờ giấc: server tự hiện giá và giờ \
 từ dữ liệu. Không tự tính tiền.\n\
+- Viết `text` bằng chữ thường, không dùng markdown (không `**`, `#`, gạch đầu dòng `-`/`*`, bảng hay \
+code block); xuống dòng bình thường nếu cần.\n\
 - Dùng ít tool nhất có thể (tối đa {max_tools} lần cho cả lượt).\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác, theo một trong hai dạng:\n\
 {{\"kind\":\"question\",\"text\":\"<câu hỏi tiếng Việt>\"}}\n\
