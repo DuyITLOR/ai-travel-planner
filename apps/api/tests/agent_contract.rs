@@ -649,7 +649,7 @@ async fn s4_1_question_kind_passes_through_and_history_stays_conversation() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         res.json,
-        json!({ "kind": "question", "text": "Bạn đi ngày nào?" })
+        json!({ "kind": "question", "text": "Bạn đi ngày nào?", "questions": [] })
     );
     let sent = model.request(0);
     assert!(matches!(sent[0], Message::System(_)));
@@ -876,7 +876,10 @@ async fn s4_1_one_reminder_then_502_after_an_unparseable_reply_twice() {
         }),
     ]);
     let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi")).await;
-    assert_eq!(res.json, json!({ "kind": "question", "text": "Ngày nào?" }));
+    assert_eq!(
+        res.json,
+        json!({ "kind": "question", "text": "Ngày nào?", "questions": [] })
+    );
 }
 
 // ---------- 4.2 / 4.4 / 4.5 /agent/schedule ----------
@@ -1142,15 +1145,16 @@ async fn s4_4_suggest_answers_after_the_12th_tool_call() {
     };
     assert!(content.contains("error"));
 
-    // The last answer unusable: 502, and no further call.
+    // The last answer unusable twice, after its one reminder: 502, and no further call.
     let mut steps: Vec<Step> = (0..12)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
     steps.push(calls("get_menu", json!({ "placeId": "p001" })));
+    steps.push(calls("get_menu", json!({ "placeId": "p001" })));
     let model = Scripted::new(steps);
     let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi")).await;
     assert_problem(&res, ProblemType::AgentFailed);
-    assert_eq!(model.calls(), 13);
+    assert_eq!(model.calls(), 14);
 }
 
 #[tokio::test]
@@ -1441,7 +1445,7 @@ async fn s4_4_planner_asks_for_missing_information_after_one_call_without_tools(
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         res.json,
-        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?" })
+        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?", "questions": [] })
     );
     assert_eq!(model.calls(), 1);
     assert_eq!(model.choice(0), ToolChoice::None);
@@ -1477,7 +1481,7 @@ async fn s4_4_planner_searches_run_on_the_server_then_the_loop_reads_them_and_th
     );
     let note = note(&model, 1);
     assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
-    assert!(note.contains("Còn 11 lượt gọi tool"), "{note}");
+    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
 }
 
 #[tokio::test]
@@ -1509,8 +1513,7 @@ async fn s4_4_planner_widens_a_search_that_finds_too_few_places() {
         note.contains("- museum: chỉ 1 điểm, đã tìm rộng hơn (bỏ quận, sở thích): 2 điểm ✓"),
         "{note}"
     );
-    // The first search and its widening are two tool calls.
-    assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
+    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
 }
 
 #[tokio::test]
@@ -1591,14 +1594,14 @@ async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_searc
         note.contains("- [Agent tìm thêm] street_food: 2 điểm ✓"),
         "{note}"
     );
-    // The planned search and the new one count; the repeated one does not.
+    // The planned search does not count; the repeated call and the new one do.
     assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
 }
 
 #[tokio::test]
 async fn s4_4_an_unusable_plan_falls_back_to_the_loop() {
     let model = Scripted::new(vec![
-        says(json!({ "kind": "plan", "request": {}, "searches": [] })),
+        planned(trip("2026-12-05"), json!([{ "category": "spaceport" }])),
         says(json!({ "kind": "question", "text": "Bạn đi mấy người?" })),
     ]);
     let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
@@ -1638,4 +1641,550 @@ async fn s4_4_an_unreachable_gateway_during_the_plan_is_503() {
     let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
     assert_problem(&res, ProblemType::AgentUnavailable);
     assert_eq!(model.calls(), 1);
+}
+
+// ---------- 3 Question / 4.1 questions of the planner ----------
+
+/// The maxima of every `a–b` range on a line of the contract, in order.
+fn range_maxes(line: &str) -> Vec<usize> {
+    line.split('–')
+        .skip(1)
+        .filter_map(|after| {
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+struct QuestionLimits {
+    questions: usize,
+    options: usize,
+    text: usize,
+    option: usize,
+}
+
+/// The Question limits of sections 3 and 4.1, read from the contract file.
+fn question_limits() -> QuestionLimits {
+    let doc = contract();
+    let section = &doc[doc.find("### Question").expect("Question of section 3")..];
+    let row = |field: &str| {
+        let head = format!("| `{field}`");
+        section
+            .lines()
+            .find(|l| l.starts_with(&head))
+            .unwrap_or_else(|| panic!("the `{field}` row of Question"))
+    };
+    let questions = doc
+        .lines()
+        .find(|l| l.contains("`questions` của dạng `question`"))
+        .expect("the questions rule of section 4.1");
+    let options = range_maxes(row("options"));
+    QuestionLimits {
+        questions: range_maxes(questions)[0],
+        options: options[0],
+        text: range_maxes(row("text"))[0],
+        option: options[1],
+    }
+}
+
+fn question_example() -> Value {
+    examples()
+        .into_iter()
+        .find(|e| e.get("options").is_some() && e.get("kind").is_none())
+        .expect("the Question example of section 3")
+}
+
+fn utf16(v: &Value) -> usize {
+    v.as_str().expect("a string").encode_utf16().count()
+}
+
+/// Every question has exactly the members of section 3, within its limits.
+fn assert_questions_in_limits(questions: &Value) {
+    let limits = question_limits();
+    let list = questions.as_array().expect("questions is an array");
+    assert!(list.len() <= limits.questions, "{questions}");
+    for q in list {
+        let mut keys: Vec<&str> = q.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["id", "multiple", "options", "text"], "{q}");
+        assert!(q["id"].is_string() && q["multiple"].is_boolean(), "{q}");
+        assert!((1..=limits.text).contains(&utf16(&q["text"])), "{q}");
+        let options = q["options"].as_array().unwrap();
+        assert!(options.len() <= limits.options, "{q}");
+        for o in options {
+            assert!((1..=limits.option).contains(&utf16(o)), "{q}");
+        }
+    }
+}
+
+#[test]
+fn s3_the_question_example_matches_the_reply_shape() {
+    let limits = question_limits();
+    assert_eq!(
+        (limits.questions, limits.options, limits.text, limits.option),
+        (4, 6, 120, 40)
+    );
+    assert_questions_in_limits(&json!([question_example()]));
+    let reply = examples()
+        .into_iter()
+        .find(|e| e["kind"] == "question")
+        .expect("the question example of section 4.1");
+    assert!(!reply["questions"].as_array().unwrap().is_empty());
+    assert_questions_in_limits(&reply["questions"]);
+}
+
+#[tokio::test]
+async fn s4_1_planner_question_lists_server_options_for_missing_fields() {
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question",
+        "text": "Bạn đi ngày nào, mấy người?",
+        "missing": ["people", "day"],
+        "questions": [{
+            "about": "people", "text": "Nhóm bạn đi mấy người?", "options": ["100 người"]
+        }]
+    }))]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi bảo tàng")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 1);
+    assert_eq!(res.json["kind"], "question");
+    let questions = &res.json["questions"];
+    assert_questions_in_limits(questions);
+    let ids: Vec<&str> = questions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["day", "people"]);
+    // The options of a TripRequest field are the server's, like the contract's example.
+    assert_eq!(questions[1], question_example());
+    let days = questions[0]["options"].as_array().unwrap();
+    assert!(
+        days[0].as_str().unwrap().starts_with("Hôm nay ("),
+        "{days:?}"
+    );
+}
+
+#[tokio::test]
+async fn s4_1_planner_extra_questions_are_bounded() {
+    let limits = question_limits();
+    let long = "Bạn có muốn ghé thêm ".repeat(10);
+    let questions: Vec<Value> = (0..6)
+        .map(|i| {
+            let options: Vec<String> = (0..10).map(|j| format!("{long}{i}{j}")).collect();
+            json!({ "text": format!("{long}{i}"), "options": options, "multiple": true })
+        })
+        .collect();
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question", "text": "Bạn thích gì?", "questions": questions
+    }))]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 1);
+    let list = res.json["questions"].as_array().unwrap();
+    assert_eq!(list.len(), limits.questions);
+    for q in list {
+        assert_eq!(utf16(&q["text"]), limits.text);
+        // Cut to the limit, the ten options are all the same text: one is left.
+        assert_eq!(q["options"].as_array().unwrap().len(), 1);
+    }
+    assert_questions_in_limits(&res.json["questions"]);
+
+    let options: Vec<String> = (0..10).map(|j| format!("Lựa chọn {j}")).collect();
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question", "text": "Bạn thích gì?",
+        "questions": [{ "text": "Thích gì?", "options": options }]
+    }))]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi chơi")).await;
+    assert_eq!(
+        res.json["questions"][0]["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        limits.options
+    );
+    assert_eq!(res.json["questions"][0]["multiple"], false);
+}
+
+#[tokio::test]
+async fn s4_1_a_plan_request_that_breaks_the_rules_asks_at_once() {
+    let mut request = trip("2026-12-05");
+    request.as_object_mut().unwrap().remove("people");
+    let model = Scripted::new(vec![planned(request, json!([{ "category": "museum" }]))]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Mai đi")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 1);
+    assert_eq!(res.json["kind"], "question");
+    assert!(res.json["text"].as_str().unwrap().contains("số người"));
+    assert_questions_in_limits(&res.json["questions"]);
+    assert_eq!(res.json["questions"], json!([question_example()]));
+}
+
+#[tokio::test]
+async fn s4_1_off_topic_question_has_no_questions() {
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question",
+        "text": "Mình chỉ giúp lập lịch đi chơi ở TP.HCM. Bạn muốn đi đâu?"
+    }))]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Thời tiết Hà Nội?"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        res.json,
+        json!({
+            "kind": "question",
+            "text": "Mình chỉ giúp lập lịch đi chơi ở TP.HCM. Bạn muốn đi đâu?",
+            "questions": []
+        })
+    );
+}
+
+// ---------- 4.4 the planning step's limits and reminders ----------
+
+/// The number in "tối đa N <unit>" of section 4.4, with or without bold, read from the
+/// contract file.
+fn limit_of_4_4(unit: &str) -> usize {
+    let doc = contract();
+    let start = doc.find("### 4.4").expect("section 4.4");
+    let end = doc.find("### 4.5").expect("section 4.5");
+    doc[start..end]
+        .split("tối đa ")
+        .skip(1)
+        .find_map(|after| {
+            let after = after.trim_start_matches('*');
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            let rest = after[digits.len()..].trim_start();
+            rest.starts_with(unit)
+                .then(|| digits.parse().ok())
+                .flatten()
+        })
+        .unwrap_or_else(|| panic!("\"tối đa N {unit}\" in section 4.4"))
+}
+
+/// Section 4.4: tool calls of the model per request.
+fn tool_call_limit() -> usize {
+    limit_of_4_4("lần gọi tool")
+}
+
+/// Section 4.4: searches one plan may run.
+fn plan_search_limit() -> usize {
+    limit_of_4_4("lượt tìm")
+}
+
+fn tool_results<'a>(sent: &'a [Message], id: &str) -> Vec<&'a String> {
+    sent.iter()
+        .filter_map(|m| match m {
+            Message::Tool { call_id, content } if call_id == id => Some(content),
+            _ => None,
+        })
+        .collect()
+}
+
+fn prose(text: &str) -> Step {
+    Step::Answer(Reply {
+        content: Some(text.into()),
+        tool_calls: vec![],
+    })
+}
+
+#[tokio::test]
+async fn s4_4_planner_limits_come_from_the_contract() {
+    let searches: Vec<Value> = [
+        "cafe",
+        "museum",
+        "market",
+        "park_nature",
+        "nightlife",
+        "street_food",
+    ]
+    .iter()
+    .map(|c| json!({ "category": c }))
+    .collect();
+    let max = plan_search_limit();
+    assert!(
+        searches.len() > max,
+        "the plan asks for more than the limit"
+    );
+    let first: Vec<Value> = searches[..max]
+        .iter()
+        .map(|s| s["category"].clone())
+        .collect();
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), Value::Array(searches)),
+        candidates(&["p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let ran: Vec<Value> = seeded(&model, 1)
+        .into_iter()
+        .map(|(args, _)| args["category"].clone())
+        .collect();
+    assert_eq!(ran, first);
+}
+
+#[tokio::test]
+async fn s4_4_planner_searches_do_not_count_against_the_models_12() {
+    // The museum search is widened, so the server runs three searches in all.
+    let model = Scripted::new(vec![
+        planned(
+            trip("2026-12-05"),
+            json!([{ "category": "museum", "district": "Quận 1" }, { "category": "cafe" }]),
+        ),
+        candidates(&["p001", "p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(seeded(&model, 1).len(), 2);
+    let note = note(&model, 1);
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit());
+    assert!(note.contains(&left), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_a_repeated_search_without_day_hits_the_cache() {
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        calls("search_places", json!({ "category": "cafe", "limit": 8 })),
+        candidates(&["p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 3);
+    let sent = model.request(2);
+    let results = tool_results(&sent, "call-search_places");
+    assert_eq!(results.len(), 1);
+    let hit: Value = serde_json::from_str(results[0]).unwrap();
+    assert_eq!(hit["fromCache"], true, "{hit}");
+    assert_eq!(hit["count"], 2);
+    // The repeated call is not run again, but it is one of the model's calls.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    let note = note(&model, 2);
+    assert!(note.contains(&left), "{note}");
+    assert!(!note.contains("[Agent tìm thêm]"), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_a_model_search_without_day_runs_on_the_trip_day() {
+    // Its cache key is the trip's day, so the search that runs must be that day's too.
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "museum" }])),
+        calls("search_places", json!({ "category": "cafe" })),
+        candidates(&["p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let sent = model.request(2);
+    let results = tool_results(&sent, "call-search_places");
+    assert_eq!(results.len(), 1);
+    let ran: Value = serde_json::from_str(results[0]).unwrap();
+    assert!(ran.get("fromCache").is_none(), "{ran}");
+    let places = ran["places"].as_array().expect("places");
+    assert!(!places.is_empty(), "{ran}");
+    assert!(
+        places.iter().all(|p| p.get("hoursThatDay").is_some()),
+        "a search on a day lists each place's hours that day: {ran}"
+    );
+}
+
+#[tokio::test]
+async fn s4_4_repeated_calls_still_end_the_loop() {
+    let repeat = tool(
+        "search_places",
+        json!({ "category": "cafe", "day": "2026-12-05", "limit": 8 }),
+    );
+    let model = Scripted::with_fallback(
+        vec![planned(trip("2026-12-05"), json!([{ "category": "cafe" }]))],
+        Some(repeat),
+    );
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        post(
+            &app_planner(&model),
+            "/agent/suggest",
+            ask("Mai đi 4 người"),
+        ),
+    )
+    .await
+    .expect("the loop ends long before the deadline");
+    assert_problem(&res, ProblemType::AgentFailed);
+    // The plan call, one turn per tool call, then the last turn and its one reminder.
+    assert!(
+        model.calls() <= 1 + tool_call_limit() + 2,
+        "{} model calls",
+        model.calls()
+    );
+    let sent = model.request(model.calls() - 1);
+    let results = tool_results(&sent, "call-search_places");
+    assert_eq!(results.len(), tool_call_limit());
+    assert!(results.iter().all(|r| r.contains("fromCache")));
+}
+
+#[tokio::test]
+async fn s4_4_an_error_result_is_not_reused() {
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        calls("teleport", json!({ "to": "Quận 1" })),
+        calls("teleport", json!({ "to": "Quận 1" })),
+        candidates(&["p126"]),
+    ]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let sent = model.request(3);
+    let results = tool_results(&sent, "call-teleport");
+    assert_eq!(results.len(), 2);
+    for r in results {
+        assert!(r.contains("error"), "{r}");
+        assert!(!r.contains("fromCache"), "{r}");
+    }
+}
+
+#[tokio::test]
+async fn s4_4_the_plan_gets_one_reminder() {
+    let model = Scripted::new(vec![
+        prose("Mình sẽ tìm bảo tàng cho bạn nhé."),
+        says(json!({ "kind": "question", "text": "Bạn đi ngày nào?", "missing": ["day"] })),
+    ]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi bảo tàng")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["kind"], "question");
+    assert_eq!(res.json["questions"][0]["id"], "day");
+    assert_questions_in_limits(&res.json["questions"]);
+    assert_eq!(model.calls(), 2);
+    assert_eq!(model.choice(0), ToolChoice::None);
+    assert_eq!(model.choice(1), ToolChoice::None);
+    let reminded = model.request(1);
+    assert!(matches!(
+        &reminded[reminded.len() - 2],
+        Message::Assistant { content: Some(c), .. } if c.starts_with("Mình sẽ tìm")
+    ));
+    assert!(matches!(reminded.last(), Some(Message::User(t)) if t.contains("JSON object")));
+
+    // Prose twice: no third plan call, the loop runs as without a planner.
+    let model = Scripted::new(vec![
+        prose("Mình sẽ tìm bảo tàng cho bạn nhé."),
+        prose("Được, mình tìm ngay."),
+        says(json!({ "kind": "question", "text": "Bạn đi mấy người?" })),
+    ]);
+    let res = post(&app_planner(&model), "/agent/suggest", ask("Đi bảo tàng")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["text"], "Bạn đi mấy người?");
+    assert_eq!(model.calls(), 3);
+    assert_eq!(model.choice(2), ToolChoice::Auto);
+    assert!(matches!(model.request(2).last(), Some(Message::User(t)) if t == "Đi bảo tàng"));
+}
+
+#[tokio::test]
+async fn s4_4_the_last_turn_gets_one_reminder() {
+    let max = tool_call_limit();
+    let mut steps: Vec<Step> = (0..max)
+        .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
+        .collect();
+    steps.push(prose("Mình đã chọn xong rồi."));
+    steps.push(candidates(&["p001"]));
+    let model = Scripted::new(steps);
+    let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi 4 người")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["kind"], "candidates");
+    assert_eq!(model.calls(), max + 2);
+    assert_eq!(model.choice(max), ToolChoice::None);
+    assert_eq!(model.choice(max + 1), ToolChoice::None);
+    let limit_said = format!("Đã hết {max} lượt");
+    let said = model
+        .request(max + 1)
+        .iter()
+        .filter(|m| matches!(m, Message::User(t) if t.contains(&limit_said)))
+        .count();
+    assert_eq!(said, 1);
+}
+
+#[tokio::test]
+async fn s4_1_a_partial_request_finds_the_missing_fields() {
+    let mut request = trip("2026-12-05");
+    request.as_object_mut().unwrap().remove("people");
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question", "text": "Nhóm bạn đi mấy người?", "missing": [], "request": request
+    }))]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi bảo tàng"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 1);
+    assert_eq!(res.json["questions"], json!([question_example()]));
+}
+
+#[tokio::test]
+async fn s4_1_an_off_topic_question_with_an_empty_request_has_no_questions() {
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question",
+        "text": "Mình chỉ giúp lập lịch đi chơi ở TP.HCM. Bạn muốn đi đâu?",
+        "missing": [],
+        "request": {}
+    }))]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Thời tiết Hà Nội?"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["questions"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_1_a_question_about_a_required_field_is_the_servers() {
+    let model = Scripted::new(vec![says(json!({
+        "kind": "question",
+        "text": "Mỗi người chi bao nhiêu?",
+        "missing": [],
+        "questions": [{ "about": "budget", "text": "Mỗi người chi bao nhiêu?", "options": ["5đ"] }]
+    }))]);
+    let res = post(
+        &app_planner(&model),
+        "/agent/suggest",
+        ask("Mai đi bảo tàng"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let questions = &res.json["questions"];
+    assert_questions_in_limits(questions);
+    let list = questions.as_array().unwrap();
+    assert_eq!(list.len(), 1, "{questions}");
+    assert_eq!(list[0]["id"], "budget");
+    assert!(!questions.to_string().contains("\"5đ\""), "{questions}");
+    assert!(
+        !list[0]["options"].as_array().unwrap().is_empty(),
+        "{questions}"
+    );
 }

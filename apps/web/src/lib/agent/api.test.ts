@@ -54,9 +54,11 @@ describe('agent api client', () => {
     const controller = new AbortController();
     const messages = [{ role: 'user' as const, text: 'Mai đi 4 người' }];
 
+    // An api older than `questions` (contract 4.1, 04 Dec 2026) still parses, with none.
     await expect(suggest(messages, controller.signal)).resolves.toEqual({
       kind: 'question',
       text: 'Ngày nào?',
+      questions: [],
     });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(`${API_URL}/agent/suggest`);
@@ -67,6 +69,27 @@ describe('agent api client', () => {
     });
     expect(JSON.parse(init.body)).toEqual({ messages });
     expect(init.signal).toBe(controller.signal);
+  });
+
+  it('suggest: a question with options parses with its questions', async () => {
+    const questions = [
+      {
+        id: 'people',
+        text: 'Nhóm bạn đi mấy người?',
+        options: ['1 người', '2 người', '4 người', '6 người'],
+        multiple: false,
+      },
+    ];
+    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'Mấy người?', questions }));
+    await expect(suggest([{ role: 'user', text: 'Đi bảo tàng' }])).resolves.toEqual({
+      kind: 'question',
+      text: 'Mấy người?',
+      questions,
+    });
+    fetchMock.mockResolvedValue(
+      json({ kind: 'question', text: 'x', questions: [{ ...questions[0], options: [''] }] }),
+    );
+    await expect(suggest([{ role: 'user', text: 'a' }])).rejects.toThrow();
   });
 
   it('schedule: sends the request and the kept place ids, parses the reply', async () => {

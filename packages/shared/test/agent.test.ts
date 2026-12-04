@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_PROBLEMS,
+  AgentQuestion,
   AgentViolation,
   Candidate,
   ScheduleReply,
@@ -109,5 +110,40 @@ describe('agent schemas', () => {
   it('ignores fields it does not know', () => {
     const reply = { ...scheduleExample(), weather: { rain: 0.1 } };
     expect(ScheduleReply.safeParse(reply).success).toBe(true);
+  });
+});
+
+describe('agent questions (section 3 Question, 4.1 questions)', () => {
+  const questionExample = () => find((e) => 'options' in e && !('kind' in e));
+  const replyExample = () => find((e) => e.kind === 'question');
+
+  it('the Question block and the question example of the contract parse', () => {
+    const question = AgentQuestion.safeParse(questionExample());
+    expect(question.success, JSON.stringify(question.error?.issues)).toBe(true);
+    const reply = SuggestReply.safeParse(replyExample());
+    expect(reply.success, JSON.stringify(reply.error?.issues)).toBe(true);
+    expect(reply.data?.kind === 'question' && reply.data.questions.length).toBeGreaterThan(0);
+  });
+
+  it('rejects five questions, an option of 41 characters and seven options', () => {
+    const q = questionExample();
+    const reply = { kind: 'question', text: 'x' };
+    expect(SuggestReply.safeParse({ ...reply, questions: [q, q, q, q] }).success).toBe(true);
+    expect(SuggestReply.safeParse({ ...reply, questions: [q, q, q, q, q] }).success).toBe(false);
+    expect(AgentQuestion.safeParse({ ...q, options: ['a'.repeat(40)] }).success).toBe(true);
+    expect(AgentQuestion.safeParse({ ...q, options: ['a'.repeat(41)] }).success).toBe(false);
+    // An astral emoji is 2 UTF-16 units, as the api counts.
+    expect(AgentQuestion.safeParse({ ...q, options: ['😀'.repeat(21)] }).success).toBe(false);
+    expect(
+      AgentQuestion.safeParse({ ...q, options: Array.from({ length: 7 }, (_, i) => `a${i}`) })
+        .success,
+    ).toBe(false);
+    expect(AgentQuestion.safeParse({ ...q, text: '' }).success).toBe(false);
+    expect(AgentQuestion.safeParse({ ...q, text: 'a'.repeat(121) }).success).toBe(false);
+  });
+
+  it('a question without questions (an older api) parses with questions: []', () => {
+    const parsed = SuggestReply.parse({ kind: 'question', text: 'Ngày nào?' });
+    expect(parsed).toEqual({ kind: 'question', text: 'Ngày nào?', questions: [] });
   });
 });
