@@ -52,8 +52,33 @@ export const Candidate = z
   .passthrough();
 export type Candidate = z.infer<typeof Candidate>;
 
+/**
+ * Section 3 Question and 4.1 `questions`. Same limits as `QUESTIONS_MAX`, `OPTIONS_MAX`,
+ * `QUESTION_LEN_MAX` and `OPTION_LEN_MAX` in apps/api/src/agent/model.rs.
+ */
+export const AGENT_QUESTIONS_MAX = 4;
+export const AGENT_OPTIONS_MAX = 6;
+export const AGENT_QUESTION_TEXT_MAX = 120;
+export const AGENT_OPTION_MAX = 40;
+
+export const AgentQuestion = z
+  .object({
+    /** Open set (`day`, `time`, `people`, `budget`, `q1`…): never branch on it. */
+    id: z.string(),
+    text: z.string().min(1).max(AGENT_QUESTION_TEXT_MAX),
+    options: z.array(z.string().min(1).max(AGENT_OPTION_MAX)).max(AGENT_OPTIONS_MAX),
+    multiple: z.boolean(),
+  })
+  .passthrough();
+export type AgentQuestion = z.infer<typeof AgentQuestion>;
+
 export const SuggestQuestion = z
-  .object({ kind: z.literal('question'), text: z.string() })
+  .object({
+    kind: z.literal('question'),
+    text: z.string(),
+    // `default`: an api deployed before this field still parses (Vercel and Render deploy apart).
+    questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX).default([]),
+  })
   .passthrough();
 
 export const SuggestCandidates = z
