@@ -273,9 +273,10 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
   `warnings`. Bỏ xong không còn điểm nào thì là `502 agent-failed`.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
-- `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi Agent biết
-  trường nào còn thiếu (mỗi trường thiếu một câu, theo thứ tự `day`, `time`, `people`, `budget`, rồi tới
-  câu Agent đề xuất). Rỗng khi `text` là câu hỏi tự do hay lời từ chối.
+- `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi bước lập kế
+  hoạch (mục 4.4) biết trường nào còn thiếu (mỗi trường thiếu một câu, theo thứ tự `day`, `time`,
+  `people`, `budget`, rồi tới câu Agent đề xuất về điều khác). Rỗng khi `text` là câu hỏi tự do hay lời
+  từ chối; câu hỏi do vòng tool trả luôn rỗng.
 
 ### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
 
@@ -328,6 +329,20 @@ nhau có thể ra hai kết quả khác nhau vì model không tất định.
 - Chạm giới hạn mà đã có bản lịch: `200` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi giới hạn đã
   chạm. Chưa có bản nào: `502 agent-failed`.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
+- Trả lời sai định dạng được nhắc lại 1 lần, kể cả ở lượt cuối sau khi hết lượt gọi tool; sai lần nữa
+  thì `502 agent-failed` (mục 2).
+
+**Bước lập kế hoạch** (chỉ `/agent/suggest`, có thể tắt ở server; response và lỗi không đổi):
+
+- Trước vòng tool, server gọi model 1 lần không có tool, dùng tối đa 1/3 thời gian của request; trả sai
+  định dạng thì nhắc lại 1 lần. Kế hoạch là một câu hỏi (trả `question` ngay, có `questions` như mục 4.1)
+  hoặc tối đa 4 lượt tìm.
+- Server tự chạy các lượt tìm đó; lượt nào được dưới 3 điểm thì tìm rộng lại 1 lần, bỏ quận và sở thích.
+  Các lượt này **không tính** vào 12 lần gọi tool của model.
+- Trong request đó, điểm có vé vượt `budgetPerPersonVnd` bị bỏ khỏi kết quả `search_places`.
+- Model gọi lại một tool với cùng tham số thì nhận lại kết quả đã có, không chạy lại, nhưng **vẫn tính**
+  là một lần gọi. Kết quả lỗi không được dùng lại.
+- Kế hoạch không dùng được hoặc quá thời gian: server chạy vòng tool như khi không có bước này.
 
 ### 4.5 Luật kiểm tra lịch
 
@@ -356,3 +371,4 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | ----------- | --------------------------------------------------------- |
 | 03 Dec 2026 | Version 1: `POST /agent/suggest`, `POST /agent/schedule`. |
 | 04 Dec 2026 | Thêm: tài nguyên Question; `questions` trong dạng `question` của 4.1 (không breaking). |
+| 04 Dec 2026 | Mô tả bước lập kế hoạch và lần nhắc lại ở lượt cuối (4.4); response không đổi. |
