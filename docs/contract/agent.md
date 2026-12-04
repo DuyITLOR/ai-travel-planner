@@ -176,6 +176,24 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `placeId`                | có khi vi phạm gắn với một điểm, không có (không phải `null`) khi không gắn              |
 | `amountVnd`, `limitVnd`  | chỉ có ở `over-budget`: `cost.perPersonVnd` và `budgetPerPersonVnd`                       |
 
+### Question
+
+Một câu Agent hỏi lại, kèm lựa chọn để người dùng bấm (mục 4.1, 4.3).
+
+```json
+{ "id": "people", "text": "Nhóm bạn đi mấy người?", "options": ["1 người", "2 người", "4 người", "6 người"], "multiple": false }
+```
+
+| Trường     | Luật                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------- |
+| `id`       | tập mở: `day`, `time`, `people`, `budget` hỏi các trường của TripRequest; `q1`…`q4` là câu Agent đề xuất. Client không rẽ nhánh theo `id` |
+| `text`     | 1–120 ký tự                                                                                               |
+| `options`  | 0–6 chuỗi, mỗi chuỗi 1–40 ký tự. Lựa chọn của `day`, `time`, `people`, `budget` do server tạo, không lấy từ model; ngày tính theo giờ Việt Nam lúc request |
+| `multiple` | `true`: người dùng được chọn nhiều lựa chọn                                                               |
+
+Độ dài tính như ở mục 3 (đơn vị UTF-16, như `maxLength` của trình duyệt). Client luôn cho tự nhập thêm
+ngoài các lựa chọn.
+
 ## 4. Endpoint
 
 ### 4.1 `POST /agent/suggest` — hội thoại và đề xuất điểm (cần đăng nhập)
@@ -200,7 +218,24 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
 `200` là một trong hai dạng, phân biệt bằng `kind`:
 
 ```json
-{ "kind": "question", "text": "Bạn đi ngày nào và mỗi người định chi khoảng bao nhiêu?" }
+{
+  "kind": "question",
+  "text": "Mình cần thêm thông tin để lên lịch: ngày đi, mức chi tối đa mỗi người. Bạn cho mình biết nhé?",
+  "questions": [
+    {
+      "id": "day",
+      "text": "Bạn đi ngày nào?",
+      "options": ["Hôm nay (2026-12-04)", "Ngày mai (2026-12-05)", "Chủ nhật tới (2026-12-06)"],
+      "multiple": false
+    },
+    {
+      "id": "budget",
+      "text": "Mỗi người chi tối đa khoảng bao nhiêu?",
+      "options": ["200.000đ mỗi người", "500.000đ mỗi người", "1.000.000đ mỗi người", "2.000.000đ mỗi người"],
+      "multiple": false
+    }
+  ]
+}
 ```
 
 ```json
@@ -238,6 +273,9 @@ chúng là lời nói, không phải kết quả tool hay dữ liệu.
   `warnings`. Bỏ xong không còn điểm nào thì là `502 agent-failed`.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
+- `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi Agent biết
+  trường nào còn thiếu (mỗi trường thiếu một câu, theo thứ tự `day`, `time`, `people`, `budget`, rồi tới
+  câu Agent đề xuất). Rỗng khi `text` là câu hỏi tự do hay lời từ chối.
 
 ### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
 
@@ -267,7 +305,7 @@ dùng hết.
 
 | Câu trả lời                          | Thử lại?                     | Client làm gì                                                        |
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
-| `200` dạng `question`                | không                        | hiện `text`, chờ người dùng trả lời rồi gửi lại cả hội thoại          |
+| `200` dạng `question`                | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
 | `200` dạng `candidates`              | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
 | `200` ScheduleReply, `complete` true | không                        | hiện lịch và chi tiêu                                                 |
 | `200` ScheduleReply, `complete` false| người dùng quyết định        | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
@@ -317,3 +355,4 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | Ngày        | Thay đổi                                                  |
 | ----------- | --------------------------------------------------------- |
 | 03 Dec 2026 | Version 1: `POST /agent/suggest`, `POST /agent/schedule`. |
+| 04 Dec 2026 | Thêm: tài nguyên Question; `questions` trong dạng `question` của 4.1 (không breaking). |
