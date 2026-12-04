@@ -1,6 +1,6 @@
 import { AGENT_MESSAGE_MAX, type AgentQuestion } from '@atp/shared';
 import { describe, expect, it } from 'vitest';
-import { answerText, isAnswered } from './answers';
+import { answerPairs, answerText, isAnswered } from './answers';
 
 const people: AgentQuestion = {
   id: 'people',
@@ -66,5 +66,22 @@ describe('answerText', () => {
     const text = answerText([long], [{ chosen: ['1 người'], other: '' }]);
     expect(Array.from(text)).toHaveLength(AGENT_MESSAGE_MAX);
     expect(text).toBe(`${'a'.repeat(AGENT_MESSAGE_MAX - 1)}😀`);
+  });
+});
+
+describe('answerPairs', () => {
+  it('lists the answered questions in question order, the same answers as the text', () => {
+    const answers = [
+      { chosen: [], other: '' },
+      { chosen: ['Chợ', 'Bảo tàng'], other: ' phố\nđi bộ ' },
+    ];
+    expect(answerPairs([people, likes], answers)).toEqual([
+      { question: 'Bạn thích gì?', answer: 'Bảo tàng, Chợ, phố đi bộ' },
+    ]);
+    expect(answerText([people, likes], answers)).toBe('Bạn thích gì?: Bảo tàng, Chợ, phố đi bộ');
+  });
+
+  it('nothing answered is an empty list', () => {
+    expect(answerPairs([people], [{ chosen: ['100 người'], other: '  ' }])).toEqual([]);
   });
 });
