@@ -24,6 +24,13 @@ pub const CANDIDATES_MAX: usize = 12;
 pub const REASON_LEN_MAX: usize = 300;
 /// Section 3: `items[].quantity` is 1 to 20 per person.
 pub const QUANTITY_MAX: i64 = 20;
+/// Section 4.1: a `question` reply carries at most 4 Questions.
+pub const QUESTIONS_MAX: usize = 4;
+/// Section 3 Question: at most 6 options; a text of 1 to 120 and an option of 1 to 40
+/// characters (UTF-16 code units). Same as `AGENT_QUESTION_*` in packages/shared/src/agent.ts.
+pub const OPTIONS_MAX: usize = 6;
+pub const QUESTION_LEN_MAX: usize = 120;
+pub const OPTION_LEN_MAX: usize = 40;
 
 /// Length in UTF-16 code units, the way the browser (and Zod's `.max`) counts a string's
 /// characters: an astral emoji counts 2. The `reason` and `interests[]` limits of section 3 are
@@ -514,11 +521,23 @@ impl CandidateView {
     }
 }
 
+/// Section 3 Question: one thing the agent asks, with options to tap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionView {
+    pub id: String,
+    pub text: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SuggestReply {
+    /// `questions` is always sent, empty for a free question or a refusal (section 4.1).
     Question {
         text: String,
+        questions: Vec<QuestionView>,
     },
     Candidates {
         text: String,

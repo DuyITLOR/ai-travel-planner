@@ -17,7 +17,10 @@ use super::{
         SuggestReply, TripRequest, format_hhmm, is_place_id, parse_trip_request, truncate_utf16,
         vnd, weekday_key,
     },
-    planner::{Plan, Progress, StepStatus, parse_plan, plan_messages, plan_prompt, seed_messages},
+    planner::{
+        Plan, PlanError, Progress, StepStatus, build_questions, missing_info_question, parse_plan,
+        plan_messages, plan_prompt, plan_reminder, seed_messages,
+    },
     store::{LOOKUP_IDS_MAX, PlaceStore, StoreError},
     tools::{ScheduleContext, parse_draft, run_suggest_tool, schedule_specs, suggest_specs},
     validator::{Checked, check},
@@ -60,10 +63,14 @@ struct Stats {
     repair_rounds: usize,
     violations: Vec<&'static str>,
     model_calls: usize,
-    /// Repeated tool calls answered from `Progress` without running or counting.
+    /// Repeated tool calls answered from `Progress` without running; each still counts.
     cached_calls: usize,
     /// What the planning step of `/agent/suggest` did; empty when it did not run.
     plan: &'static str,
+    /// Searches the server ran for the plan, a widened one twice; not in `tool_calls`.
+    plan_searches: usize,
+    /// Format reminders the planning step needed (section 4.4: at most one).
+    plan_reprompts: usize,
 }
 
 fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
@@ -75,6 +82,8 @@ fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
         model_calls = stats.model_calls,
         cached_calls = stats.cached_calls,
         plan = stats.plan,
+        plan_searches = stats.plan_searches,
+        plan_reprompts = stats.plan_reprompts,
         violations = ?stats.violations,
         elapsed_ms,
         outcome,
@@ -286,29 +295,6 @@ fn parse_suggest_answer(content: &str) -> Result<SuggestAnswer, &'static str> {
     }
 }
 
-/// Section 4.1: a TripRequest that breaks the rules counts as missing information.
-fn missing_info_question(errors: &[Value]) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for e in errors {
-        let pointer = e.get("pointer").and_then(Value::as_str).unwrap_or("");
-        let part = match pointer.split('/').nth(1).unwrap_or("") {
-            "day" => "ngày đi",
-            "start" | "end" => "giờ bắt đầu và kết thúc",
-            "people" => "số người (1–20)",
-            "budgetPerPersonVnd" => "mức chi tối đa mỗi người",
-            "interests" => "sở thích",
-            _ => "ngày, khung giờ, số người và mức chi mỗi người",
-        };
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    format!(
-        "Mình cần thêm thông tin để lên lịch: {}. Bạn cho mình biết nhé?",
-        parts.join(", ")
-    )
-}
-
 /// Turns the model's picks into candidates: unknown or ineligible ids are dropped with a
 /// warning; every field but score and reason comes from the data.
 async fn resolve_candidates(
@@ -374,8 +360,9 @@ enum PlanStep {
 const PLAN_SHARE: u32 = 3;
 
 /// One model call without tools that plans the searches (`agent::planner`), bounded by a third
-/// of the request's time. Only an unreachable gateway or a store failure ends the request;
-/// anything else falls back to the loop.
+/// of the request's time; a plan in the wrong format is reminded once within that time
+/// (section 4.4). Only an unreachable gateway or a store failure ends the request; anything
+/// else falls back to the loop.
 async fn plan_step(
     model: &dyn ChatModel,
     store: &dyn PlaceStore,
@@ -384,34 +371,64 @@ async fn plan_step(
     deadline: Instant,
     stats: &mut Stats,
 ) -> Result<PlanStep, AgentError> {
-    let messages = plan_messages(plan_prompt(today, weekday_vi(today)), lines);
+    let mut messages = plan_messages(plan_prompt(today, weekday_vi(today)), lines);
     let now = Instant::now();
     let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
-    stats.model_calls += 1;
-    let reply = match ask(model, &messages, &[], ToolChoice::None, plan_deadline).await {
-        Ok(Some(reply)) => reply,
-        Ok(None) => {
-            stats.plan = "timeout";
-            return Ok(PlanStep::Skip);
+    let mut reprompts = 0;
+    let (content, plan) = loop {
+        stats.model_calls += 1;
+        let reply = match ask(model, &messages, &[], ToolChoice::None, plan_deadline).await {
+            Ok(Some(reply)) => reply,
+            Ok(None) => {
+                stats.plan = "timeout";
+                return Ok(PlanStep::Skip);
+            }
+            Err(AgentError::Failed(_)) => {
+                stats.plan = "bad-response";
+                return Ok(PlanStep::Skip);
+            }
+            Err(e) => return Err(e),
+        };
+        let content = reply.content.unwrap_or_default();
+        match parse_plan(&content) {
+            Err(PlanError::Format(why)) if reprompts < REPROMPTS => {
+                reprompts += 1;
+                messages.push(Message::Assistant {
+                    content: Some(content),
+                    tool_calls: Vec::new(),
+                });
+                messages.push(Message::User(plan_reminder(why)));
+            }
+            Err(e) => {
+                tracing::info!(reason = e.reason(), "plan unusable, the loop runs alone");
+                stats.plan = "unusable";
+                return Ok(PlanStep::Skip);
+            }
+            Ok(plan) => break (content, plan),
         }
-        Err(AgentError::Failed(_)) => {
-            stats.plan = "bad-response";
-            return Ok(PlanStep::Skip);
-        }
-        Err(e) => return Err(e),
     };
-    match parse_plan(reply.content.as_deref().unwrap_or_default()) {
-        Ok(Plan::Ask(text)) => {
-            stats.plan = "question";
-            Ok(PlanStep::Reply(SuggestReply::Question { text }))
+    let step = match plan {
+        Plan::Ask {
+            text,
+            missing,
+            extra,
+        } => {
+            // A plan whose request broke the rules asks too; the log tells the two apart.
+            let from_plan = extract_json(&content)
+                .is_some_and(|v| v.get("kind").and_then(Value::as_str) == Some("plan"));
+            stats.plan = if from_plan { "bad-request" } else { "question" };
+            PlanStep::Reply(SuggestReply::Question {
+                text,
+                questions: build_questions(&missing, extra, today),
+            })
         }
-        Ok(Plan::Search { request, searches }) => {
+        Plan::Search { request, searches } => {
             let mut progress = Progress::new(&request);
             let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
                 .await
                 .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
-            // Every search run is a tool call of section 4.4, a widened one twice.
-            stats.tool_calls += progress
+            // Section 4.4: the server's searches are not among the model's 12 tool calls.
+            stats.plan_searches = progress
                 .steps
                 .iter()
                 .map(|s| match s.status {
@@ -420,14 +437,11 @@ async fn plan_step(
                 })
                 .sum::<usize>();
             stats.plan = "searched";
-            Ok(PlanStep::Seed(seed_messages(&request, &ran), progress))
+            PlanStep::Seed(seed_messages(&request, &ran), progress)
         }
-        Err(why) => {
-            tracing::info!(reason = why, "plan unusable, the loop runs alone");
-            stats.plan = "unusable";
-            Ok(PlanStep::Skip)
-        }
-    }
+    };
+    stats.plan_reprompts = reprompts;
+    Ok(step)
 }
 
 /// `POST /agent/suggest` after its checks (section 4.1).
@@ -488,6 +502,8 @@ async fn suggest_inner(
     // Where the progress note sits: it is moved to the end before each call, so the history
     // holds one note, always the latest.
     let mut note_at: Option<usize> = None;
+    // The last turn may be reminded once; the limit is said once, not again with the reminder.
+    let mut limit_said = false;
 
     loop {
         if let Some(p) = &progress {
@@ -501,7 +517,8 @@ async fn suggest_inner(
             )));
         }
         let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
-        if last_turn {
+        if last_turn && !limit_said {
+            limit_said = true;
             messages.push(Message::User(format!(
                 "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
                  một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng placeId đã thấy \
@@ -523,8 +540,19 @@ async fn suggest_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                let args = tool_args(&call.arguments);
-                // A call already made is answered with its result: not run, not counted.
+                if stats.tool_calls >= MAX_TOOL_CALLS {
+                    messages.push(over_limit(call));
+                    continue;
+                }
+                stats.tool_calls += 1;
+                // A search without `day` is run on the trip's day, so it is the search its
+                // cache key says it is (a store search without a day skips the day filter).
+                let args = tool_args(&call.arguments).map(|a| match &progress {
+                    Some(p) => p.on_trip_day(&call.name, a),
+                    None => a,
+                });
+                // Section 4.4: a call already made is answered with its result, not run again,
+                // but it counts, so repeating it cannot keep the loop going.
                 if let (Some(p), Some(a)) = (&progress, &args)
                     && let Some(hit) = p.cached(&call.name, a)
                 {
@@ -535,11 +563,6 @@ async fn suggest_inner(
                     });
                     continue;
                 }
-                if stats.tool_calls >= MAX_TOOL_CALLS {
-                    messages.push(over_limit(call));
-                    continue;
-                }
-                stats.tool_calls += 1;
                 let result = match args {
                     Some(args) => {
                         let result = match tokio::time::timeout_at(
@@ -572,7 +595,13 @@ async fn suggest_inner(
 
         let content = reply.content.unwrap_or_default();
         match parse_suggest_answer(&content) {
-            Ok(SuggestAnswer::Question(text)) => return Ok(SuggestReply::Question { text }),
+            // The loop's questions carry no options (section 4.1).
+            Ok(SuggestAnswer::Question(text)) => {
+                return Ok(SuggestReply::Question {
+                    text,
+                    questions: Vec::new(),
+                });
+            }
             Ok(SuggestAnswer::Candidates {
                 text,
                 request,
@@ -583,6 +612,7 @@ async fn suggest_inner(
                     Err(errors) => {
                         return Ok(SuggestReply::Question {
                             text: missing_info_question(&errors),
+                            questions: Vec::new(),
                         });
                     }
                 };
@@ -599,7 +629,8 @@ async fn suggest_inner(
                     warnings,
                 });
             }
-            Err(why) if reprompts < REPROMPTS && !last_turn => {
+            // Section 4.4: the last turn gets its reminder too, still without tools.
+            Err(why) if reprompts < REPROMPTS => {
                 reprompts += 1;
                 messages.push(Message::Assistant {
                     content: Some(content),
