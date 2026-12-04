@@ -1,0 +1,431 @@
+/* Trang Lập lịch (chat với Agent). Chưa có artboard riêng trên design canvas: theo bố cục và màu
+   của WebExplore / bảng tin Cộng đồng, dùng biến màu của .shell trong app.module.css. */
+.page {
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-line: #fda29b;
+  --note-bg: #fffaeb;
+  --note-ink: #93370d;
+
+  flex: 1;
+  max-width: 880px;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.intro p {
+  margin: 0;
+}
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hint {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  color: var(--ink-muted);
+}
+
+.bubble {
+  max-width: min(640px, 85%);
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fromUser {
+  align-self: flex-end;
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.fromAgent {
+  align-self: flex-start;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: 12px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.failure a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+/* ---------- Ô nhập ---------- */
+.composer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+  background: #ffffff;
+}
+
+.input {
+  box-sizing: border-box;
+  flex: 1;
+  min-height: 44px;
+  max-height: 200px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  resize: none;
+}
+
+.input:focus-visible,
+.toggle:focus-visible,
+.confirm:focus-visible,
+.cardName:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ---------- Đề xuất và lịch ---------- */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.summary {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.notes {
+  margin: 0;
+  padding: 10px 14px 10px 30px;
+  border-radius: 12px;
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 14px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+}
+
+.cardPinned {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.cardDropped {
+  opacity: 0.55;
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cardIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.cardBody {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.cardName {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink) !important;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.cardName:hover {
+  text-decoration: underline;
+}
+
+.cardMeta {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.score {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.reason {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.cardActions {
+  display: flex;
+  gap: 8px;
+}
+
+.toggle {
+  flex: 1;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.confirm {
+  align-self: flex-start;
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.confirm:hover:not(:disabled) {
+  background: var(--brand-dark);
+}
+
+.confirm:disabled,
+.toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.danger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 2px solid var(--danger);
+  border-radius: 12px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.danger ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.travel {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px dashed var(--line);
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.stopHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stopCost {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 14px;
+  list-style: none;
+}
+
+.items li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.totals div {
+  display: flex;
+  flex-direction: column;
+}
+
+.totals dt {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.totals dd {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.saveRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
+  .bubble {
+    max-width: 92%;
+  }
+  .stopCost {
+    margin-left: 0;
+  }
+}
