@@ -30,11 +30,27 @@ pub enum Message {
     },
 }
 
+/// The tokens one completion used, as the gateway's `usage` reports them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+}
+
+impl Usage {
+    /// The context this call filled: prompt and answer together (contract section 4.1 `context`).
+    pub fn total(&self) -> u64 {
+        self.prompt_tokens.saturating_add(self.completion_tokens)
+    }
+}
+
 /// One answer of the model: either tool calls, or a final text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
     pub content: Option<String>,
     pub tool_calls: Vec<ToolCall>,
+    /// `None` when the gateway sent no usable `usage`.
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +273,22 @@ pub fn request_body_with(
     body
 }
 
-/// `choices[0].message` of a chat completion.
+/// The top-level `usage` of a chat completion. A gateway that leaves it out, or sends it
+/// without a whole `prompt_tokens`, reports nothing; a missing `completion_tokens` is 0.
+fn parse_usage(value: &Value) -> Option<Usage> {
+    let usage = value.get("usage")?.as_object()?;
+    let prompt_tokens = usage.get("prompt_tokens")?.as_u64()?;
+    let completion_tokens = match usage.get("completion_tokens") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_u64()?,
+    };
+    Some(Usage {
+        prompt_tokens,
+        completion_tokens,
+    })
+}
+
+/// `choices[0].message` of a chat completion, with its `usage`.
 pub fn parse_reply(value: &Value) -> Result<Reply, ModelError> {
     let message = value
         .get("choices")
@@ -303,5 +334,71 @@ pub fn parse_reply(value: &Value) -> Result<Reply, ModelError> {
     Ok(Reply {
         content,
         tool_calls,
+        usage: parse_usage(value),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn completion(usage: Option<Value>) -> Value {
+        let mut v = json!({ "choices": [{ "message": { "content": "{}" } }] });
+        if let (Some(u), Some(obj)) = (usage, v.as_object_mut()) {
+            obj.insert("usage".into(), u);
+        }
+        v
+    }
+
+    fn usage_of(usage: Option<Value>) -> Option<Usage> {
+        parse_reply(&completion(usage)).map(|r| r.usage).unwrap()
+    }
+
+    #[test]
+    fn parse_reply_reads_the_usage_of_the_completion() {
+        assert_eq!(
+            usage_of(Some(
+                json!({ "prompt_tokens": 3000, "completion_tokens": 120, "total_tokens": 3120 })
+            )),
+            Some(Usage {
+                prompt_tokens: 3000,
+                completion_tokens: 120,
+            })
+        );
+        assert_eq!(
+            usage_of(Some(json!({ "prompt_tokens": 900 }))),
+            Some(Usage {
+                prompt_tokens: 900,
+                completion_tokens: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_reply_without_or_with_a_malformed_usage_has_none() {
+        assert_eq!(usage_of(None), None);
+        for bad in [
+            json!(null),
+            json!("3120"),
+            json!([3000, 120]),
+            json!({}),
+            json!({ "prompt_tokens": -1, "completion_tokens": 5 }),
+            json!({ "prompt_tokens": 1.5 }),
+            json!({ "prompt_tokens": "3000" }),
+            json!({ "prompt_tokens": 3000, "completion_tokens": "120" }),
+        ] {
+            assert_eq!(usage_of(Some(bad.clone())), None, "{bad}");
+        }
+        // A usage does not make a broken completion usable.
+        assert!(parse_reply(&json!({ "usage": { "prompt_tokens": 1 } })).is_err());
+    }
+
+    #[test]
+    fn the_total_saturates() {
+        let u = Usage {
+            prompt_tokens: u64::MAX,
+            completion_tokens: 1,
+        };
+        assert_eq!(u.total(), u64::MAX);
+    }
 }

@@ -15,7 +15,10 @@ use serde_json::{Map, Value};
 use crate::{
     AppState,
     agent::{
-        model::{PlaceData, field_error, parse_schedule_body, parse_suggest_body},
+        model::{
+            ContextView, PlaceData, SuggestResponse, field_error, parse_schedule_body,
+            parse_suggest_body,
+        },
         run::{self, AgentError},
         store::StoreError,
     },
@@ -151,7 +154,7 @@ async fn handle_suggest(
     let model = state.model.clone().ok_or_else(not_configured)?;
     // 8. Agent
     let today = (Utc::now() + TimeDelta::hours(VIETNAM_OFFSET_HOURS)).date_naive();
-    let reply = run::suggest(
+    let outcome = run::suggest(
         model.as_ref(),
         state.places.as_ref(),
         &lines,
@@ -161,7 +164,10 @@ async fn handle_suggest(
     )
     .await
     .map_err(agent_problem)?;
-    Ok(json_response(&reply))
+    Ok(json_response(&SuggestResponse {
+        reply: outcome.reply,
+        context: ContextView::new(outcome.context, state.agent_context_tokens),
+    }))
 }
 
 /// 4.2 `POST /agent/schedule`

@@ -71,6 +71,9 @@ struct Stats {
     plan_searches: usize,
     /// Format reminders the planning step needed (section 4.4: at most one).
     plan_reprompts: usize,
+    /// The largest `prompt_tokens + completion_tokens` of the run's model calls; `None` while
+    /// no call reported usage (section 4.1 `context`).
+    max_context: Option<u64>,
 }
 
 fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
@@ -84,6 +87,7 @@ fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
         plan = stats.plan,
         plan_searches = stats.plan_searches,
         plan_reprompts = stats.plan_reprompts,
+        max_context = ?stats.max_context,
         violations = ?stats.violations,
         elapsed_ms,
         outcome,
@@ -91,13 +95,15 @@ fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
     );
 }
 
-/// One model call, bounded by the deadline. `Ok(None)` means the deadline passed.
+/// One model call, bounded by the deadline, its usage kept in `stats`. `Ok(None)` means the
+/// deadline passed.
 async fn ask(
     model: &dyn ChatModel,
     messages: &[Message],
     tools: &[Value],
     choice: ToolChoice,
     deadline: Instant,
+    stats: &mut Stats,
 ) -> Result<Option<Reply>, AgentError> {
     let started = Instant::now();
     let remaining = deadline.saturating_duration_since(started);
@@ -117,11 +123,20 @@ async fn ask(
         Ok(Ok(_)) => ("text", 0),
         Ok(Err(_)) => ("error", 0),
     };
+    let usage = match &result {
+        Ok(Ok(r)) => r.usage.clone(),
+        _ => None,
+    };
+    if let Some(u) = &usage {
+        stats.max_context = Some(stats.max_context.map_or(u.total(), |m| m.max(u.total())));
+    }
     tracing::info!(
         messages = messages.len(),
         elapsed_ms,
         outcome,
         tool_calls,
+        prompt_tokens = usage.as_ref().map(|u| u.prompt_tokens),
+        completion_tokens = usage.as_ref().map(|u| u.completion_tokens),
         "model call"
     );
     match result {
@@ -377,7 +392,16 @@ async fn plan_step(
     let mut reprompts = 0;
     let (content, plan) = loop {
         stats.model_calls += 1;
-        let reply = match ask(model, &messages, &[], ToolChoice::None, plan_deadline).await {
+        let reply = match ask(
+            model,
+            &messages,
+            &[],
+            ToolChoice::None,
+            plan_deadline,
+            stats,
+        )
+        .await
+        {
             Ok(Some(reply)) => reply,
             Ok(None) => {
                 stats.plan = "timeout";
@@ -444,6 +468,14 @@ async fn plan_step(
     Ok(step)
 }
 
+/// What `/agent/suggest` answers: the reply, and the largest context a model call of the
+/// request used (section 4.1 `context`), `None` when no call reported usage.
+#[derive(Debug)]
+pub struct SuggestOutcome {
+    pub reply: SuggestReply,
+    pub context: Option<u64>,
+}
+
 /// `POST /agent/suggest` after its checks (section 4.1).
 pub async fn suggest(
     model: &dyn ChatModel,
@@ -452,7 +484,7 @@ pub async fn suggest(
     today: NaiveDate,
     limit: Duration,
     planner: bool,
-) -> Result<SuggestReply, AgentError> {
+) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
     let deadline = started + limit;
@@ -465,7 +497,10 @@ pub async fn suggest(
         Err(AgentError::Store(_)) => "store-error",
     };
     log_run("suggest", &stats, started, outcome);
-    result
+    result.map(|reply| SuggestOutcome {
+        reply,
+        context: stats.max_context,
+    })
 }
 
 async fn suggest_inner(
@@ -526,7 +561,15 @@ async fn suggest_inner(
             )));
         }
         stats.model_calls += 1;
-        let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
+        let Some(reply) = ask(
+            model,
+            &messages,
+            &tools,
+            choice_for(last_turn),
+            deadline,
+            stats,
+        )
+        .await?
         else {
             return Err(AgentError::Failed(
                 "deadline reached without an answer".into(),
@@ -846,7 +889,15 @@ async fn schedule_inner(
             )));
         }
         stats.model_calls += 1;
-        let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
+        let Some(reply) = ask(
+            model,
+            &messages,
+            &tools,
+            choice_for(last_turn),
+            deadline,
+            stats,
+        )
+        .await?
         else {
             warnings.push(
                 "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),

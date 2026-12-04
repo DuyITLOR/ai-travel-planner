@@ -51,6 +51,9 @@ pub struct AppState {
     /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
     /// scripted test model sees the loop's calls only; `main` turns it on from `AGENT_PLANNER`.
     pub agent_planner: bool,
+    /// The model's context window in tokens, the `limit` of `/agent/suggest`'s `context`
+    /// (contract section 4.1); `main` reads it from `LLM_GATEWAY_CONTEXT_TOKENS`.
+    pub agent_context_tokens: u64,
 }
 
 impl AppState {
@@ -64,6 +67,7 @@ impl AppState {
             model: None,
             agent_deadline: agent::run::DEADLINE,
             agent_planner: false,
+            agent_context_tokens: config::DEFAULT_AGENT_CONTEXT_TOKENS,
             db,
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
@@ -104,6 +108,11 @@ impl AppState {
 
     pub fn with_agent_planner(mut self, planner: bool) -> Self {
         self.agent_planner = planner;
+        self
+    }
+
+    pub fn with_agent_context_tokens(mut self, tokens: u64) -> Self {
+        self.agent_context_tokens = tokens;
         self
     }
 }

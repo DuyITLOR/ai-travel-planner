@@ -547,6 +547,38 @@ pub enum SuggestReply {
     },
 }
 
+/// Section 4.1 `context`: the largest context a model call of the request used, and the
+/// model's window as the server is configured (`LLM_GATEWAY_CONTEXT_TOKENS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextView {
+    pub tokens: u64,
+    pub limit: u64,
+}
+
+/// 2^53 − 1: the largest integer a JavaScript client reads exactly.
+pub const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+
+impl ContextView {
+    /// `None` when no model call reported usage. Both numbers are kept within what the web
+    /// reads exactly; `limit` is at least 1.
+    pub fn new(tokens: Option<u64>, limit: u64) -> Option<Self> {
+        tokens.map(|tokens| Self {
+            tokens: tokens.min(MAX_SAFE_INT),
+            limit: limit.clamp(1, MAX_SAFE_INT),
+        })
+    }
+}
+
+/// The `200` of section 4.1: a `SuggestReply` with `context` beside `kind`, always present
+/// (`null` when no model call reported usage).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuggestResponse {
+    #[serde(flatten)]
+    pub reply: SuggestReply,
+    pub context: Option<ContextView>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemView {

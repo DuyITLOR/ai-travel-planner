@@ -90,6 +90,33 @@ pub fn agent_planner_from_env() -> bool {
     !env::var("AGENT_PLANNER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("loop"))
 }
 
+/// The model's context window when `LLM_GATEWAY_CONTEXT_TOKENS` is not set: 64k.
+pub const DEFAULT_AGENT_CONTEXT_TOKENS: u64 = 65_536;
+
+/// `LLM_GATEWAY_CONTEXT_TOKENS`: the model's context window in tokens, the `limit` of
+/// docs/contract/agent.md section 4.1 `context`. Unset is the default; anything but a positive
+/// integer is the default too, with a warning.
+pub fn agent_context_tokens_from_env() -> u64 {
+    let Some(raw) = env::var("LLM_GATEWAY_CONTEXT_TOKENS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    else {
+        return DEFAULT_AGENT_CONTEXT_TOKENS;
+    };
+    // Over 2^53 − 1 the web could not read the `limit` exactly.
+    match raw.trim().parse::<u64>() {
+        Ok(n) if n > 0 && n <= crate::agent::model::MAX_SAFE_INT => n,
+        _ => {
+            tracing::warn!(
+                value = %raw,
+                default = DEFAULT_AGENT_CONTEXT_TOKENS,
+                "LLM_GATEWAY_CONTEXT_TOKENS is not a positive integer: using the default"
+            );
+            DEFAULT_AGENT_CONTEXT_TOKENS
+        }
+    }
+}
+
 /// `1` or `true` (any case); anything else, including an unset variable, is off.
 fn is_truthy(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")
