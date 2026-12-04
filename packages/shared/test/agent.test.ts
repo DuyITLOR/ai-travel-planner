@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_PROBLEMS,
+  AgentContext,
   AgentQuestion,
   AgentViolation,
   Candidate,
@@ -144,6 +145,48 @@ describe('agent questions (section 3 Question, 4.1 questions)', () => {
 
   it('a question without questions (an older api) parses with questions: []', () => {
     const parsed = SuggestReply.parse({ kind: 'question', text: 'Ngày nào?' });
-    expect(parsed).toEqual({ kind: 'question', text: 'Ngày nào?', questions: [] });
+    expect(parsed).toEqual({ kind: 'question', text: 'Ngày nào?', questions: [], context: null });
+  });
+});
+
+describe('agent context (section 4.1 context)', () => {
+  const replies = () => examples.filter((e) => 'kind' in e);
+
+  it('both 200 examples carry context and parse with it', () => {
+    for (const r of replies()) {
+      const parsed = SuggestReply.parse(r);
+      expect(parsed.context).toEqual(r.context);
+      expect(parsed.context).not.toBeNull();
+    }
+  });
+
+  it('a reply with context: null keeps null; without context (an older api) it is null', () => {
+    for (const r of replies()) {
+      expect(SuggestReply.parse({ ...r, context: null }).context).toBeNull();
+      const older = Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'context'));
+      expect(SuggestReply.parse(older).context).toBeNull();
+    }
+  });
+
+  it('rejects negative or float tokens, a limit below 1 and numbers over 2^53 - 1', () => {
+    for (const bad of [
+      { tokens: -1, limit: 65536 },
+      { tokens: 1.5, limit: 65536 },
+      { tokens: '3120', limit: 65536 },
+      { tokens: Number.MAX_SAFE_INTEGER + 2, limit: 65536 },
+      { tokens: 10, limit: 0 },
+      { tokens: 10, limit: 0.5 },
+      { tokens: 10 },
+    ]) {
+      expect(AgentContext.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      for (const r of replies()) {
+        expect(SuggestReply.safeParse({ ...r, context: bad }).success).toBe(false);
+      }
+    }
+  });
+
+  it('accepts tokens above the limit and fields it does not know', () => {
+    expect(AgentContext.safeParse({ tokens: 70000, limit: 65536 }).success).toBe(true);
+    expect(AgentContext.safeParse({ tokens: 0, limit: 1, model: 'x' }).success).toBe(true);
   });
 });

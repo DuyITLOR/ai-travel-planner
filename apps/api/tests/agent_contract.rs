@@ -14,7 +14,7 @@ use atp_api::{
     agent::{
         llm::{
             ChatModel, GatewayModel, MAX_ANSWER_BYTES, Message, ModelError, ModelFuture, Reply,
-            ToolCall, ToolChoice, parse_reply, read_capped, request_body, request_body_with,
+            ToolCall, ToolChoice, Usage, parse_reply, read_capped, request_body, request_body_with,
         },
         model::{MenuItem, Place, TravelTime},
         run::NEUTRAL_REASON,
@@ -187,6 +187,7 @@ fn say(v: Value) -> Reply {
     Reply {
         content: Some(v.to_string()),
         tool_calls: vec![],
+        usage: None,
     }
 }
 
@@ -202,6 +203,7 @@ fn tool(name: &str, args: Value) -> Reply {
             name: name.into(),
             arguments: args.to_string(),
         }],
+        usage: None,
     }
 }
 
@@ -649,7 +651,7 @@ async fn s4_1_question_kind_passes_through_and_history_stays_conversation() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         res.json,
-        json!({ "kind": "question", "text": "Bạn đi ngày nào?", "questions": [] })
+        json!({ "kind": "question", "text": "Bạn đi ngày nào?", "questions": [], "context": null })
     );
     let sent = model.request(0);
     assert!(matches!(sent[0], Message::System(_)));
@@ -853,10 +855,12 @@ async fn s4_1_one_reminder_then_502_after_an_unparseable_reply_twice() {
         Step::Answer(Reply {
             content: Some("Chào bạn! Mình sẽ giúp.".into()),
             tool_calls: vec![],
+            usage: None,
         }),
         Step::Answer(Reply {
             content: Some("{ \"kind\": \"poem\" }".into()),
             tool_calls: vec![],
+            usage: None,
         }),
     ]);
     let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi")).await;
@@ -869,16 +873,18 @@ async fn s4_1_one_reminder_then_502_after_an_unparseable_reply_twice() {
         Step::Answer(Reply {
             content: Some("Chào bạn!".into()),
             tool_calls: vec![],
+            usage: None,
         }),
         Step::Answer(Reply {
             content: Some("```json\n{\"kind\":\"question\",\"text\":\"Ngày nào?\"}\n```".into()),
             tool_calls: vec![],
+            usage: None,
         }),
     ]);
     let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi")).await;
     assert_eq!(
         res.json,
-        json!({ "kind": "question", "text": "Ngày nào?", "questions": [] })
+        json!({ "kind": "question", "text": "Ngày nào?", "questions": [], "context": null })
     );
 }
 
@@ -1118,6 +1124,7 @@ async fn s4_4_suggest_answers_after_the_12th_tool_call() {
                 arguments: json!({ "placeId": "p126" }).to_string(),
             },
         ],
+        usage: None,
     }));
     steps.push(says(json!({
         "kind": "candidates",
@@ -1445,7 +1452,7 @@ async fn s4_4_planner_asks_for_missing_information_after_one_call_without_tools(
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         res.json,
-        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?", "questions": [] })
+        json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?", "questions": [], "context": null })
     );
     assert_eq!(model.calls(), 1);
     assert_eq!(model.choice(0), ToolChoice::None);
@@ -1558,6 +1565,7 @@ async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_searc
         Step::Answer(Reply {
             content: None,
             tool_calls: vec![repeat, fresh],
+            usage: None,
         }),
         candidates(&["p126", "p091"]),
     ]);
@@ -1838,7 +1846,8 @@ async fn s4_1_off_topic_question_has_no_questions() {
         json!({
             "kind": "question",
             "text": "Mình chỉ giúp lập lịch đi chơi ở TP.HCM. Bạn muốn đi đâu?",
-            "questions": []
+            "questions": [],
+            "context": null
         })
     );
 }
@@ -1888,6 +1897,7 @@ fn prose(text: &str) -> Step {
     Step::Answer(Reply {
         content: Some(text.into()),
         tool_calls: vec![],
+        usage: None,
     })
 }
 
@@ -2187,4 +2197,155 @@ async fn s4_1_a_question_about_a_required_field_is_the_servers() {
         !list[0]["options"].as_array().unwrap().is_empty(),
         "{questions}"
     );
+}
+
+// ---------- 4.1 context ----------
+
+/// The scripted answer `step`, reporting `prompt + completion` tokens like a gateway's `usage`.
+fn with_usage(step: Step, prompt_tokens: u64, completion_tokens: u64) -> Step {
+    match step {
+        Step::Answer(reply) => Step::Answer(Reply {
+            usage: Some(Usage {
+                prompt_tokens,
+                completion_tokens,
+            }),
+            ..reply
+        }),
+        other => other,
+    }
+}
+
+fn app_context(model: &Arc<Scripted>, planner: bool, limit: u64) -> Router {
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_agent_planner(planner)
+            .with_agent_context_tokens(limit),
+    )
+}
+
+#[test]
+fn s4_1_the_contract_examples_carry_context() {
+    let replies: Vec<Value> = examples()
+        .into_iter()
+        .filter(|e| e.get("kind").is_some())
+        .collect();
+    assert_eq!(replies.len(), 2);
+    for r in replies {
+        let ctx = &r["context"];
+        assert!(ctx["tokens"].is_u64(), "{r}");
+        assert!(ctx["limit"].as_u64().is_some_and(|l| l >= 1), "{r}");
+    }
+}
+
+#[tokio::test]
+async fn s4_1_context_is_the_largest_usage_of_the_request() {
+    let model = Scripted::new(vec![
+        with_usage(
+            planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+            1000,
+            50,
+        ),
+        with_usage(
+            calls(
+                "search_places",
+                json!({ "category": "museum", "day": "2026-12-05" }),
+            ),
+            3000,
+            120,
+        ),
+        with_usage(candidates(&["p126", "p001"]), 2500, 80),
+    ]);
+    let res = post(
+        &app_context(&model, true, 32768),
+        "/agent/suggest",
+        ask("Mai đi 4 người"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(model.calls(), 3);
+    assert_eq!(res.json["kind"], "candidates");
+    assert_eq!(
+        res.json["context"],
+        json!({ "tokens": 3120, "limit": 32768 })
+    );
+}
+
+#[tokio::test]
+async fn s4_1_context_counts_calls_without_usage_as_nothing() {
+    // A call without usage does not reset what an earlier one reported.
+    let model = Scripted::new(vec![
+        with_usage(
+            calls(
+                "search_places",
+                json!({ "category": "cafe", "day": "2026-12-05" }),
+            ),
+            700,
+            0,
+        ),
+        candidates(&["p126"]),
+    ]);
+    let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi 4 người")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        res.json["context"],
+        json!({ "tokens": 700, "limit": 65536 })
+    );
+}
+
+#[tokio::test]
+async fn s4_1_context_is_null_without_usage() {
+    let model = Scripted::new(vec![candidates(&["p126"])]);
+    let res = post(&app_with(&model), "/agent/suggest", ask("Mai đi 4 người")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["kind"], "candidates");
+    let obj = res.json.as_object().unwrap();
+    assert!(obj.contains_key("context"), "{}", res.json);
+    assert_eq!(obj["context"], Value::Null);
+}
+
+#[tokio::test]
+async fn s4_1_the_question_kind_carries_context_too() {
+    // The planner's question: `kind` stays at the top level beside `context`.
+    let model = Scripted::new(vec![with_usage(
+        says(json!({ "kind": "question", "text": "Bạn đi ngày nào, mấy người?" })),
+        1800,
+        40,
+    )]);
+    let res = post(
+        &app_context(&model, true, 65536),
+        "/agent/suggest",
+        ask("Đi bảo tàng"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["kind"], "question");
+    assert_eq!(res.json["questions"], json!([]));
+    assert_eq!(
+        res.json["context"],
+        json!({ "tokens": 1840, "limit": 65536 })
+    );
+
+    // The loop's question without usage: `context` present and null.
+    let model = Scripted::new(vec![says(
+        json!({ "kind": "question", "text": "Ngày nào?" }),
+    )]);
+    let res = post(&app_with(&model), "/agent/suggest", ask("Đi chơi")).await;
+    assert_eq!(res.json["kind"], "question");
+    assert!(res.json.as_object().unwrap().contains_key("context"));
+    assert_eq!(res.json["context"], Value::Null);
+}
+
+#[tokio::test]
+async fn s4_1_schedule_has_no_context() {
+    let model = Scripted::new(vec![with_usage(says(example_answer()), 5000, 300)]);
+    let res = post(
+        &app_with(&model),
+        "/agent/schedule",
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert!(res.json.get("context").is_none(), "{}", res.json);
 }

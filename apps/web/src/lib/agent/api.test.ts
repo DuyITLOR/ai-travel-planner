@@ -59,6 +59,7 @@ describe('agent api client', () => {
       kind: 'question',
       text: 'Ngày nào?',
       questions: [],
+      context: null,
     });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(`${API_URL}/agent/suggest`);
@@ -85,6 +86,7 @@ describe('agent api client', () => {
       kind: 'question',
       text: 'Mấy người?',
       questions,
+      context: null,
     });
     fetchMock.mockResolvedValue(
       json({ kind: 'question', text: 'x', questions: [{ ...questions[0], options: [''] }] }),
