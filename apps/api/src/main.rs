@@ -5,7 +5,7 @@ use atp_api::{
     agent::llm::GatewayModel,
     auth::JwtVerifier,
     build_app,
-    config::{Config, LlmGatewayConfig},
+    config::{Config, LlmGatewayConfig, agent_planner_from_env},
     db::Db,
 };
 use tracing_subscriber::{EnvFilter, fmt};
@@ -29,12 +29,16 @@ async fn main() -> anyhow::Result<()> {
     let mut state = AppState::new(db).with_auth(JwtVerifier::from_env());
     match LlmGatewayConfig::from_env() {
         Some(gateway) => {
+            let planner = agent_planner_from_env();
             tracing::info!(
                 model = %gateway.model,
                 send_timeout = gateway.send_timeout,
+                planner,
                 "planning agent uses the LLM gateway"
             );
-            state = state.with_model(Arc::new(GatewayModel::from_config(&gateway)?));
+            state = state
+                .with_model(Arc::new(GatewayModel::from_config(&gateway)?))
+                .with_agent_planner(planner);
         }
         None => tracing::warn!(
             "LLM_GATEWAY_BASE_URL, LLM_GATEWAY_API_KEY or LLM_GATEWAY_MODEL is not set: /agent/* answers 503"

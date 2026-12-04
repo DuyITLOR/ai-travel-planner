@@ -84,6 +84,12 @@ impl LlmGatewayConfig {
     }
 }
 
+/// `AGENT_PLANNER`: `plan` (the default) runs one planning call before the tool loop of
+/// `/agent/suggest` (`agent::planner`); `loop` runs the loop alone, as before the planner.
+pub fn agent_planner_from_env() -> bool {
+    !env::var("AGENT_PLANNER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("loop"))
+}
+
 /// `1` or `true` (any case); anything else, including an unset variable, is off.
 fn is_truthy(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")

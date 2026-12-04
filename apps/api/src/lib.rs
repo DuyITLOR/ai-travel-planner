@@ -48,6 +48,9 @@ pub struct AppState {
     pub model: Option<Arc<dyn ChatModel>>,
     /// Time one agent request may take: 90 s (contract section 4.4). Tests shorten it.
     pub agent_deadline: Duration,
+    /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
+    /// scripted test model sees the loop's calls only; `main` turns it on from `AGENT_PLANNER`.
+    pub agent_planner: bool,
 }
 
 impl AppState {
@@ -60,6 +63,7 @@ impl AppState {
             places: Arc::new(PgPlaceStore::new(db.clone())),
             model: None,
             agent_deadline: agent::run::DEADLINE,
+            agent_planner: false,
             db,
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
@@ -95,6 +99,11 @@ impl AppState {
     /// Only for tests of the deadline; production keeps the contract's 90 s.
     pub fn with_agent_deadline(mut self, deadline: Duration) -> Self {
         self.agent_deadline = deadline;
+        self
+    }
+
+    pub fn with_agent_planner(mut self, planner: bool) -> Self {
+        self.agent_planner = planner;
         self
     }
 }

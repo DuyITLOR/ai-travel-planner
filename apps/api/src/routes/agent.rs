@@ -157,6 +157,7 @@ async fn handle_suggest(
         &lines,
         today,
         state.agent_deadline,
+        state.agent_planner,
     )
     .await
     .map_err(agent_problem)?;

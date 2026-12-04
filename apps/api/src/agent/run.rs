@@ -17,6 +17,7 @@ use super::{
         SuggestReply, TripRequest, format_hhmm, is_place_id, parse_trip_request, truncate_utf16,
         vnd, weekday_key,
     },
+    planner::{Plan, Progress, StepStatus, parse_plan, plan_messages, plan_prompt, seed_messages},
     store::{LOOKUP_IDS_MAX, PlaceStore, StoreError},
     tools::{ScheduleContext, parse_draft, run_suggest_tool, schedule_specs, suggest_specs},
     validator::{Checked, check},
@@ -58,6 +59,11 @@ struct Stats {
     tool_calls: usize,
     repair_rounds: usize,
     violations: Vec<&'static str>,
+    model_calls: usize,
+    /// Repeated tool calls answered from `Progress` without running or counting.
+    cached_calls: usize,
+    /// What the planning step of `/agent/suggest` did; empty when it did not run.
+    plan: &'static str,
 }
 
 fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
@@ -66,6 +72,9 @@ fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
         endpoint,
         tool_calls = stats.tool_calls,
         repair_rounds = stats.repair_rounds,
+        model_calls = stats.model_calls,
+        cached_calls = stats.cached_calls,
+        plan = stats.plan,
         violations = ?stats.violations,
         elapsed_ms,
         outcome,
@@ -81,16 +90,32 @@ async fn ask(
     choice: ToolChoice,
     deadline: Instant,
 ) -> Result<Option<Reply>, AgentError> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let started = Instant::now();
+    let remaining = deadline.saturating_duration_since(started);
     if remaining.is_zero() {
         return Ok(None);
     }
-    match tokio::time::timeout_at(
+    let result = tokio::time::timeout_at(
         deadline,
         model.complete(messages, tools, choice, remaining + GATEWAY_GRACE),
     )
-    .await
-    {
+    .await;
+    // One line per call, so a slow run shows which call was slow.
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let (outcome, tool_calls) = match &result {
+        Err(_) => ("deadline", 0),
+        Ok(Ok(r)) if !r.tool_calls.is_empty() => ("tool-calls", r.tool_calls.len()),
+        Ok(Ok(_)) => ("text", 0),
+        Ok(Err(_)) => ("error", 0),
+    };
+    tracing::info!(
+        messages = messages.len(),
+        elapsed_ms,
+        outcome,
+        tool_calls,
+        "model call"
+    );
+    match result {
         Err(_) => Ok(None),
         Ok(Ok(reply)) => Ok(Some(reply)),
         Ok(Err(ModelError::Unavailable(e))) => Err(AgentError::Unavailable(e)),
@@ -333,6 +358,78 @@ async fn resolve_candidates(
     Ok((out, warnings))
 }
 
+/// What the planning step leaves for the loop.
+enum PlanStep {
+    /// The answer is known already: a question about missing information.
+    Reply(SuggestReply),
+    /// The searched places, written as tool turns for the loop to read, and the record of
+    /// what was searched.
+    Seed(Vec<Message>, Progress),
+    /// The plan was unusable or too slow: the loop runs as without a planner.
+    Skip,
+}
+
+/// The planning call gets at most this share of the time left, so the loop keeps the rest:
+/// 30 of the contract's 90 s.
+const PLAN_SHARE: u32 = 3;
+
+/// One model call without tools that plans the searches (`agent::planner`), bounded by a third
+/// of the request's time. Only an unreachable gateway or a store failure ends the request;
+/// anything else falls back to the loop.
+async fn plan_step(
+    model: &dyn ChatModel,
+    store: &dyn PlaceStore,
+    lines: &[ChatLine],
+    today: NaiveDate,
+    deadline: Instant,
+    stats: &mut Stats,
+) -> Result<PlanStep, AgentError> {
+    let messages = plan_messages(plan_prompt(today, weekday_vi(today)), lines);
+    let now = Instant::now();
+    let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
+    stats.model_calls += 1;
+    let reply = match ask(model, &messages, &[], ToolChoice::None, plan_deadline).await {
+        Ok(Some(reply)) => reply,
+        Ok(None) => {
+            stats.plan = "timeout";
+            return Ok(PlanStep::Skip);
+        }
+        Err(AgentError::Failed(_)) => {
+            stats.plan = "bad-response";
+            return Ok(PlanStep::Skip);
+        }
+        Err(e) => return Err(e),
+    };
+    match parse_plan(reply.content.as_deref().unwrap_or_default()) {
+        Ok(Plan::Ask(text)) => {
+            stats.plan = "question";
+            Ok(PlanStep::Reply(SuggestReply::Question { text }))
+        }
+        Ok(Plan::Search { request, searches }) => {
+            let mut progress = Progress::new(&request);
+            let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
+                .await
+                .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
+            // Every search run is a tool call of section 4.4, a widened one twice.
+            stats.tool_calls += progress
+                .steps
+                .iter()
+                .map(|s| match s.status {
+                    StepStatus::Widened { .. } => 2,
+                    _ => 1,
+                })
+                .sum::<usize>();
+            stats.plan = "searched";
+            Ok(PlanStep::Seed(seed_messages(&request, &ran), progress))
+        }
+        Err(why) => {
+            tracing::info!(reason = why, "plan unusable, the loop runs alone");
+            stats.plan = "unusable";
+            Ok(PlanStep::Skip)
+        }
+    }
+}
+
 /// `POST /agent/suggest` after its checks (section 4.1).
 pub async fn suggest(
     model: &dyn ChatModel,
@@ -340,10 +437,12 @@ pub async fn suggest(
     lines: &[ChatLine],
     today: NaiveDate,
     limit: Duration,
+    planner: bool,
 ) -> Result<SuggestReply, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let result = suggest_inner(model, store, lines, today, started + limit, &mut stats).await;
+    let deadline = started + limit;
+    let result = suggest_inner(model, store, lines, today, deadline, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
         Ok(SuggestReply::Candidates { .. }) => "candidates",
@@ -361,6 +460,7 @@ async fn suggest_inner(
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
+    planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
     let tools = suggest_specs();
@@ -373,9 +473,33 @@ async fn suggest_inner(
             tool_calls: Vec::new(),
         },
     }));
+    let mut progress = None;
+    if planner {
+        match plan_step(model, store, lines, today, deadline, stats).await? {
+            PlanStep::Reply(reply) => return Ok(reply),
+            PlanStep::Seed(seed, p) => {
+                messages.extend(seed);
+                progress = Some(p);
+            }
+            PlanStep::Skip => {}
+        }
+    }
     let mut reprompts = 0;
+    // Where the progress note sits: it is moved to the end before each call, so the history
+    // holds one note, always the latest.
+    let mut note_at: Option<usize> = None;
 
     loop {
+        if let Some(p) = &progress {
+            if let Some(i) = note_at.take() {
+                messages.remove(i);
+            }
+            note_at = Some(messages.len());
+            messages.push(Message::User(p.note(
+                MAX_TOOL_CALLS.saturating_sub(stats.tool_calls),
+                deadline.saturating_duration_since(Instant::now()).as_secs(),
+            )));
+        }
         let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
         if last_turn {
             messages.push(Message::User(format!(
@@ -384,6 +508,7 @@ async fn suggest_inner(
                  trong kết quả tool."
             )));
         }
+        stats.model_calls += 1;
         let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
         else {
             return Err(AgentError::Failed(
@@ -398,14 +523,26 @@ async fn suggest_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
+                let args = tool_args(&call.arguments);
+                // A call already made is answered with its result: not run, not counted.
+                if let (Some(p), Some(a)) = (&progress, &args)
+                    && let Some(hit) = p.cached(&call.name, a)
+                {
+                    stats.cached_calls += 1;
+                    messages.push(Message::Tool {
+                        call_id: call.id.clone(),
+                        content: hit.to_string(),
+                    });
+                    continue;
+                }
                 if stats.tool_calls >= MAX_TOOL_CALLS {
                     messages.push(over_limit(call));
                     continue;
                 }
                 stats.tool_calls += 1;
-                let result = match tool_args(&call.arguments) {
+                let result = match args {
                     Some(args) => {
-                        match tokio::time::timeout_at(
+                        let result = match tokio::time::timeout_at(
                             deadline,
                             run_suggest_tool(store, &call.name, &args),
                         )
@@ -417,6 +554,10 @@ async fn suggest_inner(
                                     "deadline reached during a tool".into(),
                                 ));
                             }
+                        };
+                        match progress.as_mut() {
+                            Some(p) => p.record(&call.name, &args, result),
+                            None => result,
                         }
                     }
                     None => bad_args(),
@@ -673,6 +814,7 @@ async fn schedule_inner(
                  một JSON object {{\"stops\":[...]}} như đã nêu."
             )));
         }
+        stats.model_calls += 1;
         let Some(reply) = ask(model, &messages, &tools, choice_for(last_turn), deadline).await?
         else {
             warnings.push(

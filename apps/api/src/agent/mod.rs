@@ -3,6 +3,7 @@
 
 pub mod llm;
 pub mod model;
+pub mod planner;
 pub mod run;
 pub mod store;
 pub mod tools;
