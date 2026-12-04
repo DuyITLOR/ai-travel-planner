@@ -72,12 +72,28 @@ export const AgentQuestion = z
   .passthrough();
 export type AgentQuestion = z.infer<typeof AgentQuestion>;
 
+/**
+ * Section 4.1 `context`: the largest context a model call of the request used, and the model's
+ * window as the api is configured (`LLM_GATEWAY_CONTEXT_TOKENS`). `tokens` may exceed `limit`.
+ */
+export const AgentContext = z
+  .object({
+    tokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    limit: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  })
+  .passthrough();
+export type AgentContext = z.infer<typeof AgentContext>;
+
+/** `null` when no model call reported usage; `default`: an api deployed before the field parses. */
+const SuggestContext = AgentContext.nullable().default(null);
+
 export const SuggestQuestion = z
   .object({
     kind: z.literal('question'),
     text: z.string(),
     // `default`: an api deployed before this field still parses (Vercel and Render deploy apart).
     questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX).default([]),
+    context: SuggestContext,
   })
   .passthrough();
 
@@ -88,6 +104,7 @@ export const SuggestCandidates = z
     request: TripRequest,
     candidates: z.array(Candidate).min(1).max(12),
     warnings: z.array(z.string()),
+    context: SuggestContext,
   })
   .passthrough();
 
