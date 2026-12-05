@@ -1,6 +1,8 @@
-//! The planning agent (F5, thin slice): `/agent/suggest` and `/agent/schedule`.
-//! Contract: docs/contract/agent.md.
+//! The planning agent (F5, thin slice): `/agent/suggest`, `/agent/schedule` and the chat
+//! history of `/agent/conversations`. Contract: docs/contract/agent.md.
 
+pub mod conversations;
+pub mod conversations_pg;
 pub mod llm;
 pub mod model;
 pub mod planner;

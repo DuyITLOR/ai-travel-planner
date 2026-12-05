@@ -24,6 +24,8 @@ use tower_http::{
 
 use crate::{
     agent::{
+        conversations::ConversationStore,
+        conversations_pg::PgConversationStore,
         llm::ChatModel,
         store::{PgPlaceStore, PlaceStore},
     },
@@ -44,6 +46,8 @@ pub struct AppState {
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
+    /// The agent's chat history (docs/contract/agent.md sections 4.6, 4.7).
+    pub conversations: Arc<dyn ConversationStore>,
     /// The agent's model; `None` until `LLM_GATEWAY_*` is configured (`503 agent-unavailable`).
     pub model: Option<Arc<dyn ChatModel>>,
     /// Time one agent request may take: 90 s (contract section 4.4). Tests shorten it.
@@ -59,11 +63,12 @@ pub struct AppState {
 impl AppState {
     /// Mặc định: plan lưu trong bộ nhớ, bài đăng trong Postgres (không có database thì 503),
     /// chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
-    /// địa điểm đọc từ Postgres, chưa có model nên /agent/* nhận 503.
+    /// địa điểm và lịch sử chat của Agent ở Postgres, chưa có model nên /agent/* nhận 503.
     pub fn new(db: Db) -> Self {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
+            conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
             agent_deadline: agent::run::DEADLINE,
             agent_planner: false,
@@ -92,6 +97,11 @@ impl AppState {
 
     pub fn with_places(mut self, places: Arc<dyn PlaceStore>) -> Self {
         self.places = places;
+        self
+    }
+
+    pub fn with_conversations(mut self, conversations: Arc<dyn ConversationStore>) -> Self {
+        self.conversations = conversations;
         self
     }
 
