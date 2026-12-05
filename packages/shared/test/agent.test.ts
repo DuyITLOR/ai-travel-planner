@@ -7,7 +7,10 @@ import {
   AgentQuestion,
   AgentViolation,
   Candidate,
+  Conversation,
+  ConversationList,
   ScheduleReply,
+  StoredMessage,
   SuggestReply,
   TripRequest,
 } from '../src';
@@ -145,7 +148,13 @@ describe('agent questions (section 3 Question, 4.1 questions)', () => {
 
   it('a question without questions (an older api) parses with questions: []', () => {
     const parsed = SuggestReply.parse({ kind: 'question', text: 'Ngày nào?' });
-    expect(parsed).toEqual({ kind: 'question', text: 'Ngày nào?', questions: [], context: null });
+    expect(parsed).toEqual({
+      kind: 'question',
+      text: 'Ngày nào?',
+      questions: [],
+      context: null,
+      conversationId: null,
+    });
   });
 });
 
@@ -188,5 +197,121 @@ describe('agent context (section 4.1 context)', () => {
   it('accepts tokens above the limit and fields it does not know', () => {
     expect(AgentContext.safeParse({ tokens: 70000, limit: 65536 }).success).toBe(true);
     expect(AgentContext.safeParse({ tokens: 0, limit: 1, model: 'x' }).success).toBe(true);
+  });
+});
+
+describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
+  const replies = () => examples.filter((e) => 'kind' in e);
+  const listExample = () => find((e) => 'conversations' in e);
+  const conversationExample = () => find((e) => 'messages' in e && 'title' in e);
+  const at = '2026-12-05T02:13:40.101Z';
+
+  it('both 200 examples of 4.1 carry a conversationId and keep it', () => {
+    for (const r of replies()) {
+      expect(typeof r.conversationId).toBe('string');
+      expect(SuggestReply.parse(r).conversationId).toBe(r.conversationId);
+    }
+  });
+
+  it('conversationId: null stays null; without it (an older api) it is null', () => {
+    for (const r of replies()) {
+      expect(SuggestReply.parse({ ...r, conversationId: null }).conversationId).toBeNull();
+      const older = Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'conversationId'));
+      expect(SuggestReply.parse(older).conversationId).toBeNull();
+    }
+  });
+
+  it('rejects a conversationId that is not a hyphenated uuid', () => {
+    for (const bad of [
+      '5b1f8f0e2c6a4d7e9a430f6c2d1e8b77',
+      '{5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77}',
+      'nope',
+      42,
+    ]) {
+      for (const r of replies()) {
+        expect(SuggestReply.safeParse({ ...r, conversationId: bad }).success).toBe(false);
+      }
+    }
+  });
+
+  it('the 4.6 and 4.7 examples parse', () => {
+    const list = ConversationList.safeParse(listExample());
+    expect(list.success, JSON.stringify(list.error?.issues)).toBe(true);
+    const conversation = Conversation.safeParse(conversationExample());
+    expect(conversation.success, JSON.stringify(conversation.error?.issues)).toBe(true);
+    expect(conversation.data?.messages.map((m) => m.kind)).toEqual(['text', 'question', 'answers']);
+  });
+
+  it('reads each payload by its kind', () => {
+    const schedule = scheduleExample();
+    const candidates = find((e) => e.kind === 'candidates');
+    const good = [
+      { role: 'user', kind: 'text', text: 'Mai đi', payload: null, createdAt: at },
+      {
+        role: 'user',
+        kind: 'answers',
+        text: 'Q?: A',
+        payload: [{ question: 'Q?', answer: 'A' }],
+        createdAt: at,
+      },
+      {
+        role: 'assistant',
+        kind: 'candidates',
+        text: 'x',
+        payload: {
+          request: candidates.request,
+          candidates: candidates.candidates,
+          warnings: [],
+        },
+        createdAt: at,
+      },
+      { role: 'assistant', kind: 'schedule', text: 'x', payload: schedule, createdAt: at },
+    ];
+    for (const m of good) {
+      const parsed = StoredMessage.safeParse(m);
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    }
+    const bad = [
+      { ...good[0], payload: {} },
+      { ...good[0], role: 'assistant' },
+      { ...good[1], payload: [] },
+      { ...good[1], payload: { question: 'Q?', answer: 'A' } },
+      { ...good[2], payload: { ...good[2]!.payload, candidates: [] } },
+      { ...good[3], payload: { ...schedule, complete: false } },
+      { ...good[0], text: '' },
+    ];
+    for (const m of bad) {
+      expect(StoredMessage.safeParse(m).success, JSON.stringify(m)).toBe(false);
+    }
+  });
+
+  it('leaves out a message of a kind it does not know, but not a known kind with a bad payload', () => {
+    const base = conversationExample() as { messages: unknown[] };
+    const withNew = {
+      ...base,
+      messages: [
+        ...base.messages,
+        { role: 'assistant', kind: 'weather', text: 'Mưa', payload: { rain: 1 }, createdAt: at },
+      ],
+    };
+    expect(Conversation.parse(withNew).messages).toHaveLength(base.messages.length);
+    const broken = {
+      ...base,
+      messages: [
+        ...base.messages,
+        { role: 'assistant', kind: 'question', text: 'x', payload: null, createdAt: at },
+      ],
+    };
+    expect(Conversation.safeParse(broken).success).toBe(false);
+  });
+
+  it('the list holds at most 50 and every id is a uuid', () => {
+    const one = (listExample() as { conversations: unknown[] }).conversations[0];
+    expect(
+      ConversationList.safeParse({ conversations: Array.from({ length: 51 }, () => one) }).success,
+    ).toBe(false);
+    expect(
+      ConversationList.safeParse({ conversations: [{ ...(one as object), id: 'x' }] }).success,
+    ).toBe(false);
   });
 });
