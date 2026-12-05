@@ -1,3 +1,4 @@
+mod agent;
 mod health;
 mod plans;
 mod posts;
@@ -53,5 +54,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/me",
             get(posts::me).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Agent lập lịch: docs/contract/agent.md.
+        .route(
+            "/agent/suggest",
+            post(agent::suggest).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/agent/schedule",
+            post(agent::schedule).fallback(|| posts::method_not_allowed("POST")),
         )
 }

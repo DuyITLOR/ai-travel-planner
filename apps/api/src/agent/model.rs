@@ -1,0 +1,635 @@
+//! Shapes of docs/contract/agent.md section 3 and the request rules of sections 4.1 and 4.2.
+//! The Zod mirror is `packages/shared/src/agent.ts`.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{Datelike, NaiveDate, Weekday};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::plans::validator::MAX_VND;
+
+/// Section 3: `people` is 1 to 20.
+pub const PEOPLE_MAX: i64 = 20;
+/// Section 3: at most 10 interests of 1 to 40 characters (UTF-16 code units, `utf16_len`).
+pub const INTERESTS_MAX: usize = 10;
+pub const INTEREST_LEN_MAX: usize = 40;
+/// Section 4.1: 1 to 20 messages of 1 to 2000 characters.
+pub const MESSAGES_MAX: usize = 20;
+pub const MESSAGE_LEN_MAX: usize = 2000;
+/// Section 4.2: 1 to 12 place ids.
+pub const PLACE_IDS_MAX: usize = 12;
+/// Section 3: at most 12 candidates, a reason of at most 300 characters (UTF-16 code units).
+pub const CANDIDATES_MAX: usize = 12;
+pub const REASON_LEN_MAX: usize = 300;
+/// Section 3: `items[].quantity` is 1 to 20 per person.
+pub const QUANTITY_MAX: i64 = 20;
+/// Section 4.1: a `question` reply carries at most 4 Questions.
+pub const QUESTIONS_MAX: usize = 4;
+/// Section 3 Question: at most 6 options; a text of 1 to 120 and an option of 1 to 40
+/// characters (UTF-16 code units). Same as `AGENT_QUESTION_*` in packages/shared/src/agent.ts.
+pub const OPTIONS_MAX: usize = 6;
+pub const QUESTION_LEN_MAX: usize = 120;
+pub const OPTION_LEN_MAX: usize = 40;
+
+/// Length in UTF-16 code units, the way the browser (and Zod's `.max`) counts a string's
+/// characters: an astral emoji counts 2. The `reason` and `interests[]` limits of section 3 are
+/// counted this way so the web never rejects a reply the api thought valid.
+pub fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// The longest prefix of `s` of at most `max` UTF-16 code units, never splitting a character.
+pub fn truncate_utf16(s: &str, max: usize) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect()
+}
+
+/// `{ "pointer", "detail" }`, one per broken field.
+pub fn field_error(pointer: &str, detail: &str) -> Value {
+    json!({ "pointer": pointer, "detail": detail })
+}
+
+/// Exactly `HH:MM`, 00:00 to 23:59, as minutes since midnight.
+pub fn parse_hhmm(s: &str) -> Option<u32> {
+    let b = s.as_bytes();
+    if b.len() != 5 || b.get(2) != Some(&b':') {
+        return None;
+    }
+    let h = two_digits(b.get(0..2)?)?;
+    let m = two_digits(b.get(3..5)?)?;
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// `HH:MM` of the opening-hours data, where the hour may be 24 or more (past midnight).
+pub fn parse_hours_time(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 {
+        return None;
+    }
+    let h = h.bytes().try_fold(0u32, |acc, d| {
+        d.is_ascii_digit().then(|| acc * 10 + u32::from(d - b'0'))
+    })?;
+    let m = two_digits(m.as_bytes())?;
+    (h < 48 && m < 60).then_some(h * 60 + m)
+}
+
+fn two_digits(b: &[u8]) -> Option<u32> {
+    match b {
+        [a, c] if a.is_ascii_digit() && c.is_ascii_digit() => {
+            Some(u32::from(a - b'0') * 10 + u32::from(c - b'0'))
+        }
+        _ => None,
+    }
+}
+
+/// Minutes since midnight back to `HH:MM`.
+pub fn format_hhmm(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Exactly `YYYY-MM-DD`, a real date.
+pub fn parse_day(s: &str) -> Option<NaiveDate> {
+    let shape = s.len() == 10
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    if !shape {
+        return None;
+    }
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
+/// The key of `opening_hours` for a weekday.
+pub fn weekday_key(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "mon",
+        Weekday::Tue => "tue",
+        Weekday::Wed => "wed",
+        Weekday::Thu => "thu",
+        Weekday::Fri => "fri",
+        Weekday::Sat => "sat",
+        Weekday::Sun => "sun",
+    }
+}
+
+/// `520000` as `520.000đ`, the way the web shows amounts.
+pub fn vnd(amount: i64) -> String {
+    let digits = amount.max(0).to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 2);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out.push('đ');
+    out
+}
+
+// ---------- TripRequest ----------
+
+/// Section 3 TripRequest, after its rules passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TripRequest {
+    pub day: String,
+    pub start: String,
+    pub end: String,
+    pub people: i64,
+    pub budget_per_person_vnd: i64,
+    pub interests: Vec<String>,
+}
+
+impl TripRequest {
+    /// Minutes since midnight of `start` and `end`; the rules guarantee both parse.
+    pub fn window(&self) -> (u32, u32) {
+        (
+            parse_hhmm(&self.start).unwrap_or(0),
+            parse_hhmm(&self.end).unwrap_or(0),
+        )
+    }
+
+    pub fn date(&self) -> Option<NaiveDate> {
+        parse_day(&self.day)
+    }
+
+    /// The weekday key of `day`, and of the day before (for ranges past midnight).
+    pub fn weekday_keys(&self) -> Option<(&'static str, &'static str)> {
+        let d = self.date()?;
+        Some((weekday_key(d.weekday()), weekday_key(d.weekday().pred())))
+    }
+}
+
+/// Section 3 rules of a TripRequest at `prefix` (`/request`, or `` for the model's own).
+/// Every broken field is reported.
+pub fn parse_trip_request(value: Option<&Value>, prefix: &str) -> Result<TripRequest, Vec<Value>> {
+    let mut errors = Vec::new();
+    let Some(obj) = value.and_then(Value::as_object) else {
+        let at = if prefix.is_empty() { "" } else { prefix };
+        return Err(vec![field_error(at, "must be a TripRequest object")]);
+    };
+    let ptr = |name: &str| format!("{prefix}/{name}");
+
+    let day = match obj.get("day").and_then(Value::as_str) {
+        Some(d) if parse_day(d).is_some() => Some(d.to_string()),
+        _ => {
+            errors.push(field_error(
+                &ptr("day"),
+                "must be a real date as YYYY-MM-DD",
+            ));
+            None
+        }
+    };
+    let time = |name: &str, errors: &mut Vec<Value>| match obj.get(name).and_then(Value::as_str) {
+        Some(t) if parse_hhmm(t).is_some() => Some(t.to_string()),
+        _ => {
+            errors.push(field_error(&ptr(name), "must be HH:MM from 00:00 to 23:59"));
+            None
+        }
+    };
+    let start = time("start", &mut errors);
+    let end = time("end", &mut errors);
+    if let (Some(s), Some(e)) = (&start, &end)
+        && parse_hhmm(e) <= parse_hhmm(s)
+    {
+        errors.push(field_error(&ptr("end"), "must be after start"));
+    }
+
+    let people = match obj.get("people").and_then(Value::as_i64) {
+        Some(n) if (1..=PEOPLE_MAX).contains(&n) => Some(n),
+        _ => {
+            errors.push(field_error(
+                &ptr("people"),
+                "must be an integer from 1 to 20",
+            ));
+            None
+        }
+    };
+    let budget = match obj.get("budgetPerPersonVnd").and_then(Value::as_i64) {
+        Some(n) if (0..=MAX_VND).contains(&n) => Some(n),
+        _ => {
+            errors.push(field_error(
+                &ptr("budgetPerPersonVnd"),
+                "must be an integer from 0 to 9007199254740991",
+            ));
+            None
+        }
+    };
+
+    let interests = match obj.get("interests") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(list)) if list.len() <= INTERESTS_MAX => {
+            let mut out = Vec::with_capacity(list.len());
+            for (i, v) in list.iter().enumerate() {
+                match v.as_str() {
+                    Some(s) if (1..=INTEREST_LEN_MAX).contains(&utf16_len(s)) => {
+                        out.push(s.to_string());
+                    }
+                    _ => errors.push(field_error(
+                        &format!("{prefix}/interests/{i}"),
+                        "must be a string of 1 to 40 characters",
+                    )),
+                }
+            }
+            Some(out)
+        }
+        Some(_) => {
+            errors.push(field_error(
+                &ptr("interests"),
+                "must be an array of at most 10 strings",
+            ));
+            None
+        }
+    };
+
+    match (day, start, end, people, budget, interests) {
+        (Some(day), Some(start), Some(end), Some(people), Some(budget), Some(interests))
+            if errors.is_empty() =>
+        {
+            Ok(TripRequest {
+                day,
+                start,
+                end,
+                people,
+                budget_per_person_vnd: budget,
+                interests,
+            })
+        }
+        _ => Err(errors),
+    }
+}
+
+// ---------- request bodies ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLine {
+    pub role: Speaker,
+    pub text: String,
+}
+
+/// Section 4.1 body.
+pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<Vec<ChatLine>, Vec<Value>> {
+    let mut errors = Vec::new();
+    let Some(list) = obj.get("messages").and_then(Value::as_array) else {
+        return Err(vec![field_error("/messages", "must be an array")]);
+    };
+    if list.is_empty() || list.len() > MESSAGES_MAX {
+        return Err(vec![field_error("/messages", "must have 1 to 20 messages")]);
+    }
+    let mut lines = Vec::with_capacity(list.len());
+    for (i, m) in list.iter().enumerate() {
+        let role = match m.get("role").and_then(Value::as_str) {
+            Some("user") => Some(Speaker::User),
+            Some("assistant") => Some(Speaker::Assistant),
+            _ => {
+                errors.push(field_error(
+                    &format!("/messages/{i}/role"),
+                    "must be \"user\" or \"assistant\"",
+                ));
+                None
+            }
+        };
+        let text = match m.get("text").and_then(Value::as_str) {
+            Some(t) if !t.trim().is_empty() && t.chars().count() <= MESSAGE_LEN_MAX => {
+                Some(t.to_string())
+            }
+            _ => {
+                errors.push(field_error(
+                    &format!("/messages/{i}/text"),
+                    "must be a string of 1 to 2000 characters, not only spaces",
+                ));
+                None
+            }
+        };
+        if let (Some(role), Some(text)) = (role, text) {
+            lines.push(ChatLine { role, text });
+        }
+    }
+    // An invalid role is already reported above; a valid one must be `user` on the last message.
+    let last = list.len() - 1;
+    if list
+        .last()
+        .and_then(|m| m.get("role"))
+        .and_then(Value::as_str)
+        == Some("assistant")
+    {
+        errors.push(field_error(
+            &format!("/messages/{last}/role"),
+            "the last message must be from the user",
+        ));
+    }
+    if errors.is_empty() {
+        Ok(lines)
+    } else {
+        Err(errors)
+    }
+}
+
+/// `p` and three digits, like the `places.id` check.
+pub fn is_place_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 4 && b.first() == Some(&b'p') && b.iter().skip(1).all(u8::is_ascii_digit)
+}
+
+/// Section 4.2 body.
+pub fn parse_schedule_body(
+    obj: &Map<String, Value>,
+) -> Result<(TripRequest, Vec<String>), Vec<Value>> {
+    let mut errors = Vec::new();
+    let request = parse_trip_request(obj.get("request"), "/request")
+        .map_err(|e| errors.extend(e))
+        .ok();
+
+    let mut ids = Vec::new();
+    match obj.get("placeIds").and_then(Value::as_array) {
+        Some(list) if (1..=PLACE_IDS_MAX).contains(&list.len()) => {
+            let mut seen = HashSet::new();
+            for (i, v) in list.iter().enumerate() {
+                match v.as_str() {
+                    Some(id) if is_place_id(id) => {
+                        if seen.insert(id) {
+                            ids.push(id.to_string());
+                        } else {
+                            errors.push(field_error(&format!("/placeIds/{i}"), "is a duplicate"));
+                        }
+                    }
+                    _ => errors.push(field_error(
+                        &format!("/placeIds/{i}"),
+                        "must be a place id such as \"p001\"",
+                    )),
+                }
+            }
+        }
+        _ => errors.push(field_error(
+            "/placeIds",
+            "must be an array of 1 to 12 place ids",
+        )),
+    }
+
+    match request {
+        Some(r) if errors.is_empty() => Ok((r, ids)),
+        _ => Err(errors),
+    }
+}
+
+// ---------- place data ----------
+
+/// One row of `places`, the columns the agent uses.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub district: String,
+    pub indoor_outdoor: String,
+    pub ticket_price_vnd: Option<i64>,
+    pub price_level: i64,
+    pub typical_duration_min: i64,
+    /// `mon`..`sun` → `[["HH:MM","HH:MM"], ...]`; an end of 24:00 or later is past midnight.
+    pub opening_hours: HashMap<String, Vec<Vec<String>>>,
+    #[serde(default)]
+    pub interests: Vec<String>,
+}
+
+impl Place {
+    /// Opening ranges of a weekday key in minutes, the end possibly past 24:00.
+    /// A malformed range in the data is skipped, never read as open.
+    pub fn ranges(&self, key: &str) -> Vec<(u32, u32)> {
+        self.opening_hours
+            .get(key)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|r| match r.as_slice() {
+                        [open, close] => {
+                            let (o, c) = (parse_hours_time(open)?, parse_hours_time(close)?);
+                            (c > o).then_some((o, c))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// data/README.md: a place is a candidate only when it opens on some day.
+    pub fn has_hours(&self) -> bool {
+        ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            .iter()
+            .any(|k| !self.ranges(k).is_empty())
+    }
+}
+
+/// One row of `menu_items`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MenuItem {
+    pub item_id: String,
+    pub place_id: String,
+    pub name: String,
+    pub kind: String,
+    pub price_vnd: i64,
+}
+
+/// Motorbike minutes from one place to another (`travel_times`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TravelTime {
+    pub from_place_id: String,
+    pub to_place_id: String,
+    pub minutes: i64,
+}
+
+/// Everything the schedule rules read, loaded once per request for the chosen places.
+#[derive(Debug, Clone, Default)]
+pub struct PlaceData {
+    pub places: HashMap<String, Place>,
+    pub menus: HashMap<String, Vec<MenuItem>>,
+    pub travel: HashMap<(String, String), i64>,
+}
+
+impl PlaceData {
+    pub fn new(places: Vec<Place>, menu: Vec<MenuItem>, travel: Vec<TravelTime>) -> Self {
+        let mut menus: HashMap<String, Vec<MenuItem>> = HashMap::new();
+        for m in menu {
+            menus.entry(m.place_id.clone()).or_default().push(m);
+        }
+        Self {
+            places: places.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            menus,
+            travel: travel
+                .into_iter()
+                .map(|t| ((t.from_place_id, t.to_place_id), t.minutes))
+                .collect(),
+        }
+    }
+
+    pub fn item(&self, place_id: &str, item_id: &str) -> Option<&MenuItem> {
+        self.menus
+            .get(place_id)
+            .and_then(|items| items.iter().find(|i| i.item_id == item_id))
+    }
+
+    pub fn minutes(&self, from: &str, to: &str) -> Option<i64> {
+        if from == to {
+            return Some(0);
+        }
+        self.travel
+            .get(&(from.to_string(), to.to_string()))
+            .copied()
+    }
+}
+
+// ---------- response views ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateView {
+    pub place_id: String,
+    pub name: String,
+    pub category: String,
+    pub district: String,
+    pub indoor_outdoor: String,
+    pub ticket_price_vnd: Option<i64>,
+    pub score: u8,
+    pub reason: String,
+}
+
+impl CandidateView {
+    /// Every field but `score` and `reason` comes from the data (section 3 Candidate).
+    pub fn new(place: &Place, score: u8, reason: String) -> Self {
+        Self {
+            place_id: place.id.clone(),
+            name: place.name.clone(),
+            category: place.category.clone(),
+            district: place.district.clone(),
+            indoor_outdoor: place.indoor_outdoor.clone(),
+            ticket_price_vnd: place.ticket_price_vnd.map(crate::plans::validator::clamp),
+            score,
+            reason,
+        }
+    }
+}
+
+/// Section 3 Question: one thing the agent asks, with options to tap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionView {
+    pub id: String,
+    pub text: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SuggestReply {
+    /// `questions` is always sent, empty for a free question or a refusal (section 4.1).
+    Question {
+        text: String,
+        questions: Vec<QuestionView>,
+    },
+    Candidates {
+        text: String,
+        request: TripRequest,
+        candidates: Vec<CandidateView>,
+        warnings: Vec<String>,
+    },
+}
+
+/// Section 4.1 `context`: the largest context a model call of the request used, and the
+/// model's window as the server is configured (`LLM_GATEWAY_CONTEXT_TOKENS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextView {
+    pub tokens: u64,
+    pub limit: u64,
+}
+
+/// 2^53 − 1: the largest integer a JavaScript client reads exactly.
+pub const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+
+impl ContextView {
+    /// `None` when no model call reported usage. Both numbers are kept within what the web
+    /// reads exactly; `limit` is at least 1.
+    pub fn new(tokens: Option<u64>, limit: u64) -> Option<Self> {
+        tokens.map(|tokens| Self {
+            tokens: tokens.min(MAX_SAFE_INT),
+            limit: limit.clamp(1, MAX_SAFE_INT),
+        })
+    }
+}
+
+/// The `200` of section 4.1: a `SuggestReply` with `context` beside `kind`, always present
+/// (`null` when no model call reported usage).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuggestResponse {
+    #[serde(flatten)]
+    pub reply: SuggestReply,
+    pub context: Option<ContextView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub item_id: String,
+    pub name: String,
+    pub unit_price_vnd: i64,
+    pub quantity: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopView {
+    pub place_id: String,
+    pub name: String,
+    pub start: String,
+    pub end: String,
+    pub travel_minutes_from_previous: Option<i64>,
+    pub items: Vec<ItemView>,
+    pub cost_per_person_vnd: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostView {
+    pub per_person_vnd: i64,
+    pub people: i64,
+    pub total_vnd: i64,
+    pub budget_per_person_vnd: i64,
+}
+
+/// Section 3 Violation. `placeId`, `amountVnd` and `limitVnd` are absent, never `null`,
+/// when they do not apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Violation {
+    pub rule: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount_vnd: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_vnd: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScheduleReply {
+    pub text: String,
+    pub stops: Vec<StopView>,
+    pub cost: CostView,
+    pub violations: Vec<Violation>,
+    pub complete: bool,
+    pub warnings: Vec<String>,
+}

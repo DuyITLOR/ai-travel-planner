@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -6,7 +7,10 @@ pub mod posts;
 pub mod problem;
 mod routes;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -19,6 +23,10 @@ use tower_http::{
 };
 
 use crate::{
+    agent::{
+        llm::ChatModel,
+        store::{PgPlaceStore, PlaceStore},
+    },
     auth::JwtVerifier,
     config::Config,
     db::Db,
@@ -34,14 +42,32 @@ pub struct AppState {
     pub plans: Arc<dyn PlanStore>,
     pub posts: Arc<dyn PostStore>,
     pub auth: JwtVerifier,
+    /// Place data the agent reads (docs/contract/agent.md).
+    pub places: Arc<dyn PlaceStore>,
+    /// The agent's model; `None` until `LLM_GATEWAY_*` is configured (`503 agent-unavailable`).
+    pub model: Option<Arc<dyn ChatModel>>,
+    /// Time one agent request may take: 90 s (contract section 4.4). Tests shorten it.
+    pub agent_deadline: Duration,
+    /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
+    /// scripted test model sees the loop's calls only; `main` turns it on from `AGENT_PLANNER`.
+    pub agent_planner: bool,
+    /// The model's context window in tokens, the `limit` of `/agent/suggest`'s `context`
+    /// (contract section 4.1); `main` reads it from `LLM_GATEWAY_CONTEXT_TOKENS`.
+    pub agent_context_tokens: u64,
 }
 
 impl AppState {
     /// Mặc định: plan lưu trong bộ nhớ, bài đăng trong Postgres (không có database thì 503),
-    /// chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401.
+    /// chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
+    /// địa điểm đọc từ Postgres, chưa có model nên /agent/* nhận 503.
     pub fn new(db: Db) -> Self {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
+            places: Arc::new(PgPlaceStore::new(db.clone())),
+            model: None,
+            agent_deadline: agent::run::DEADLINE,
+            agent_planner: false,
+            agent_context_tokens: config::DEFAULT_AGENT_CONTEXT_TOKENS,
             db,
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
@@ -61,6 +87,32 @@ impl AppState {
 
     pub fn with_auth(mut self, auth: JwtVerifier) -> Self {
         self.auth = auth;
+        self
+    }
+
+    pub fn with_places(mut self, places: Arc<dyn PlaceStore>) -> Self {
+        self.places = places;
+        self
+    }
+
+    pub fn with_model(mut self, model: Arc<dyn ChatModel>) -> Self {
+        self.model = Some(model);
+        self
+    }
+
+    /// Only for tests of the deadline; production keeps the contract's 90 s.
+    pub fn with_agent_deadline(mut self, deadline: Duration) -> Self {
+        self.agent_deadline = deadline;
+        self
+    }
+
+    pub fn with_agent_planner(mut self, planner: bool) -> Self {
+        self.agent_planner = planner;
+        self
+    }
+
+    pub fn with_agent_context_tokens(mut self, tokens: u64) -> Self {
+        self.agent_context_tokens = tokens;
         self
     }
 }

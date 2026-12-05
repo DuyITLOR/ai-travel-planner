@@ -10,7 +10,7 @@ import { z } from 'zod';
 export const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
 /** Integer number of dong, 0 to 2^53 - 1. Never a float. */
-const Vnd = z.number().int().min(0).max(MAX_SAFE);
+export const Vnd = z.number().int().min(0).max(MAX_SAFE);
 const Uuid = z.string().uuid();
 /** `HH:MM`, 00:00 to 23:59. */
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);

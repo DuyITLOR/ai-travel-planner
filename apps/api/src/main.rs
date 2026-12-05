@@ -1,4 +1,13 @@
-use atp_api::{AppState, auth::JwtVerifier, build_app, config::Config, db::Db};
+use std::sync::Arc;
+
+use atp_api::{
+    AppState,
+    agent::llm::GatewayModel,
+    auth::JwtVerifier,
+    build_app,
+    config::{Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env},
+    db::Db,
+};
 use tracing_subscriber::{EnvFilter, fmt};
 
 #[tokio::main]
@@ -17,7 +26,27 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env()?;
     let db = Db::connect(config.database_url.as_deref())?;
-    let state = AppState::new(db).with_auth(JwtVerifier::from_env());
+    let mut state = AppState::new(db).with_auth(JwtVerifier::from_env());
+    match LlmGatewayConfig::from_env() {
+        Some(gateway) => {
+            let planner = agent_planner_from_env();
+            let context_tokens = agent_context_tokens_from_env();
+            tracing::info!(
+                model = %gateway.model,
+                send_timeout = gateway.send_timeout,
+                planner,
+                context_tokens,
+                "planning agent uses the LLM gateway"
+            );
+            state = state
+                .with_model(Arc::new(GatewayModel::from_config(&gateway)?))
+                .with_agent_planner(planner)
+                .with_agent_context_tokens(context_tokens);
+        }
+        None => tracing::warn!(
+            "LLM_GATEWAY_BASE_URL, LLM_GATEWAY_API_KEY or LLM_GATEWAY_MODEL is not set: /agent/* answers 503"
+        ),
+    }
     let app = build_app(&config, state);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;

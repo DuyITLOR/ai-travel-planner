@@ -1,21 +1,12 @@
 import { DeletedPost, Feed, MentionedPlaces, Post, PostComment, Profile } from '@atp/shared';
-import { API_URL } from '@/lib/api';
+import { apiCall } from '@/lib/api';
 import { supabaseServer } from '@/lib/supabase/server';
 import type { FeedFilter } from './feed';
 
 // Bài đăng đi qua api Rust (docs/contract/posts.md). Chỉ chạy trên server (đọc cookie phiên qua
 // next/headers): gửi kèm access token của phiên Supabase, api tự kiểm tra token.
 
-/** Lỗi api trả về (RFC 9457): `slug` là phần cuối của `type`, `pointers` là các trường sai. */
-export class ApiProblem extends Error {
-  constructor(
-    readonly status: number,
-    readonly slug: string,
-    readonly pointers: string[] = [],
-  ) {
-    super(`api ${status} ${slug}`);
-  }
-}
+export { ApiProblem } from '@/lib/api';
 
 async function accessToken(): Promise<string | null> {
   const supabase = await supabaseServer();
@@ -26,31 +17,14 @@ async function accessToken(): Promise<string | null> {
 async function call<T>(
   method: string,
   path: string,
-  schema: { parse: (value: unknown) => T } | null,
+  schema: { parse: (value: unknown) => T },
   body?: unknown,
 ): Promise<T> {
-  const token = await accessToken();
-  const headers: Record<string, string> = {};
-  if (token) headers.authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  return apiCall(method, path, schema, { token: await accessToken(), body });
+}
 
-  const res = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    const problem = (await res.json().catch(() => ({}))) as {
-      type?: string;
-      errors?: { pointer?: string }[];
-    };
-    const slug = problem.type?.split('/').pop() ?? 'unknown';
-    const pointers = (problem.errors ?? []).flatMap((e) => (e.pointer ? [e.pointer] : []));
-    throw new ApiProblem(res.status, slug, pointers);
-  }
-  if (!schema) return undefined as T;
-  return schema.parse(await res.json());
+async function send(method: string, path: string): Promise<void> {
+  return apiCall(method, path, null, { token: await accessToken() });
 }
 
 export function fetchFeed(filter: FeedFilter, before?: string) {
@@ -83,7 +57,7 @@ export async function deletePostApi(postId: string) {
 }
 
 export function setLikeApi(postId: string, liked: boolean) {
-  return call(liked ? 'PUT' : 'DELETE', `/posts/${postId}/like`, null);
+  return send(liked ? 'PUT' : 'DELETE', `/posts/${postId}/like`);
 }
 
 export function addCommentApi(postId: string, body: string) {
@@ -91,5 +65,5 @@ export function addCommentApi(postId: string, body: string) {
 }
 
 export function deleteCommentApi(commentId: string) {
-  return call('DELETE', `/comments/${commentId}`, null);
+  return send('DELETE', `/comments/${commentId}`);
 }

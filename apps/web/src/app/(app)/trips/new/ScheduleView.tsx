@@ -1,0 +1,114 @@
+import type { ScheduleReply } from '@atp/shared';
+import Link from 'next/link';
+import styles from './chat.module.css';
+
+const money = new Intl.NumberFormat('vi-VN');
+const vnd = (amount: number) => `${money.format(amount)}đ`;
+
+/**
+ * Xác nhận 2: lịch, món, chi phí và mọi vi phạm còn lại. Mọi số tiền lấy nguyên từ response,
+ * web không tự tính. Chưa có nút Lưu thật (lát mỏng F5), chỉ một nhãn "sắp có".
+ */
+export function ScheduleView({ plan }: { plan: ScheduleReply }) {
+  const draft = !plan.complete || plan.violations.length > 0;
+  return (
+    <section className={styles.panel} aria-labelledby="schedule-title">
+      <h2 id="schedule-title" className={styles.panelTitle}>
+        Lịch của bạn
+      </h2>
+      <p className={styles.summary}>{plan.text}</p>
+
+      {draft && (
+        <div role="alert" className={styles.danger}>
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={styles.dangerIcon}
+          >
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            <path d="M12 9v4M12 17h.01" />
+          </svg>
+          <div className={styles.dangerBody}>
+            <strong>Lịch này chỉ là bản nháp: còn vi phạm, hãy kiểm tra trước khi đi.</strong>
+            {plan.violations.length > 0 && (
+              <ul>
+                {plan.violations.map((v, i) => (
+                  <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>{v.message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+      {plan.warnings.length > 0 && (
+        <ul className={styles.notes}>
+          {plan.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+
+      {plan.stops.length === 0 ? (
+        <p className={styles.summary}>Chưa có điểm nào trong lịch.</p>
+      ) : (
+        <ol className={styles.timeline}>
+          {plan.stops.map((s, i) => (
+            // Cùng một điểm có thể xuất hiện hai lần cùng giờ bắt đầu; vị trí làm khoá duy nhất.
+            <li key={`${i}-${s.placeId}-${s.start}`} className={styles.stop}>
+              {s.travelMinutesFromPrevious !== null && (
+                <p className={styles.travel}>{s.travelMinutesFromPrevious} phút xe máy</p>
+              )}
+              <span className={styles.time}>
+                {s.start}–{s.end}
+              </span>
+              <div className={styles.stopMain}>
+                <div className={styles.stopHead}>
+                  <Link href={`/places/${s.placeId}`} className={styles.cardName}>
+                    {s.name}
+                  </Link>
+                  <span className={styles.stopCost}>{vnd(s.costPerPersonVnd)}/người</span>
+                </div>
+                {s.items.length > 0 && (
+                  <ul className={styles.items}>
+                    {s.items.map((it) => (
+                      <li key={it.itemId}>
+                        <span>
+                          {it.quantity} × {it.name}
+                        </span>
+                        <span className={styles.price}>{vnd(it.unitPriceVnd)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      <dl className={styles.totals}>
+        <div>
+          <dt>Mỗi người</dt>
+          <dd className={styles.totalMain}>{vnd(plan.cost.perPersonVnd)}</dd>
+        </div>
+        <div>
+          <dt>Mức chi mỗi người</dt>
+          <dd>{vnd(plan.cost.budgetPerPersonVnd)}</dd>
+        </div>
+        <div>
+          <dt>Cả nhóm ({plan.cost.people} người)</dt>
+          <dd>{vnd(plan.cost.totalVnd)}</dd>
+        </div>
+      </dl>
+
+      <p className={styles.badge}>Lưu lịch: sắp có</p>
+    </section>
+  );
+}

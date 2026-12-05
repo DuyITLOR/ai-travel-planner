@@ -1,0 +1,542 @@
+//! The tools the model may call (docs/contract/agent.md section 4.4): their JSON schemas and
+//! the code that answers them. `search_places`, `get_menu` and `get_travel_time` read the
+//! data; `compute_cost` and `validate_plan` are pure code over `agent::validator`. A bad
+//! argument is answered with `{"error": ...}` for the model to read, never with an api error.
+
+use std::collections::HashSet;
+
+use serde_json::{Value, json};
+
+use super::{
+    model::{
+        PlaceData, QUANTITY_MAX, TripRequest, format_hhmm, is_place_id, parse_day, parse_hhmm,
+        weekday_key,
+    },
+    store::{PlaceQuery, PlaceStore, StoreError},
+    validator::{Checked, DraftItem, DraftStop, check, merge_items, stop_cost},
+};
+use crate::plans::validator::clamp;
+
+/// `search_places` answers at most this many places.
+pub const SEARCH_RESULTS_MAX: usize = 30;
+const SEARCH_RESULTS_DEFAULT: usize = 15;
+/// A draft longer than this is not a one-day schedule.
+pub const DRAFT_STOPS_MAX: usize = 24;
+
+pub const CATEGORIES: [&str; 12] = [
+    "museum",
+    "landmark",
+    "religious_site",
+    "park_nature",
+    "entertainment",
+    "art_culture",
+    "shopping_mall",
+    "market",
+    "street_food",
+    "restaurant",
+    "cafe",
+    "nightlife",
+];
+
+pub const INTERESTS: [&str; 17] = [
+    "history",
+    "culture",
+    "art",
+    "architecture",
+    "religion",
+    "nature",
+    "photography",
+    "food",
+    "street_food",
+    "cafe",
+    "nightlife",
+    "shopping",
+    "entertainment",
+    "local_life",
+    "family",
+    "music",
+    "view",
+];
+
+fn function(name: &str, description: &str, parameters: Value) -> Value {
+    json!({
+        "type": "function",
+        "function": { "name": name, "description": description, "parameters": parameters },
+    })
+}
+
+fn search_places_spec() -> Value {
+    function(
+        "search_places",
+        "Tìm địa điểm ở TP.HCM trong dữ liệu (chỉ những điểm có giờ mở và có món/vé). \
+         Lọc theo loại, quận, mức giá, sở thích, và đang mở trong một khoảng giờ của một ngày.",
+        json!({
+            "type": "object",
+            "properties": {
+                "category": { "type": "string", "enum": CATEGORIES },
+                "district": { "type": "string", "description": "Một phần tên quận, vd \"Quận 1\"" },
+                "maxPriceLevel": { "type": "integer", "minimum": 1, "maximum": 4,
+                    "description": "1 < 50k, 2 = 50–150k, 3 = 150–400k, 4 > 400k mỗi người" },
+                "interest": { "type": "string", "enum": INTERESTS },
+                "day": { "type": "string", "description": "YYYY-MM-DD" },
+                "openFrom": { "type": "string", "description": "HH:MM, cần đi kèm day" },
+                "openUntil": { "type": "string", "description": "HH:MM, cần đi kèm day" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": SEARCH_RESULTS_MAX }
+            }
+        }),
+    )
+}
+
+fn get_menu_spec() -> Value {
+    function(
+        "get_menu",
+        "Các món hoặc loại vé của một địa điểm, giá là số nguyên VND.",
+        json!({
+            "type": "object",
+            "properties": { "placeId": { "type": "string", "description": "vd p001" } },
+            "required": ["placeId"]
+        }),
+    )
+}
+
+fn get_travel_time_spec() -> Value {
+    function(
+        "get_travel_time",
+        "Số phút đi xe máy từ địa điểm này tới địa điểm kia.",
+        json!({
+            "type": "object",
+            "properties": {
+                "fromPlaceId": { "type": "string" },
+                "toPlaceId": { "type": "string" }
+            },
+            "required": ["fromPlaceId", "toPlaceId"]
+        }),
+    )
+}
+
+fn items_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "itemId": { "type": "string" },
+                "quantity": { "type": "integer", "minimum": 1, "maximum": QUANTITY_MAX,
+                    "description": "số phần mỗi người" }
+            },
+            "required": ["itemId", "quantity"]
+        }
+    })
+}
+
+fn compute_cost_spec() -> Value {
+    function(
+        "compute_cost",
+        "Tính tiền mỗi người và cả nhóm theo giá trong dữ liệu. Đừng tự tính tiền.",
+        json!({
+            "type": "object",
+            "properties": {
+                "stops": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": { "placeId": { "type": "string" }, "items": items_schema() },
+                        "required": ["placeId", "items"]
+                    }
+                }
+            },
+            "required": ["stops"]
+        }),
+    )
+}
+
+fn validate_plan_spec() -> Value {
+    function(
+        "validate_plan",
+        "Kiểm tra một lịch: điểm và món có thật, trong khung giờ chuyến đi, trong giờ mở cửa, \
+         không chồng giờ, đủ thời gian đi xe máy giữa hai điểm, không vượt ngân sách mỗi người.",
+        json!({
+            "type": "object",
+            "properties": {
+                "stops": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "placeId": { "type": "string" },
+                            "start": { "type": "string", "description": "HH:MM" },
+                            "end": { "type": "string", "description": "HH:MM" },
+                            "items": items_schema()
+                        },
+                        "required": ["placeId", "start", "end", "items"]
+                    }
+                }
+            },
+            "required": ["stops"]
+        }),
+    )
+}
+
+/// Tools of `/agent/suggest`: finding places. Nothing there has a schedule to cost or check.
+pub fn suggest_specs() -> Vec<Value> {
+    vec![
+        search_places_spec(),
+        get_menu_spec(),
+        get_travel_time_spec(),
+    ]
+}
+
+/// Tools of `/agent/schedule`: the chosen places are known, so no search.
+pub fn schedule_specs() -> Vec<Value> {
+    vec![
+        get_menu_spec(),
+        get_travel_time_spec(),
+        compute_cost_spec(),
+        validate_plan_spec(),
+    ]
+}
+
+fn error(text: &str) -> Value {
+    json!({ "error": text })
+}
+
+fn str_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
+    args.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+// ---------- drafts ----------
+
+fn parse_items(stop: &Value, at: usize) -> Result<Vec<DraftItem>, String> {
+    let list = match stop.get("items") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err(format!("stops[{at}].items phải là mảng")),
+    };
+    list.iter()
+        .enumerate()
+        .map(|(j, i)| {
+            let item_id = str_arg(i, "itemId")
+                .ok_or_else(|| format!("stops[{at}].items[{j}].itemId thiếu"))?
+                .to_string();
+            let quantity = match i.get("quantity") {
+                None | Some(Value::Null) => 1,
+                Some(q) => q
+                    .as_i64()
+                    .filter(|q| (1..=QUANTITY_MAX).contains(q))
+                    .ok_or_else(|| {
+                        format!("stops[{at}].items[{j}].quantity phải là số nguyên 1–20")
+                    })?,
+            };
+            Ok(DraftItem { item_id, quantity })
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(merge_items)
+}
+
+/// The `stops` of a `validate_plan` call or of a final schedule answer. Price or name
+/// fields the model adds are ignored: only ids, times and quantities are read.
+pub fn parse_draft(value: &Value) -> Result<Vec<DraftStop>, String> {
+    let list = value
+        .get("stops")
+        .and_then(Value::as_array)
+        .ok_or("thiếu mảng stops")?;
+    if list.len() > DRAFT_STOPS_MAX {
+        return Err(format!("tối đa {DRAFT_STOPS_MAX} điểm"));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(at, s)| {
+            let place_id = str_arg(s, "placeId")
+                .ok_or_else(|| format!("stops[{at}].placeId thiếu"))?
+                .to_string();
+            let time = |name: &str| {
+                str_arg(s, name)
+                    .and_then(parse_hhmm)
+                    .ok_or_else(|| format!("stops[{at}].{name} phải là HH:MM từ 00:00 tới 23:59"))
+            };
+            Ok(DraftStop {
+                place_id,
+                start: time("start")?,
+                end: time("end")?,
+                items: parse_items(s, at)?,
+            })
+        })
+        .collect()
+}
+
+/// What `validate_plan` answers: the same JSON the client would get, so the model sees
+/// exactly what the server will report.
+pub fn checked_json(checked: &Checked) -> Value {
+    json!({
+        "stops": checked.stops,
+        "cost": checked.cost,
+        "violations": checked.violations,
+        "ok": checked.violations.is_empty(),
+    })
+}
+
+// ---------- suggest: tools over the store ----------
+
+fn place_json(p: &super::model::Place, day_key: Option<&str>) -> Value {
+    let mut v = json!({
+        "placeId": p.id,
+        "name": p.name,
+        "category": p.category,
+        "district": p.district,
+        "indoorOutdoor": p.indoor_outdoor,
+        "priceLevel": p.price_level,
+        "ticketPriceVnd": p.ticket_price_vnd.map(clamp),
+        "typicalDurationMin": p.typical_duration_min,
+        "interests": p.interests,
+    });
+    if let (Some(key), Some(obj)) = (day_key, v.as_object_mut()) {
+        let hours: Vec<String> = p
+            .ranges(key)
+            .into_iter()
+            .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
+            .collect();
+        obj.insert("hoursThatDay".into(), json!(hours));
+    }
+    v
+}
+
+async fn search_places(store: &dyn PlaceStore, args: &Value) -> Result<Value, StoreError> {
+    let category = str_arg(args, "category").map(str::to_string);
+    if category
+        .as_deref()
+        .is_some_and(|c| !CATEGORIES.contains(&c))
+    {
+        return Ok(error("category không hợp lệ"));
+    }
+    let day = match str_arg(args, "day") {
+        Some(d) => match parse_day(d) {
+            Some(d) => Some(d),
+            None => return Ok(error("day phải là YYYY-MM-DD")),
+        },
+        None => None,
+    };
+    let window = match (str_arg(args, "openFrom"), str_arg(args, "openUntil")) {
+        (None, None) => None,
+        (from, until) => {
+            let from = from.map_or(Some(0), parse_hhmm);
+            let until = until.map_or(Some(23 * 60 + 59), parse_hhmm);
+            match (from, until, day) {
+                (Some(f), Some(u), Some(_)) if u > f => Some((f, u)),
+                (_, _, None) => return Ok(error("openFrom/openUntil cần đi kèm day")),
+                _ => {
+                    return Ok(error(
+                        "openFrom/openUntil phải là HH:MM, openUntil sau openFrom",
+                    ));
+                }
+            }
+        }
+    };
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(SEARCH_RESULTS_DEFAULT)
+        .clamp(1, SEARCH_RESULTS_MAX);
+
+    let query = PlaceQuery {
+        category,
+        district: str_arg(args, "district").map(|d| d.chars().take(60).collect()),
+        max_price_level: args.get("maxPriceLevel").and_then(Value::as_i64),
+        interest: str_arg(args, "interest").map(str::to_string),
+    };
+    let day_keys = day.map(|d| {
+        use chrono::Datelike;
+        (weekday_key(d.weekday()), weekday_key(d.weekday().pred()))
+    });
+    let places: Vec<Value> = store
+        .search(query)
+        .await?
+        .into_iter()
+        .filter(|p| p.has_hours())
+        .filter(|p| match (day_keys, window) {
+            (Some((today, yesterday)), Some((from, until))) => {
+                super::validator::within_opening_hours(
+                    &p.ranges(today),
+                    &p.ranges(yesterday),
+                    from,
+                    until,
+                )
+            }
+            (Some((today, _)), None) => !p.ranges(today).is_empty(),
+            _ => true,
+        })
+        .take(limit)
+        .map(|p| place_json(&p, day_keys.map(|(t, _)| t)))
+        .collect();
+    Ok(json!({ "count": places.len(), "places": places }))
+}
+
+async fn get_menu(store: &dyn PlaceStore, args: &Value) -> Result<Value, StoreError> {
+    let Some(id) = str_arg(args, "placeId").filter(|id| is_place_id(id)) else {
+        return Ok(error("placeId phải có dạng p001"));
+    };
+    let items = store.menus(&[id.to_string()]).await?;
+    if items.is_empty() {
+        return Ok(error("không có địa điểm này hoặc địa điểm không có món"));
+    }
+    Ok(menu_json(id, items.iter()))
+}
+
+fn menu_json<'a>(id: &str, items: impl Iterator<Item = &'a super::model::MenuItem>) -> Value {
+    let items: Vec<Value> = items
+        .map(|m| {
+            json!({ "itemId": m.item_id, "name": m.name, "kind": m.kind, "priceVnd": clamp(m.price_vnd) })
+        })
+        .collect();
+    json!({ "placeId": id, "items": items })
+}
+
+async fn get_travel_time(store: &dyn PlaceStore, args: &Value) -> Result<Value, StoreError> {
+    let (Some(from), Some(to)) = (
+        str_arg(args, "fromPlaceId").filter(|id| is_place_id(id)),
+        str_arg(args, "toPlaceId").filter(|id| is_place_id(id)),
+    ) else {
+        return Ok(error("fromPlaceId và toPlaceId phải có dạng p001"));
+    };
+    if from == to {
+        return Ok(json!({ "fromPlaceId": from, "toPlaceId": to, "minutes": 0 }));
+    }
+    let rows = store
+        .travel_times(&[from.to_string(), to.to_string()])
+        .await?;
+    match rows
+        .iter()
+        .find(|t| t.from_place_id == from && t.to_place_id == to)
+    {
+        Some(t) => Ok(json!({ "fromPlaceId": from, "toPlaceId": to, "minutes": t.minutes })),
+        None => Ok(error("không có thời gian đi giữa hai địa điểm này")),
+    }
+}
+
+/// Runs one tool of `/agent/suggest`. A store failure ends the request (503 or 500).
+pub async fn run_suggest_tool(
+    store: &dyn PlaceStore,
+    name: &str,
+    args: &Value,
+) -> Result<Value, StoreError> {
+    match name {
+        "search_places" => search_places(store, args).await,
+        "get_menu" => get_menu(store, args).await,
+        "get_travel_time" => get_travel_time(store, args).await,
+        _ => Ok(error("không có tool này")),
+    }
+}
+
+// ---------- schedule: tools over the loaded places ----------
+
+/// What a schedule tool reads: the request and the chosen places' data, loaded once.
+pub struct ScheduleContext<'a> {
+    pub request: &'a TripRequest,
+    pub allowed: &'a HashSet<String>,
+    pub data: &'a PlaceData,
+}
+
+/// A schedule tool's answer, and the checked draft when it was `validate_plan`.
+pub struct ToolOutcome {
+    pub result: Value,
+    pub draft: Option<Checked>,
+}
+
+fn outcome(result: Value) -> ToolOutcome {
+    ToolOutcome {
+        result,
+        draft: None,
+    }
+}
+
+impl ScheduleContext<'_> {
+    fn chosen<'b>(&self, args: &'b Value, name: &str) -> Option<&'b str> {
+        str_arg(args, name).filter(|id| self.allowed.contains(*id))
+    }
+
+    pub fn run(&self, name: &str, args: &Value) -> ToolOutcome {
+        match name {
+            "get_menu" => {
+                let Some(id) = self.chosen(args, "placeId") else {
+                    return outcome(error("placeId không nằm trong các điểm đã chọn"));
+                };
+                let items = self.data.menus.get(id).map(|v| v.as_slice()).unwrap_or(&[]);
+                outcome(menu_json(id, items.iter()))
+            }
+            "get_travel_time" => {
+                let (Some(from), Some(to)) = (
+                    self.chosen(args, "fromPlaceId"),
+                    self.chosen(args, "toPlaceId"),
+                ) else {
+                    return outcome(error("hai địa điểm phải nằm trong các điểm đã chọn"));
+                };
+                match self.data.minutes(from, to) {
+                    Some(m) => {
+                        outcome(json!({ "fromPlaceId": from, "toPlaceId": to, "minutes": m }))
+                    }
+                    None => outcome(error("không có thời gian đi giữa hai địa điểm này")),
+                }
+            }
+            "compute_cost" => outcome(self.compute_cost(args)),
+            "validate_plan" => match parse_draft(args) {
+                Ok(draft) => {
+                    let checked = check(self.request, &draft, self.allowed, self.data);
+                    ToolOutcome {
+                        result: checked_json(&checked),
+                        draft: Some(checked),
+                    }
+                }
+                Err(e) => outcome(error(&e)),
+            },
+            _ => outcome(error("không có tool này")),
+        }
+    }
+
+    fn compute_cost(&self, args: &Value) -> Value {
+        let Some(list) = args.get("stops").and_then(Value::as_array) else {
+            return error("thiếu mảng stops");
+        };
+        let mut per_stop = Vec::new();
+        let mut unknown = Vec::new();
+        let mut per_person = 0i64;
+        for (at, s) in list.iter().take(DRAFT_STOPS_MAX).enumerate() {
+            let Some(place_id) = self.chosen(s, "placeId") else {
+                unknown
+                    .push(json!({ "stop": at, "reason": "điểm không nằm trong các điểm đã chọn" }));
+                continue;
+            };
+            let items = match parse_items(s, at) {
+                Ok(items) => items,
+                Err(e) => return error(&e),
+            };
+            let views: Vec<super::model::ItemView> = items
+                .iter()
+                .filter_map(|i| {
+                    let found = self.data.item(place_id, &i.item_id);
+                    if found.is_none() {
+                        unknown.push(json!({ "stop": at, "itemId": i.item_id, "reason": "món không thuộc điểm này" }));
+                    }
+                    found.map(|m| super::model::ItemView {
+                        item_id: m.item_id.clone(),
+                        name: m.name.clone(),
+                        unit_price_vnd: clamp(m.price_vnd),
+                        quantity: i.quantity,
+                    })
+                })
+                .collect();
+            let cost = stop_cost(&views);
+            per_person = clamp(per_person.saturating_add(cost));
+            per_stop.push(json!({ "placeId": place_id, "costPerPersonVnd": cost }));
+        }
+        json!({
+            "stops": per_stop,
+            "perPersonVnd": per_person,
+            "people": self.request.people,
+            "totalVnd": clamp(per_person.saturating_mul(self.request.people.max(0))),
+            "budgetPerPersonVnd": clamp(self.request.budget_per_person_vnd),
+            "ignored": unknown,
+        })
+    }
+}

@@ -10,13 +10,43 @@
   --panel: #f5f7fa;
   --map: #e6ecef;
   --closed-bg: #f5f7fa;
+  /* Chỉ có giao diện sáng; đổi sang tối sau này chỉ là đổi các biến dưới đây. */
+  --surface: #ffffff;
+  --surface-sunken: var(--panel);
+  --bubble-user: #f2f4f7;
+  --on-brand: #ffffff;
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-line: #fda29b;
+  --note-bg: #fffaeb;
+  --note-ink: #93370d;
+  --meter-track: var(--line-soft);
+  --meter-ok: var(--brand);
+  --meter-warning: #dc6803;
+  --meter-danger: var(--danger);
+  --shadow-composer: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 16px rgba(16, 24, 40, 0.08);
+  --shadow-float: 0 4px 12px rgba(16, 24, 40, 0.12);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+  --chat-col: 768px;
 
+  color-scheme: light;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: var(--surface);
   color: var(--ink);
   line-height: 1.5;
+}
+
+/* Trang chat cao đúng một màn hình: header đứng yên, chỉ khung tin nhắn bên trong `.fill` cuộn. */
+.shell:has(.fill) {
+  height: 100dvh;
+  min-height: 0;
 }
 
 .shell a {
@@ -144,6 +174,27 @@
 .narrow {
   max-width: 1200px;
   padding-top: 16px;
+}
+
+/* Khung trang chat (trips/new): hàng 1 cuộn tin nhắn, hàng 2 ô chat. `width`/`margin` thắng quy tắc
+   `main` của globals.css. */
+.fill {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  position: relative;
+}
+
+/* Chưa có tin nào, máy tính: lời chào, ô chat và gợi ý đứng chung ở giữa màn hình. */
+@media (min-width: 721px) {
+  .fill:has(> [data-empty]) {
+    grid-template-rows: 1fr auto auto auto 1fr;
+  }
 }
 
 .title {
