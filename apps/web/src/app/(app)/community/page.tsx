@@ -28,7 +28,7 @@ import styles from './community.module.css';
 import { Composer } from './Composer';
 import { CommentForm, PostActions } from './PostControls';
 
-export const metadata: Metadata = { title: 'Cộng đồng · AI Travel Planner' };
+export const metadata: Metadata = { title: 'AI Travel Planner' };
 
 type SearchParams = Promise<{ before?: string; filter?: string }>;
 
