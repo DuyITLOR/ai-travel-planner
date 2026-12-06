@@ -1,30 +1,15 @@
 import { DeletedPost, Feed, MentionedPlaces, Post, PostComment, Profile } from '@atp/shared';
-import { apiCall } from '@/lib/api';
-import { supabaseServer } from '@/lib/supabase/server';
+import { cache } from 'react';
+import { ApiProblem, apiCall as call } from '@/lib/api-server';
 import type { FeedFilter } from './feed';
 
-// Bài đăng đi qua api Rust (docs/contract/posts.md). Chỉ chạy trên server (đọc cookie phiên qua
-// next/headers): gửi kèm access token của phiên Supabase, api tự kiểm tra token.
+// Bài đăng đi qua api Rust (docs/contract/posts.md). Chỉ chạy trên server: `apiCall` gửi kèm
+// access token của phiên Supabase, api tự kiểm tra token.
 
-export { ApiProblem } from '@/lib/api';
+export { ApiProblem };
 
-async function accessToken(): Promise<string | null> {
-  const supabase = await supabaseServer();
-  const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
-}
-
-async function call<T>(
-  method: string,
-  path: string,
-  schema: { parse: (value: unknown) => T },
-  body?: unknown,
-): Promise<T> {
-  return apiCall(method, path, schema, { token: await accessToken(), body });
-}
-
-async function send(method: string, path: string): Promise<void> {
-  return apiCall(method, path, null, { token: await accessToken() });
+function send(method: string, path: string): Promise<void> {
+  return call(method, path, null);
 }
 
 export function fetchFeed(filter: FeedFilter, before?: string) {
@@ -35,25 +20,34 @@ export function fetchFeed(filter: FeedFilter, before?: string) {
   return call('GET', `/posts${qs ? `?${qs}` : ''}`, Feed);
 }
 
-export function fetchMe() {
-  return call('GET', '/me', Profile);
-}
+/** `cache`: layout (thẻ tài khoản) và page gọi trong cùng request chỉ tốn một lần gọi api. */
+export const fetchMe = cache(() => call('GET', '/me', Profile));
 
 export async function fetchMentionedPlaces(limit = 5) {
   return (await call('GET', `/posts/mentioned-places?limit=${limit}`, MentionedPlaces)).places;
+}
+
+/** Sửa hồ sơ của người gọi (mục 4.9); trường thiếu thì giữ nguyên. */
+export function updateMeApi(input: {
+  displayName?: string;
+  bio?: string | null;
+  avatarPath?: string | null;
+}) {
+  return call('PATCH', '/me', Profile, input);
 }
 
 export function createPostApi(input: {
   body: string;
   kind: 'moment' | 'promo';
   placeId: string | null;
-  imagePath: string | null;
+  imagePaths: string[];
 }) {
   return call('POST', '/posts', Post, input);
 }
 
+/** Đường dẫn mọi ảnh của bài vừa xoá, để xoá khỏi Storage. */
 export async function deletePostApi(postId: string) {
-  return (await call('DELETE', `/posts/${postId}`, DeletedPost)).imagePath;
+  return (await call('DELETE', `/posts/${postId}`, DeletedPost)).imagePaths;
 }
 
 export function setLikeApi(postId: string, liked: boolean) {

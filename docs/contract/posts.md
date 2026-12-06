@@ -14,8 +14,10 @@ Test: `apps/api/tests/posts_contract.rs` đọc bảng lỗi ở mục 2 của f
   mà token sai hay hết hạn thì vẫn là `401`**, không bị coi là khách.
 - Body của request (nếu có): `Content-Type: application/json`, tối đa 16 KiB (16384 byte), là một object.
 - Id trên đường dẫn là UUID dạng 36 ký tự có gạch nối. Dạng khác là `404` của tài nguyên đó.
-- Ảnh không đi qua api: trình duyệt tải thẳng lên bucket `post-images` của Supabase Storage vào thư mục
-  `<id người dùng>/`, rồi gửi đường dẫn trong `imagePath`.
+- Ảnh không đi qua api: trình duyệt tải thẳng lên Supabase Storage vào thư mục `<id người dùng>/`, rồi gửi
+  đường dẫn. Ảnh bài đăng ở bucket `post-images` (gửi trong `imagePaths`), ảnh đại diện ở bucket `avatars`
+  (gửi trong `avatarPath`). Cả hai bucket đều public: URL ảnh là
+  `<SUPABASE_URL>/storage/v1/object/public/<bucket>/<đường dẫn>`.
 
 ## 2. Lỗi
 
@@ -33,7 +35,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `not-comment-author`     | 403    | Not the comment's author | xoá bình luận của người khác                                                                                         |                                                                                                                      |
 | `post-not-found`         | 404    | Post not found           | không có bài với id đó, hoặc id không phải UUID                                                                      |                                                                                                                      |
 | `comment-not-found`      | 404    | Comment not found        | không có bình luận với id đó, hoặc id không phải UUID                                                                |                                                                                                                      |
-| `profile-not-found`      | 404    | Profile not found        | `GET /me` khi tài khoản chưa có hồ sơ                                                                                |                                                                                                                      |
+| `profile-not-found`      | 404    | Profile not found        | `GET /me`, `PATCH /me` khi tài khoản chưa có hồ sơ                                                                   |                                                                                                                      |
 | `method-not-allowed`     | 405    | Method not allowed       | method mà đường dẫn không nhận. Kèm header `Allow`                                                                   |                                                                                                                      |
 | `body-too-large`         | 413    | Request body too large   | body lớn hơn 16 KiB                                                                                                  |                                                                                                                      |
 | `unsupported-media-type` | 415    | Unsupported media type   | endpoint có body mà `Content-Type` thiếu hoặc không phải `application/json`                                          |                                                                                                                      |
@@ -52,9 +54,10 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
   "id": "3f0c…",
   "kind": "moment",
   "body": "Cà phê sáng ở quận 1",
+  "imagePaths": ["6f1c…/2222….jpg", "6f1c…/3333….png"],
   "imagePath": "6f1c…/2222….jpg",
   "createdAt": "2026-12-01T07:32:05.123456Z",
-  "author": { "id": "6f1c…", "displayName": "Linh", "isVerifiedBusiness": false },
+  "author": { "id": "6f1c…", "displayName": "Linh", "avatarPath": "6f1c…/4444….jpg", "isVerifiedBusiness": false },
   "place": { "id": "p001", "name": "Chợ Bến Thành" },
   "likeCount": 3,
   "likedByMe": true,
@@ -65,7 +68,9 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 | Trường       | Luật                                                                                  |
 | ------------ | ------------------------------------------------------------------------------------- |
 | `kind`       | `"moment"` (khoảnh khắc) hoặc `"promo"` (quảng bá, chỉ doanh nghiệp đã duyệt)         |
-| `imagePath`  | `null` hoặc đường dẫn trong bucket `post-images`                                      |
+| `imagePaths` | 0–4 đường dẫn trong bucket `post-images`, theo thứ tự lúc đăng                        |
+| `imagePath`  | cũ, giữ cho client bản trước: phần tử đầu của `imagePaths`, hoặc `null` khi không có ảnh |
+| `author`     | Author (xem dưới)                                                                     |
 | `place`      | `null` khi không gắn địa điểm (hoặc địa điểm đã bị xoá)                               |
 | `likeCount`  | số nguyên ≥ 0                                                                         |
 | `likedByMe`  | người gọi đã thích chưa; khách luôn là `false`                                        |
@@ -79,13 +84,23 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
   "postId": "3f0c…",
   "body": "Đẹp quá",
   "createdAt": "2026-12-01T08:00:00.000000Z",
-  "author": { "id": "0b7e…", "displayName": "Minh", "isVerifiedBusiness": false }
+  "author": { "id": "0b7e…", "displayName": "Minh", "avatarPath": null, "isVerifiedBusiness": false }
 }
 ```
 
+### Author
+
+`{ "id": "6f1c…", "displayName": "Linh", "avatarPath": "6f1c…/4444….jpg", "isVerifiedBusiness": false }`
+
+| Trường        | Luật                                                                  |
+| ------------- | --------------------------------------------------------------------- |
+| `displayName` | tên hiển thị hiện tại của người đó (đổi tên thì mọi bài cũ đổi theo)  |
+| `avatarPath`  | `null` hoặc đường dẫn trong bucket `avatars`                          |
+
 ### Profile
 
-`{ "id": "6f1c…", "displayName": "Linh", "isVerifiedBusiness": false }`
+Author cộng thêm `bio`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.", "avatarPath": null,
+"isVerifiedBusiness": false }`. `bio` là `null` hoặc chuỗi 1–160 ký tự, có thể có xuống dòng.
 
 ## 4. Endpoint
 
@@ -109,15 +124,16 @@ bài cuối trang khi còn bài cũ hơn, `null` khi hết.
 | `body`      | bắt buộc, chuỗi; sau khi bỏ khoảng trắng hai đầu dài 1–2000 ký tự. Lưu bản đã bỏ khoảng trắng                         |
 | `kind`      | `"moment"` (mặc định khi thiếu hoặc `null`) hoặc `"promo"`                                                            |
 | `placeId`   | `null` (mặc định) hoặc id địa điểm có thật: `p` và 3 chữ số. Không có địa điểm đó: `validation` ở `/placeId`          |
-| `imagePath` | `null` (mặc định) hoặc `<id người gọi>/<UUID>.<jpg\|png\|webp>`, chữ thường. Thư mục người khác là `validation`        |
+| `imagePaths` | mảng (mặc định rỗng) tối đa 4 đường dẫn khác nhau, mỗi cái là `<id người gọi>/<UUID>.<jpg\|png\|webp>`, chữ thường. Hơn 4 hay trùng: `validation` ở `/imagePaths`; một đường dẫn sai dạng hay thư mục người khác: `validation` ở `/imagePaths/<vị trí>` |
+| `imagePath`  | cũ: `null` (mặc định) hoặc một đường dẫn cùng luật, coi như `imagePaths` một phần tử. Gửi cả hai mà cùng khác rỗng: `validation` ở `/imagePath` |
 
 Trường khác bị bỏ qua (kể cả `id`, `authorId`, `createdAt`: server đặt). `kind: "promo"` khi chưa là doanh nghiệp
 đã duyệt: `403 not-verified-business`. `201`: Post vừa tạo (`likeCount` 0, `comments` rỗng).
 
 ### 4.3 `DELETE /posts/{postId}` — xoá bài (cần đăng nhập)
 
-`200`: `{ "imagePath": string | null }`, đường dẫn ảnh của bài để client xoá khỏi Storage. Bình luận và lượt
-thích bị xoá theo. Bài của người khác: `403 not-post-author`.
+`200`: `{ "imagePaths": [string], "imagePath": string | null }`, đường dẫn ảnh của bài để client xoá khỏi
+Storage (`imagePath` như ở Post). Bình luận và lượt thích bị xoá theo. Bài của người khác: `403 not-post-author`.
 
 ### 4.4 `PUT /posts/{postId}/like`, `DELETE /posts/{postId}/like` — thích, bỏ thích (cần đăng nhập)
 
@@ -139,6 +155,20 @@ Query `limit`: 1–20, mặc định 5. Đếm trong 200 bài gần nhất có g
 ### 4.8 `GET /me` — hồ sơ của người gọi (cần đăng nhập)
 
 `200`: Profile.
+
+### 4.9 `PATCH /me` — sửa hồ sơ của người gọi (cần đăng nhập)
+
+Body là object; trường nào thiếu thì giữ nguyên, object rỗng không đổi gì. Trường khác bị bỏ qua
+(kể cả `id`, `isVerifiedBusiness`).
+
+| Trường        | Luật                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `displayName` | chuỗi; sau khi bỏ khoảng trắng hai đầu dài 1–40 ký tự. Lưu bản đã bỏ khoảng trắng. `null` là `validation`   |
+| `bio`         | `null` hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 160 ký tự. Chuỗi rỗng sau khi bỏ khoảng trắng lưu là `null` |
+| `avatarPath`  | `null` (gỡ ảnh) hoặc `<id người gọi>/<UUID>.<jpg\|png\|webp>`, chữ thường, trong bucket `avatars`. Thư mục người khác là `validation` |
+
+`200`: Profile sau khi sửa. Chưa có hồ sơ: `404 profile-not-found`. Method khác `GET`, `HEAD`, `PATCH` trên `/me`:
+`405`, `Allow: GET, HEAD, PATCH`. Ảnh cũ không bị xoá khỏi Storage; client tự xoá sau khi `PATCH` thành công.
 
 ## 5. Thay đổi
 

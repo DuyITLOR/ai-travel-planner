@@ -6,3 +6,4 @@ export * from './auth';
 export * from './health';
 export * from './plan';
 export * from './posts';
+export * from './travelProfile';

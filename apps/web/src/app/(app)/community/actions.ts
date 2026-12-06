@@ -10,7 +10,7 @@ import {
   deletePostApi,
   setLikeApi,
 } from '@/lib/posts/api';
-import { isOwnImagePath, isUuid, POST_IMAGE_BUCKET } from '@/lib/posts/image';
+import { isUuid, ownImagePaths, POST_IMAGE_BUCKET } from '@/lib/posts/image';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { supabaseServer } from '@/lib/supabase/server';
 
@@ -38,9 +38,10 @@ function log(step: string, error: unknown) {
 
 type Supabase = Awaited<ReturnType<typeof supabaseServer>>;
 
-async function removeImage(supabase: Supabase, path: string) {
-  const { error } = await supabase.storage.from(POST_IMAGE_BUCKET).remove([path]);
-  if (error) log(`remove image ${path}`, error);
+async function removeImages(supabase: Supabase, paths: string[]) {
+  if (paths.length === 0) return;
+  const { error } = await supabase.storage.from(POST_IMAGE_BUCKET).remove(paths);
+  if (error) log(`remove images ${paths.join(', ')}`, error);
 }
 
 /** Câu tiếng Việt cho lỗi api khi đăng bài. */
@@ -51,7 +52,7 @@ function postError(e: unknown): string {
     return 'Chỉ tài khoản doanh nghiệp đã duyệt mới đăng được bài quảng bá.';
   }
   if (e.slug === 'validation' && e.pointers.includes('/placeId')) return 'Địa điểm không hợp lệ.';
-  if (e.slug === 'validation' && e.pointers.includes('/imagePath')) {
+  if (e.slug === 'validation' && e.pointers.some((p) => p.startsWith('/imagePath'))) {
     return 'Ảnh không hợp lệ. Chọn lại ảnh rồi thử lại.';
   }
   return 'Không đăng được bài. Thử lại sau.';
@@ -66,11 +67,12 @@ export async function createPost(_prev: ActionState, form: FormData): Promise<Ac
   if (!session) return SIGN_IN_FIRST;
   const { supabase, user } = session;
 
-  const rawImage = form.get('imagePath');
-  const imagePath = typeof rawImage === 'string' && rawImage !== '' ? rawImage : null;
-  if (imagePath && !isOwnImagePath(user.id, imagePath)) {
-    return { error: 'Ảnh không hợp lệ. Chọn lại ảnh rồi thử lại.' };
-  }
+  const raw = form
+    .getAll('imagePaths')
+    .filter((v): v is string => typeof v === 'string' && v !== '');
+  const imagePaths = ownImagePaths(user.id, raw);
+  // Đường dẫn của người khác thì không xoá: chỉ xoá ảnh trong thư mục của chính mình.
+  if (!imagePaths) return { error: 'Ảnh không hợp lệ. Chọn lại ảnh rồi thử lại.' };
 
   // Kiểm tra trước để báo lỗi bằng tiếng Việt; api kiểm tra lại cùng luật.
   const parsed = PostInput.safeParse({
@@ -79,17 +81,17 @@ export async function createPost(_prev: ActionState, form: FormData): Promise<Ac
     placeId: form.get('placeId') || null,
   });
   if (!parsed.success) {
-    if (imagePath) await removeImage(supabase, imagePath);
+    await removeImages(supabase, imagePaths);
     const fe = parsed.error.flatten().fieldErrors;
     return { error: fe.body?.[0] ?? fe.placeId?.[0] ?? fe.kind?.[0] ?? 'Bài đăng không hợp lệ.' };
   }
 
   try {
-    await createPostApi({ ...parsed.data, imagePath });
+    await createPostApi({ ...parsed.data, imagePaths });
   } catch (e) {
     log('create post', e);
     // Không để ảnh mồ côi khi ghi bài thất bại.
-    if (imagePath) await removeImage(supabase, imagePath);
+    await removeImages(supabase, imagePaths);
     return { error: postError(e) };
   }
 
@@ -139,15 +141,15 @@ export async function deletePost(form: FormData): Promise<void> {
   const postId = String(form.get('postId') ?? '');
   if (!isUuid(postId)) return;
 
-  let imagePath: string | null;
+  let imagePaths: string[];
   try {
     // api chỉ xoá bài của chính mình và trả lại đường dẫn ảnh của đúng bài đó.
-    imagePath = await deletePostApi(postId);
+    imagePaths = await deletePostApi(postId);
   } catch (e) {
     log('delete post', e);
     return;
   }
-  if (imagePath) await removeImage(session.supabase, imagePath);
+  await removeImages(session.supabase, imagePaths);
   revalidatePath(FEED);
 }
 

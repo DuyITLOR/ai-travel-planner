@@ -10,7 +10,7 @@ import {
   parseFeedFilter,
   type FeedFilter,
 } from '@/lib/posts/feed';
-import { postImageUrl } from '@/lib/posts/image';
+import { avatarUrl, postImageUrl } from '@/lib/posts/image';
 import {
   getMyProfile,
   listFeed,
@@ -28,7 +28,7 @@ import styles from './community.module.css';
 import { Composer } from './Composer';
 import { CommentForm, PostActions } from './PostControls';
 
-export const metadata: Metadata = { title: 'Cộng đồng · AI Travel Planner' };
+export const metadata: Metadata = { title: 'AI Travel Planner' };
 
 type SearchParams = Promise<{ before?: string; filter?: string }>;
 
@@ -86,6 +86,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
               places={places}
               canPromote={me.isVerifiedBusiness}
               avatar={initials(me.displayName)}
+              avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath)}
               userId={me.id}
             />
           ) : (
@@ -155,6 +156,25 @@ export default async function CommunityPage({ searchParams }: { searchParams: Se
 }
 
 /** Lỗi khi gọi api: ghi log và trả null để trang hiện phần còn lại. */
+function AuthorAvatar({
+  name,
+  src,
+  business,
+}: {
+  name: string;
+  src: string | null;
+  business: boolean;
+}) {
+  const className = `${styles.avatar} ${business ? styles.avatarBusiness : ''}`;
+  // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
+  if (src) return <img src={src} alt="" loading="lazy" className={className} />;
+  return (
+    <span aria-hidden="true" className={className}>
+      {initials(name, business)}
+    </span>
+  );
+}
+
 async function orNull<T>(what: string, p: Promise<T>): Promise<T | null> {
   try {
     return await p;
@@ -199,12 +219,11 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
   return (
     <article className={styles.post}>
       <header className={styles.head}>
-        <span
-          aria-hidden="true"
-          className={`${styles.avatar} ${isPromo ? styles.avatarBusiness : ''}`}
-        >
-          {initials(name, isPromo)}
-        </span>
+        <AuthorAvatar
+          name={name}
+          src={avatarUrl(SUPABASE_URL, post.author.avatarPath)}
+          business={isPromo}
+        />
         <div className={styles.who}>
           <span className={styles.nameLine}>
             <span className={styles.name}>{name}</span>
@@ -249,14 +268,31 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
         </span>
       )}
 
-      {post.imagePath && (
+      {post.imagePaths.length === 1 && (
         // Ảnh từ bucket public của Supabase; kích thước không biết trước nên dùng <img>.
         <img
-          src={postImageUrl(SUPABASE_URL, post.imagePath)}
+          src={postImageUrl(SUPABASE_URL, post.imagePaths[0]!)}
           alt={post.place ? `Ảnh tại ${post.place.name}` : `Ảnh của ${name}`}
           loading="lazy"
           className={styles.photo}
         />
+      )}
+      {post.imagePaths.length > 1 && (
+        // Nhiều ảnh: lưới 2 cột (3 ảnh thì ảnh đầu cao gấp đôi). Bấm để mở ảnh gốc.
+        <div className={`${styles.photos} ${styles[`photos${post.imagePaths.length}`] ?? ''}`}>
+          {post.imagePaths.map((path, i) => {
+            const url = postImageUrl(SUPABASE_URL, path);
+            return (
+              <a key={path} href={url} target="_blank" rel="noopener noreferrer">
+                <img
+                  src={url}
+                  alt={`Ảnh ${i + 1}/${post.imagePaths.length} của ${name}`}
+                  loading="lazy"
+                />
+              </a>
+            );
+          })}
+        </div>
       )}
 
       <div>

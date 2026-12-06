@@ -6,6 +6,7 @@ pub mod plans;
 pub mod posts;
 pub mod problem;
 mod routes;
+pub mod travel_profile;
 
 use std::{
     sync::Arc,
@@ -32,6 +33,7 @@ use crate::{
     db::Db,
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
+    travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
 };
 
 /// State dùng chung cho mọi handler.
@@ -41,6 +43,7 @@ pub struct AppState {
     pub started_at: Arc<Instant>,
     pub plans: Arc<dyn PlanStore>,
     pub posts: Arc<dyn PostStore>,
+    pub travel_profiles: Arc<dyn TravelProfileStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -57,12 +60,13 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Mặc định: plan lưu trong bộ nhớ, bài đăng trong Postgres (không có database thì 503),
-    /// chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
+    /// Mặc định: plan lưu trong bộ nhớ, bài đăng và hồ sơ du lịch trong Postgres (không có
+    /// database thì 503), chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
     /// địa điểm đọc từ Postgres, chưa có model nên /agent/* nhận 503.
     pub fn new(db: Db) -> Self {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
+            travel_profiles: Arc::new(PgTravelProfileStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             model: None,
             agent_deadline: agent::run::DEADLINE,
@@ -82,6 +86,11 @@ impl AppState {
 
     pub fn with_posts(mut self, posts: Arc<dyn PostStore>) -> Self {
         self.posts = posts;
+        self
+    }
+
+    pub fn with_travel_profiles(mut self, travel_profiles: Arc<dyn TravelProfileStore>) -> Self {
+        self.travel_profiles = travel_profiles;
         self
     }
 

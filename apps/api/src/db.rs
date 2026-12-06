@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use serde::Serialize;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use serde_json::json;
+use sqlx::{PgPool, Postgres, Transaction, postgres::PgPoolOptions};
+use uuid::Uuid;
 
 /// Trạng thái kết nối database, trả về trong `/health`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -35,6 +37,11 @@ impl Db {
         let pool = PgPoolOptions::new()
             // Gói Free của Supabase giới hạn số kết nối, giữ pool nhỏ.
             .max_connections(5)
+            // Database ở Sydney: mỗi lượt đi về ~260 ms, mở kết nối mới (TLS + đăng nhập) ~2 s.
+            // Giữ sẵn 2 kết nối để request đầu sau lúc rảnh không phải chờ mở kết nối, và bỏ
+            // lệnh ping trước mỗi lần mượn kết nối (thêm một lượt đi về cho mọi request).
+            .min_connections(2)
+            .test_before_acquire(false)
             .acquire_timeout(Duration::from_secs(3))
             .connect_lazy(url)
             .map_err(|err| anyhow::anyhow!("DATABASE_URL không hợp lệ: {err}"))?;
@@ -58,4 +65,28 @@ impl Db {
             }
         }
     }
+}
+
+/// A transaction acting as `user` (or as a guest): it first switches to the caller's Postgres
+/// role (`authenticated` with the caller's id as `sub`, or `anon`), the way PostgREST does.
+/// Both settings are local to the transaction, so the pooled connection is clean afterwards.
+/// RLS and the column grants of `supabase/migrations/` then decide what the caller may do.
+pub async fn begin_as(
+    pool: &PgPool,
+    user: Option<Uuid>,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let (role, claims) = match user {
+        Some(u) => (
+            "authenticated",
+            json!({ "sub": u.to_string(), "role": "authenticated" }),
+        ),
+        None => ("anon", json!({ "role": "anon" })),
+    };
+    sqlx::query("select set_config('role', $1, true), set_config('request.jwt.claims', $2, true)")
+        .bind(role)
+        .bind(claims.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
 }

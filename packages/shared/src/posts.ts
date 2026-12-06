@@ -4,6 +4,10 @@ import { z } from 'zod';
 
 export const POST_BODY_MAX = 2000;
 export const COMMENT_BODY_MAX = 500;
+/** Số ảnh tối đa của một bài (docs/contract/posts.md, mục 4.2). */
+export const POST_IMAGES_MAX = 4;
+/** Độ dài tối đa của phần giới thiệu trên hồ sơ (mục 4.9). */
+export const BIO_MAX = 160;
 
 const text = (max: number, empty: string, tooLong: string) =>
   z.string().trim().min(1, empty).max(max, tooLong);
@@ -23,6 +27,18 @@ export const PostInput = z.object({
 });
 export type PostInput = z.infer<typeof PostInput>;
 
+/** Body của `PATCH /me` mà web gửi (mục 4.9). Tên luôn gửi; bio rỗng gửi `null`. */
+export const ProfileUpdateInput = z.object({
+  displayName: text(40, 'Tên hiển thị đang trống.', 'Tên hiển thị tối đa 40 ký tự.'),
+  bio: z
+    .string()
+    .trim()
+    .max(BIO_MAX, `Giới thiệu tối đa ${BIO_MAX} ký tự.`)
+    .nullable()
+    .transform((v) => (v ? v : null)),
+});
+export type ProfileUpdateInput = z.infer<typeof ProfileUpdateInput>;
+
 export const CommentInput = z.object({
   postId: z.string().uuid('Bài đăng không hợp lệ.'),
   body: text(
@@ -35,16 +51,23 @@ export type CommentInput = z.infer<typeof CommentInput>;
 
 // ---------- Response của api: docs/contract/posts.md, mục 3. Khớp tay với apps/api/src/posts/model.rs. ----------
 
+// Trường mới (avatarPath, bio, imagePaths) có giá trị mặc định: api bản trước chưa gửi chúng, và web
+// với api không deploy cùng lúc (contract mục 5).
+
 export const PostAuthor = z.object({
   id: z.string().uuid(),
   displayName: z.string(),
+  /** Đường dẫn trong bucket `avatars`. */
+  avatarPath: z.string().nullable().default(null),
   isVerifiedBusiness: z.boolean(),
 });
 export type PostAuthor = z.infer<typeof PostAuthor>;
 
-/** `GET /me`: cùng ba trường với tác giả. */
-export const Profile = PostAuthor;
-export type Profile = PostAuthor;
+/** `GET /me`, `PATCH /me`: tác giả cộng phần giới thiệu. */
+export const Profile = PostAuthor.extend({
+  bio: z.string().nullable().default(null),
+});
+export type Profile = z.infer<typeof Profile>;
 
 export const PostComment = z.object({
   id: z.string().uuid(),
@@ -55,18 +78,31 @@ export const PostComment = z.object({
 });
 export type PostComment = z.infer<typeof PostComment>;
 
-export const Post = z.object({
-  id: z.string().uuid(),
-  kind: z.enum(['moment', 'promo']),
-  body: z.string(),
-  imagePath: z.string().nullable(),
-  createdAt: z.string(),
-  author: PostAuthor,
-  place: z.object({ id: z.string(), name: z.string() }).nullable(),
-  likeCount: z.number().int().nonnegative(),
-  likedByMe: z.boolean(),
-  comments: z.array(PostComment),
-});
+/** `imagePaths` mới; api bản trước chỉ có `imagePath` (một ảnh). Web chỉ dùng `imagePaths`. */
+const images = <T extends { imagePaths?: string[]; imagePath?: string | null }>(v: T) => {
+  const { imagePath, imagePaths, ...rest } = v;
+  return { ...rest, imagePaths: imagePaths ?? (imagePath ? [imagePath] : []) };
+};
+
+const imageFields = {
+  imagePaths: z.array(z.string()).max(POST_IMAGES_MAX).optional(),
+  imagePath: z.string().nullable().optional(),
+};
+
+export const Post = z
+  .object({
+    id: z.string().uuid(),
+    kind: z.enum(['moment', 'promo']),
+    body: z.string(),
+    ...imageFields,
+    createdAt: z.string(),
+    author: PostAuthor,
+    place: z.object({ id: z.string(), name: z.string() }).nullable(),
+    likeCount: z.number().int().nonnegative(),
+    likedByMe: z.boolean(),
+    comments: z.array(PostComment),
+  })
+  .transform(images);
 export type Post = z.infer<typeof Post>;
 
 export const Feed = z.object({
@@ -87,4 +123,5 @@ export type MentionedPlace = z.infer<typeof MentionedPlace>;
 export const MentionedPlaces = z.object({ places: z.array(MentionedPlace) });
 
 /** `DELETE /posts/{postId}`: đường dẫn ảnh để web xoá khỏi Storage. */
-export const DeletedPost = z.object({ imagePath: z.string().nullable() });
+export const DeletedPost = z.object(imageFields).transform(images);
+export type DeletedPost = z.infer<typeof DeletedPost>;

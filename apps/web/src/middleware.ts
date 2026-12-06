@@ -33,10 +33,10 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Không chèn code giữa createServerClient và getUser: getUser là bước làm mới token.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Không chèn code giữa createServerClient và getClaims: đây là bước làm mới token. getClaims
+  // kiểm chữ ký bằng JWKS (có cache) nên không gọi Supabase Auth mỗi lần chuyển trang như getUser.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
   const { pathname, search } = request.nextUrl;
 

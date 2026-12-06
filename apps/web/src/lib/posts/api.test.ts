@@ -68,7 +68,7 @@ describe('posts api client', () => {
   });
 
   it('xoá bài trả về đường dẫn ảnh', async () => {
-    fetchMock.mockResolvedValue(json({ imagePath: 'u/x.jpg' }));
-    await expect(deletePostApi('p')).resolves.toBe('u/x.jpg');
+    fetchMock.mockResolvedValue(json({ imagePaths: ['u/x.jpg', 'u/y.png'], imagePath: 'u/x.jpg' }));
+    await expect(deletePostApi('p')).resolves.toEqual(['u/x.jpg', 'u/y.png']);
   });
 });

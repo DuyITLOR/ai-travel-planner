@@ -16,7 +16,7 @@ use crate::{
     AppState,
     auth::{AuthUser, MaybeUser},
     posts::{
-        model::{field_error, parse_comment, parse_new_post},
+        model::{field_error, parse_comment, parse_new_post, parse_profile_update},
         store::{FeedQuery, Filter, StoreError},
     },
     problem::{Problem, ProblemType},
@@ -33,7 +33,7 @@ type Params = Result<Query<Vec<(String, String)>>, QueryRejection>;
 
 // ---------- helpers ----------
 
-fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
+pub(super) fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
     match serde_json::to_string(body) {
         Ok(text) => (status, [(header::CONTENT_TYPE, "application/json")], text).into_response(),
         Err(err) => {
@@ -43,7 +43,7 @@ fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
     }
 }
 
-fn validation(errors: Vec<Value>) -> Problem {
+pub(super) fn validation(errors: Vec<Value>) -> Problem {
     let detail = if errors.len() == 1 {
         "1 field is invalid.".to_string()
     } else {
@@ -103,7 +103,10 @@ fn to_problem(err: StoreError) -> Problem {
 }
 
 /// Content-Type, size and JSON of a request body (section 1); the body must be an object.
-async fn read_object(headers: &HeaderMap, body: Body) -> Result<Map<String, Value>, Problem> {
+pub(super) async fn read_object(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Map<String, Value>, Problem> {
     let is_json = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -267,7 +270,10 @@ pub async fn delete(
         return post_not_found().into_response();
     };
     match state.posts.delete_post(user, post_id).await {
-        Ok(image_path) => json_response(StatusCode::OK, &json!({ "imagePath": image_path })),
+        Ok(image_paths) => json_response(
+            StatusCode::OK,
+            &json!({ "imagePath": image_paths.first(), "imagePaths": image_paths }),
+        ),
         Err(e) => to_problem(e).into_response(),
     }
 }
@@ -369,6 +375,27 @@ pub async fn mentioned_places(State(state): State<AppState>, params: Params) -> 
 /// 4.8 `GET /me`
 pub async fn me(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
     match state.posts.profile(user).await {
+        Ok(p) => json_response(StatusCode::OK, &p),
+        Err(e) => to_problem(e).into_response(),
+    }
+}
+
+/// 4.9 `PATCH /me`
+pub async fn update_me(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let obj = match read_object(&headers, body).await {
+        Ok(obj) => obj,
+        Err(p) => return p.into_response(),
+    };
+    let update = match parse_profile_update(user, &obj) {
+        Ok(u) => u,
+        Err(errors) => return validation(errors).into_response(),
+    };
+    match state.posts.update_profile(user, update).await {
         Ok(p) => json_response(StatusCode::OK, &p),
         Err(e) => to_problem(e).into_response(),
     }

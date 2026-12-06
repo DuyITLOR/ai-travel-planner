@@ -7,6 +7,11 @@ use uuid::Uuid;
 
 pub const POST_BODY_MAX: usize = 2000;
 pub const COMMENT_BODY_MAX: usize = 500;
+/// Section 4.2: at most this many images per post.
+pub const POST_IMAGES_MAX: usize = 4;
+/// Section 4.9.
+pub const DISPLAY_NAME_MAX: usize = 40;
+pub const BIO_MAX: usize = 160;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,11 +25,33 @@ pub enum Kind {
 pub struct Author {
     pub id: Uuid,
     pub display_name: String,
+    /// Path in the `avatars` bucket.
+    pub avatar_path: Option<String>,
     pub is_verified_business: bool,
 }
 
-/// `GET /me`: the same three fields.
-pub type Profile = Author;
+/// `GET /me`, `PATCH /me`: Author plus `bio`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: Uuid,
+    pub display_name: String,
+    pub bio: Option<String>,
+    pub avatar_path: Option<String>,
+    pub is_verified_business: bool,
+}
+
+impl Profile {
+    /// How this person appears on posts and comments.
+    pub fn author(&self) -> Author {
+        Author {
+            id: self.id,
+            display_name: self.display_name.clone(),
+            avatar_path: self.avatar_path.clone(),
+            is_verified_business: self.is_verified_business,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceRef {
@@ -48,6 +75,9 @@ pub struct Post {
     pub id: Uuid,
     pub kind: Kind,
     pub body: String,
+    /// 0–4 paths in the `post-images` bucket, in the order they were posted.
+    pub image_paths: Vec<String>,
+    /// Legacy: the first of `image_paths`, kept for older clients.
     pub image_path: Option<String>,
     pub created_at: String,
     pub author: Author,
@@ -72,7 +102,17 @@ pub struct NewPost {
     pub body: String,
     pub kind: Kind,
     pub place_id: Option<String>,
-    pub image_path: Option<String>,
+    /// Distinct paths in the caller's folder, at most [`POST_IMAGES_MAX`].
+    pub image_paths: Vec<String>,
+}
+
+/// A body of `PATCH /me` that passed section 4.9. `None` leaves the field as it is;
+/// `Some(None)` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileUpdate {
+    pub display_name: Option<String>,
+    pub bio: Option<Option<String>>,
+    pub avatar_path: Option<Option<String>>,
 }
 
 /// `{ "pointer", "detail" }`, one per broken field.
@@ -113,7 +153,8 @@ pub fn is_place_id(s: &str) -> bool {
     s.len() == 4 && s.starts_with('p') && s[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `<user>/<uuid>.<jpg|png|webp>`, lower case: the name the web gives an upload.
+/// `<user>/<uuid>.<jpg|png|webp>`, lower case: the name the web gives an upload, post image
+/// or avatar alike.
 pub fn is_own_image_path(user: Uuid, path: &str) -> bool {
     let Some((folder, file)) = path.split_once('/') else {
         return false;
@@ -155,8 +196,80 @@ pub fn parse_new_post(user: Uuid, obj: &Map<String, Value>) -> Result<NewPost, V
         }
     };
 
-    let image_path = match obj.get("imagePath") {
+    let image_paths = image_paths(user, obj, &mut errors);
+
+    match (body, kind, place_id, image_paths) {
+        (Some(body), Some(kind), Some(place_id), Some(image_paths)) if errors.is_empty() => {
+            Ok(NewPost {
+                body,
+                kind,
+                place_id,
+                image_paths,
+            })
+        }
+        _ => Err(errors),
+    }
+}
+
+const IMAGE_PATH_RULE: &str = "must be \"<your user id>/<uuid>.<jpg|png|webp>\"";
+
+/// `imagePaths`, or the legacy `imagePath` as a one-element list (section 4.2).
+/// Pointers: the whole list at `/imagePaths`, one path at `/imagePaths/<index>`,
+/// the legacy field (also when both are sent) at `/imagePath`.
+fn image_paths(
+    user: Uuid,
+    obj: &Map<String, Value>,
+    errors: &mut Vec<Value>,
+) -> Option<Vec<String>> {
+    let list = match obj.get("imagePaths") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(items)) if items.len() > POST_IMAGES_MAX => {
+            errors.push(field_error(
+                "/imagePaths",
+                &format!("must hold at most {POST_IMAGES_MAX} paths"),
+            ));
+            None
+        }
+        Some(Value::Array(items)) => {
+            let mut paths = Vec::with_capacity(items.len());
+            let mut ok = true;
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    Value::String(s) if is_own_image_path(user, s) => paths.push(s.clone()),
+                    _ => {
+                        errors.push(field_error(&format!("/imagePaths/{i}"), IMAGE_PATH_RULE));
+                        ok = false;
+                    }
+                }
+            }
+            let distinct = items
+                .iter()
+                .enumerate()
+                .all(|(i, a)| items[..i].iter().all(|b| a != b));
+            if !distinct {
+                errors.push(field_error("/imagePaths", "must not repeat a path"));
+            }
+            (ok && distinct).then_some(paths)
+        }
+        Some(_) => {
+            errors.push(field_error("/imagePaths", "must be an array of paths"));
+            None
+        }
+    };
+    let sent_list = obj
+        .get("imagePaths")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+
+    let legacy = match obj.get("imagePath") {
         None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) if sent_list && !s.is_empty() => {
+            errors.push(field_error(
+                "/imagePath",
+                "send imagePaths or imagePath, not both",
+            ));
+            None
+        }
         Some(Value::String(s)) if is_own_image_path(user, s) => Some(Some(s.clone())),
         Some(_) => {
             errors.push(field_error(
@@ -167,16 +280,73 @@ pub fn parse_new_post(user: Uuid, obj: &Map<String, Value>) -> Result<NewPost, V
         }
     };
 
-    match (body, kind, place_id, image_path) {
-        (Some(body), Some(kind), Some(place_id), Some(image_path)) if errors.is_empty() => {
-            Ok(NewPost {
-                body,
-                kind,
-                place_id,
-                image_path,
-            })
+    // A `None` means the error is already in `errors`.
+    let (list, legacy) = (list?, legacy?);
+    Some(match legacy {
+        Some(one) if list.is_empty() => vec![one],
+        _ => list,
+    })
+}
+
+/// Section 4.9. Every broken field is reported, not just the first.
+pub fn parse_profile_update(
+    user: Uuid,
+    obj: &Map<String, Value>,
+) -> Result<ProfileUpdate, Vec<Value>> {
+    let mut errors = Vec::new();
+    let mut update = ProfileUpdate::default();
+
+    match obj.get("displayName") {
+        None => {}
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                errors.push(field_error("/displayName", "must not be empty"));
+            } else if s.chars().count() > DISPLAY_NAME_MAX {
+                errors.push(field_error(
+                    "/displayName",
+                    &format!("must be at most {DISPLAY_NAME_MAX} characters"),
+                ));
+            } else {
+                update.display_name = Some(s.to_string());
+            }
         }
-        _ => Err(errors),
+        Some(_) => errors.push(field_error("/displayName", "must be a string")),
+    }
+
+    match obj.get("bio") {
+        None => {}
+        Some(Value::Null) => update.bio = Some(None),
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            if s.chars().count() > BIO_MAX {
+                errors.push(field_error(
+                    "/bio",
+                    &format!("must be at most {BIO_MAX} characters"),
+                ));
+            } else {
+                update.bio = Some((!s.is_empty()).then(|| s.to_string()));
+            }
+        }
+        Some(_) => errors.push(field_error("/bio", "must be null or a string")),
+    }
+
+    match obj.get("avatarPath") {
+        None => {}
+        Some(Value::Null) => update.avatar_path = Some(None),
+        Some(Value::String(s)) if is_own_image_path(user, s) => {
+            update.avatar_path = Some(Some(s.clone()));
+        }
+        Some(_) => errors.push(field_error(
+            "/avatarPath",
+            "must be null or \"<your user id>/<uuid>.<jpg|png|webp>\"",
+        )),
+    }
+
+    if errors.is_empty() {
+        Ok(update)
+    } else {
+        Err(errors)
     }
 }
 
@@ -205,7 +375,7 @@ mod tests {
                 body: "Chào".into(),
                 kind: Kind::Moment,
                 place_id: None,
-                image_path: None
+                image_paths: vec![]
             }
         );
     }
