@@ -10,7 +10,9 @@ use chrono::{DateTime, Duration, SecondsFormat, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::{
-    model::{Author, Comment, Kind, MentionedPlace, NewPost, PlaceRef, Post, Profile},
+    model::{
+        Author, Comment, Kind, MentionedPlace, NewPost, PlaceRef, Post, Profile, ProfileUpdate,
+    },
     store::{FeedQuery, Filter, PostStore, StoreError, StoreFuture, StoreResult},
 };
 
@@ -36,7 +38,7 @@ struct Row {
     kind: Kind,
     body: String,
     place_id: Option<String>,
-    image_path: Option<String>,
+    image_paths: Vec<String>,
     created_at: DateTime<Utc>,
 }
 
@@ -61,7 +63,7 @@ impl Inner {
     fn author(&self, id: Uuid) -> StoreResult<Author> {
         self.profiles
             .get(&id)
-            .cloned()
+            .map(Profile::author)
             .ok_or_else(|| StoreError::Internal(format!("no profile {id}")))
     }
 
@@ -83,7 +85,8 @@ impl Inner {
             id: p.id,
             kind: p.kind,
             body: p.body.clone(),
-            image_path: p.image_path.clone(),
+            image_paths: p.image_paths.clone(),
+            image_path: p.image_paths.first().cloned(),
             created_at: time(p.created_at),
             author: self.author(p.author)?,
             place: p.place_id.as_ref().and_then(|id| {
@@ -117,6 +120,8 @@ impl InMemoryPostStore {
             Profile {
                 id,
                 display_name: display_name.into(),
+                bio: None,
+                avatar_path: None,
                 is_verified_business,
             },
         );
@@ -161,7 +166,7 @@ impl PostStore for InMemoryPostStore {
                 .filter(|p| before.is_none_or(|b| p.created_at < b))
                 .filter(|p| match query.filter {
                     Filter::All => true,
-                    Filter::Photos => p.image_path.is_some(),
+                    Filter::Photos => !p.image_paths.is_empty(),
                     Filter::Promo => p.kind == Kind::Promo,
                     Filter::Mine => Some(p.author) == viewer,
                 })
@@ -191,7 +196,7 @@ impl PostStore for InMemoryPostStore {
                 kind: post.kind,
                 body: post.body,
                 place_id: post.place_id,
-                image_path: post.image_path,
+                image_paths: post.image_paths,
                 created_at: s.tick(),
             };
             let out = s.post(&row, Some(user))?;
@@ -200,17 +205,17 @@ impl PostStore for InMemoryPostStore {
         }))
     }
 
-    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Option<String>> {
+    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Vec<String>> {
         ready(self.with(|s| {
             let post = s.find_post(post_id)?;
             if post.author != user {
                 return Err(StoreError::NotPostAuthor);
             }
-            let image = post.image_path.clone();
+            let images = post.image_paths.clone();
             s.posts.retain(|p| p.id != post_id);
             s.likes.retain(|(p, _)| *p != post_id);
             s.comments.retain(|c| c.post_id != post_id);
-            Ok(image)
+            Ok(images)
         }))
     }
 
@@ -286,6 +291,25 @@ impl PostStore for InMemoryPostStore {
                 .get(&user)
                 .cloned()
                 .ok_or(StoreError::ProfileNotFound)
+        }))
+    }
+
+    fn update_profile(&self, user: Uuid, update: ProfileUpdate) -> StoreFuture<'_, Profile> {
+        ready(self.with(|s| {
+            let profile = s
+                .profiles
+                .get_mut(&user)
+                .ok_or(StoreError::ProfileNotFound)?;
+            if let Some(name) = update.display_name {
+                profile.display_name = name;
+            }
+            if let Some(bio) = update.bio {
+                profile.bio = bio;
+            }
+            if let Some(avatar) = update.avatar_path {
+                profile.avatar_path = avatar;
+            }
+            Ok(profile.clone())
         }))
     }
 }

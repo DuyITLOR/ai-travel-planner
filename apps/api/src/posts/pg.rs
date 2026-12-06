@@ -6,15 +6,14 @@
 //! decide what a user may do; the checks here only turn their refusals into clear errors.
 
 use serde::de::DeserializeOwned;
-use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    model::{Comment, Kind, MentionedPlace, NewPost, Post, Profile},
+    model::{Comment, Kind, MentionedPlace, NewPost, Post, Profile, ProfileUpdate},
     store::{FeedQuery, PostStore, StoreError, StoreFuture, StoreResult},
 };
-use crate::db::Db;
+use crate::db::{Db, begin_as};
 
 pub struct PgPostStore {
     db: Db,
@@ -28,23 +27,7 @@ impl PgPostStore {
     /// A transaction acting as `user` (or as a guest).
     async fn begin(&self, user: Option<Uuid>) -> StoreResult<Transaction<'static, Postgres>> {
         let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
-        let mut tx = pool.begin().await.map_err(db_error)?;
-        let (role, claims) = match user {
-            Some(u) => (
-                "authenticated",
-                json!({ "sub": u.to_string(), "role": "authenticated" }),
-            ),
-            None => ("anon", json!({ "role": "anon" })),
-        };
-        sqlx::query(
-            "select set_config('role', $1, true), set_config('request.jwt.claims', $2, true)",
-        )
-        .bind(role)
-        .bind(claims.to_string())
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-        Ok(tx)
+        begin_as(pool, user).await.map_err(db_error)
     }
 }
 
@@ -95,6 +78,7 @@ macro_rules! comment_json {
             time!("c.created_at"),
             ",
                'author', json_build_object('id', ca.id, 'displayName', ca.display_name,
+                                           'avatarPath', ca.avatar_path,
                                            'isVerifiedBusiness', ca.is_verified_business))"
         )
     };
@@ -106,11 +90,13 @@ macro_rules! post_json {
     () => {
         concat!(
             "json_build_object(
-               'id', p.id, 'kind', p.kind, 'body', p.body, 'imagePath', p.image_path,
+               'id', p.id, 'kind', p.kind, 'body', p.body,
+               'imagePaths', to_json(p.image_paths), 'imagePath', p.image_paths[1],
                'createdAt', ",
             time!("p.created_at"),
             ",
                'author', json_build_object('id', a.id, 'displayName', a.display_name,
+                                           'avatarPath', a.avatar_path,
                                            'isVerifiedBusiness', a.is_verified_business),
                'place', case when pl.id is null then null
                              else json_build_object('id', pl.id, 'name', pl.name) end,
@@ -134,7 +120,7 @@ const FEED_SQL: &str = concat!(
        select * from public.posts p
        where ($3::timestamptz is null or p.created_at < $3::timestamptz)
          and case $2
-               when 'photos' then p.image_path is not null
+               when 'photos' then cardinality(p.image_paths) > 0
                when 'promo' then p.kind = 'promo'
                when 'mine' then p.author_id = $1::uuid
                else true
@@ -186,10 +172,33 @@ const MENTIONED_SQL: &str = "
          order by t.n desc, pl.id), '[]'::json)::text
   from top t join public.places pl on pl.id = t.place_id";
 
-const PROFILE_SQL: &str = "
-  select json_build_object('id', id, 'displayName', display_name,
-                           'isVerifiedBusiness', is_verified_business)::text
-  from public.profiles where id = $1::uuid";
+/// A profile row as contract JSON (section 3, Profile).
+macro_rules! profile_json {
+    () => {
+        "json_build_object('id', id, 'displayName', display_name, 'bio', bio,
+                           'avatarPath', avatar_path,
+                           'isVerifiedBusiness', is_verified_business)::text"
+    };
+}
+
+/// `$1` user id.
+const PROFILE_SQL: &str = concat!(
+    "select ",
+    profile_json!(),
+    " from public.profiles where id = $1::uuid"
+);
+
+/// `$1` user id; each field is a flag "change it" (`$2`, `$4`, `$6`) and its new value.
+/// A field left out keeps its value, so only the granted columns are ever written.
+const UPDATE_PROFILE_SQL: &str = concat!(
+    "update public.profiles set
+       display_name = case when $2 then $3 else display_name end,
+       bio = case when $4 then $5 else bio end,
+       avatar_path = case when $6 then $7 else avatar_path end
+     where id = $1::uuid
+     returning ",
+    profile_json!()
+);
 
 /// The author of a row, or `None` when it does not exist.
 async fn author_of(
@@ -252,15 +261,15 @@ impl PostStore for PgPostStore {
                 Kind::Promo => "promo",
             };
             let id: String = sqlx::query_scalar(
-                "insert into public.posts (author_id, kind, body, place_id, image_path)
-                 values ($1::uuid, $2, $3, $4, $5)
+                "insert into public.posts (author_id, kind, body, place_id, image_paths)
+                 values ($1::uuid, $2, $3, $4, $5::text[])
                  returning id::text",
             )
             .bind(user.to_string())
             .bind(kind)
             .bind(&post.body)
             .bind(&post.place_id)
-            .bind(&post.image_path)
+            .bind(&post.image_paths)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| match sql_state(&e).as_deref() {
@@ -281,17 +290,17 @@ impl PostStore for PgPostStore {
         })
     }
 
-    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Option<String>> {
+    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Vec<String>> {
         Box::pin(async move {
             let mut tx = self.begin(Some(user)).await?;
-            let row: Option<(String, Option<String>)> = sqlx::query_as(
-                "select author_id::text, image_path from public.posts where id = $1::uuid",
+            let row: Option<(String, Vec<String>)> = sqlx::query_as(
+                "select author_id::text, image_paths from public.posts where id = $1::uuid",
             )
             .bind(post_id.to_string())
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
-            let Some((author, image_path)) = row else {
+            let Some((author, image_paths)) = row else {
                 return Err(StoreError::PostNotFound);
             };
             if author != user.to_string() {
@@ -307,7 +316,7 @@ impl PostStore for PgPostStore {
                 return Err(StoreError::Internal("RLS kept the author's post".into()));
             }
             tx.commit().await.map_err(db_error)?;
-            Ok(image_path)
+            Ok(image_paths)
         })
     }
 
@@ -408,6 +417,29 @@ impl PostStore for PgPostStore {
                 .map_err(db_error)?;
             tx.commit().await.map_err(db_error)?;
             parse(&text.ok_or(StoreError::ProfileNotFound)?)
+        })
+    }
+
+    fn update_profile(&self, user: Uuid, update: ProfileUpdate) -> StoreFuture<'_, Profile> {
+        Box::pin(async move {
+            // Acting as the caller: RLS limits the update to their own row and the column
+            // grants to display_name, bio and avatar_path.
+            let mut tx = self.begin(Some(user)).await?;
+            let text: Option<String> = sqlx::query_scalar(UPDATE_PROFILE_SQL)
+                .bind(user.to_string())
+                .bind(update.display_name.is_some())
+                .bind(update.display_name)
+                .bind(update.bio.is_some())
+                .bind(update.bio.flatten())
+                .bind(update.avatar_path.is_some())
+                .bind(update.avatar_path.flatten())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            // No row: the account has no profile (RLS shows every profile, so it is not hidden).
+            let text = text.ok_or(StoreError::ProfileNotFound)?;
+            tx.commit().await.map_err(db_error)?;
+            parse(&text)
         })
     }
 }

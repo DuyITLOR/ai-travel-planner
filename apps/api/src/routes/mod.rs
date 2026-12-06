@@ -54,7 +54,9 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/me",
-            get(posts::me).fallback(|| posts::method_not_allowed("GET, HEAD")),
+            get(posts::me)
+                .patch(posts::update_me)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, PATCH")),
         )
         // Hồ sơ du lịch: docs/contract/travel-profile.md.
         .route(

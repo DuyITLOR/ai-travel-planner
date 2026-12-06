@@ -5,7 +5,7 @@ use std::{future::Future, pin::Pin};
 
 use uuid::Uuid;
 
-use super::model::{Comment, MentionedPlace, NewPost, Post, Profile};
+use super::model::{Comment, MentionedPlace, NewPost, Post, Profile, ProfileUpdate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -69,12 +69,14 @@ pub trait PostStore: Send + Sync {
     /// Newest first; `likedByMe` is computed for `viewer`.
     fn feed(&self, viewer: Option<Uuid>, query: FeedQuery) -> StoreFuture<'_, Vec<Post>>;
     fn create_post(&self, user: Uuid, post: NewPost) -> StoreFuture<'_, Post>;
-    /// Returns the deleted post's `imagePath`.
-    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Option<String>>;
+    /// Returns the deleted post's `imagePaths`.
+    fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Vec<String>>;
     /// Idempotent both ways.
     fn set_like(&self, user: Uuid, post_id: Uuid, liked: bool) -> StoreFuture<'_, ()>;
     fn add_comment(&self, user: Uuid, post_id: Uuid, body: String) -> StoreFuture<'_, Comment>;
     fn delete_comment(&self, user: Uuid, comment_id: Uuid) -> StoreFuture<'_, ()>;
     fn mentioned_places(&self, limit: u32) -> StoreFuture<'_, Vec<MentionedPlace>>;
     fn profile(&self, user: Uuid) -> StoreFuture<'_, Profile>;
+    /// Changes only the fields that are `Some`; an empty update changes nothing.
+    fn update_profile(&self, user: Uuid, update: ProfileUpdate) -> StoreFuture<'_, Profile>;
 }
