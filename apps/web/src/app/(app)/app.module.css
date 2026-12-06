@@ -123,6 +123,140 @@
   color: var(--ink-muted);
 }
 
+.accountCard {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 4px 4px 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+/* Ảnh đại diện + tên + @handle, bấm để mở trang hồ sơ. */
+.accountLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.accountLink:hover,
+.accountMore:hover,
+.accountMore[aria-expanded='true'] {
+  background: var(--panel);
+}
+
+.accountLink:focus-visible,
+.accountMore:focus-visible,
+.accountMenuItem:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.accountAvatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  object-fit: cover;
+}
+
+.accountText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 18px;
+}
+
+.accountName,
+.accountHandle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accountName {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.accountHandle {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.accountMore {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.accountMenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+.accountMenu form {
+  margin: 0;
+}
+
+.accountMenuItem {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.accountMenuItem:hover {
+  background: var(--panel);
+}
+
+.accountMenuDanger {
+  color: #b42318;
+}
+
 .ghostButton {
   display: inline-flex;
   align-items: center;
@@ -811,9 +945,12 @@
   .navLink {
     flex-shrink: 0;
   }
-  /* Email dài chiếm chỗ trên điện thoại; nút Đăng xuất là đủ. */
-  .account span {
+  /* Tên/email dài chiếm chỗ trên điện thoại: chỉ giữ ảnh đại diện và nút Đăng xuất. */
+  .accountText {
     display: none;
+  }
+  .accountLink {
+    padding: 0;
   }
   .map {
     position: relative;
