@@ -1,6 +1,11 @@
+import { POST_IMAGES_MAX } from '@atp/shared';
+
 /** Khớp cấu hình bucket `post-images` trong migration create_posts. */
 export const POST_IMAGE_BUCKET = 'post-images';
 export const POST_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** Bucket ảnh đại diện (migration profile_bio_avatar). */
+export const AVATAR_BUCKET = 'avatars';
+export { POST_IMAGES_MAX };
 
 const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -37,8 +42,26 @@ export function isOwnImagePath(userId: string, path: string): boolean {
   return m !== null && m[1] === userId;
 }
 
-/** URL công khai của ảnh trong bucket public. */
-export function postImageUrl(supabaseUrl: string, path: string): string {
+/**
+ * Danh sách đường dẫn ảnh của một bài: tối đa POST_IMAGES_MAX, không trùng, đều trong thư mục
+ * của người dùng này. `null` khi có cái sai.
+ */
+export function ownImagePaths(userId: string, paths: string[]): string[] | null {
+  if (paths.length > POST_IMAGES_MAX || new Set(paths).size !== paths.length) return null;
+  return paths.every((p) => isOwnImagePath(userId, p)) ? paths : null;
+}
+
+function publicUrl(supabaseUrl: string, bucket: string, path: string): string {
   const encoded = path.split('/').map(encodeURIComponent).join('/');
-  return `${supabaseUrl}/storage/v1/object/public/${POST_IMAGE_BUCKET}/${encoded}`;
+  return `${supabaseUrl}/storage/v1/object/public/${bucket}/${encoded}`;
+}
+
+/** URL công khai của ảnh bài đăng trong bucket public. */
+export function postImageUrl(supabaseUrl: string, path: string): string {
+  return publicUrl(supabaseUrl, POST_IMAGE_BUCKET, path);
+}
+
+/** URL công khai của ảnh đại diện; `null` khi chưa có ảnh hoặc chưa cấu hình Supabase. */
+export function avatarUrl(supabaseUrl: string, path: string | null): string | null {
+  return path && supabaseUrl ? publicUrl(supabaseUrl, AVATAR_BUCKET, path) : null;
 }

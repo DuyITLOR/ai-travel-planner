@@ -2,7 +2,12 @@
 
 import { POST_BODY_MAX } from '@atp/shared';
 import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
-import { checkPostImage, newImagePath, POST_IMAGE_BUCKET } from '@/lib/posts/image';
+import {
+  checkPostImage,
+  newImagePath,
+  POST_IMAGE_BUCKET,
+  POST_IMAGES_MAX,
+} from '@/lib/posts/image';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import appStyles from '../app.module.css';
 import { createPost, type ActionState } from './actions';
@@ -14,12 +19,15 @@ export function Composer({
   places,
   canPromote,
   avatar,
+  avatarSrc,
   userId,
 }: {
   places: PlaceOption[];
   canPromote: boolean;
-  /** Chữ cái đầu của người đang đăng. */
+  /** Chữ cái đầu của người đang đăng, hiện khi chưa có ảnh đại diện. */
   avatar: string;
+  /** URL ảnh đại diện, `null` khi chưa có. */
+  avatarSrc: string | null;
   /** Thư mục ảnh của người dùng trong bucket ("<user id>/"). */
   userId: string;
 }) {
@@ -32,8 +40,7 @@ export function Composer({
   const [text, setText] = useState('');
   const [kind, setKind] = useState<'moment' | 'promo'>('moment');
   const [place, setPlace] = useState<PlaceOption | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [images, setImages] = useState<{ file: File; preview: string }[]>([]);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const busy = isPending || uploading;
@@ -44,32 +51,47 @@ export function Composer({
     setText('');
     setKind('moment');
     setPlace(null);
-    setFile(null);
-    setPreview(null);
+    setImages([]);
     if (fileRef.current) fileRef.current.value = '';
     if (bodyRef.current) bodyRef.current.style.height = '';
   }, [state.ok, state.at]);
 
-  useEffect(() => () => (preview ? URL.revokeObjectURL(preview) : undefined), [preview]);
+  // Giải phóng URL xem trước của ảnh đã bỏ (và của mọi ảnh khi rời trang).
+  const previews = useRef<string[]>([]);
+  useEffect(() => {
+    const now = images.map((i) => i.preview);
+    for (const url of previews.current) if (!now.includes(url)) URL.revokeObjectURL(url);
+    previews.current = now;
+  }, [images]);
+  useEffect(() => () => previews.current.forEach((url) => URL.revokeObjectURL(url)), []);
 
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0] ?? null;
+  function onFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
+    // Cho chọn lại cùng file sau khi bỏ.
+    e.target.value = '';
     setLocalError(null);
-    if (!picked) return;
-    const check = checkPostImage(picked);
-    if (!check.ok) {
-      setLocalError(check.error);
-      e.target.value = '';
-      return;
+    if (picked.length === 0) return;
+
+    const room = POST_IMAGES_MAX - images.length;
+    const ok: File[] = [];
+    let error: string | null = null;
+    for (const file of picked) {
+      const check = checkPostImage(file);
+      if (!check.ok) error = check.error;
+      else ok.push(file);
     }
-    setFile(picked);
-    setPreview(URL.createObjectURL(picked));
+    if (ok.length > room) error = `Mỗi bài tối đa ${POST_IMAGES_MAX} ảnh.`;
+    setLocalError(error);
+    const added = ok.slice(0, Math.max(0, room));
+    setImages((prev) => [
+      ...prev,
+      ...added.map((file) => ({ file, preview: URL.createObjectURL(file) })),
+    ]);
   }
 
-  function clearImage() {
-    if (fileRef.current) fileRef.current.value = '';
-    setFile(null);
-    setPreview(null);
+  function removeImage(index: number) {
+    setLocalError(null);
+    setImages((prev) => prev.filter((_, i) => i !== index));
   }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -81,28 +103,35 @@ export function Composer({
     startUpload(async () => {
       // Ảnh đi thẳng từ trình duyệt lên Storage (RLS chỉ cho ghi vào thư mục của mình),
       // nên server action chỉ nhận đường dẫn: không vướng giới hạn body 4,5 MB của Vercel.
-      let imagePath = '';
-      if (file) {
+      const planned: { file: File; path: string }[] = [];
+      for (const { file } of images) {
         const check = checkPostImage(file);
         if (!check.ok) {
           setLocalError(check.error);
           return;
         }
-        imagePath = newImagePath(userId, check.ext);
-        const { error } = await supabaseBrowser()
-          .storage.from(POST_IMAGE_BUCKET)
-          .upload(imagePath, file, { contentType: file.type, upsert: false });
-        if (error) {
-          setLocalError('Không tải được ảnh lên. Thử lại sau.');
-          return;
-        }
+        planned.push({ file, path: newImagePath(userId, check.ext) });
+      }
+
+      // Tải song song; một ảnh lỗi thì gỡ những ảnh đã lên để không có ảnh mồ côi.
+      const storage = supabaseBrowser().storage.from(POST_IMAGE_BUCKET);
+      const results = await Promise.all(
+        planned.map(({ file, path }) =>
+          storage.upload(path, file, { contentType: file.type, upsert: false }),
+        ),
+      );
+      if (results.some((r) => r.error)) {
+        const uploaded = planned.filter((_, i) => !results[i]?.error).map((p) => p.path);
+        if (uploaded.length > 0) await storage.remove(uploaded);
+        setLocalError('Không tải được ảnh lên. Thử lại sau.');
+        return;
       }
 
       const form = new FormData();
       form.set('body', text);
       form.set('kind', canPromote ? kind : 'moment');
       form.set('placeId', place?.id ?? '');
-      form.set('imagePath', imagePath);
+      for (const { path } of planned) form.append('imagePaths', path);
       dispatch(form);
     });
   }
@@ -114,9 +143,14 @@ export function Composer({
     <form onSubmit={onSubmit} className={styles.composer} aria-busy={busy}>
       {/* Một hàng: avatar | ô nhập | ảnh | địa điểm | Đăng. */}
       <div className={styles.composerTop}>
-        <span aria-hidden="true" className={styles.avatar}>
-          {avatar}
-        </span>
+        {avatarSrc ? (
+          // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
+          <img src={avatarSrc} alt="" className={styles.avatar} />
+        ) : (
+          <span aria-hidden="true" className={styles.avatar}>
+            {avatar}
+          </span>
+        )}
         <label htmlFor="post-body" className={appStyles.sr}>
           Nội dung bài đăng
         </label>
@@ -136,7 +170,14 @@ export function Composer({
             e.target.style.height = `${e.target.scrollHeight}px`;
           }}
         />
-        <label className={styles.fileLabel} title="Thêm ảnh">
+        <label
+          className={`${styles.fileLabel} ${images.length >= POST_IMAGES_MAX ? styles.fileFull : ''}`}
+          title={
+            images.length >= POST_IMAGES_MAX
+              ? `Đã đủ ${POST_IMAGES_MAX} ảnh`
+              : 'Thêm ảnh (tối đa 4)'
+          }
+        >
           <svg
             aria-hidden="true"
             width="22"
@@ -156,26 +197,41 @@ export function Composer({
           <input
             ref={fileRef}
             type="file"
+            multiple
             accept="image/jpeg,image/png,image/webp"
-            onChange={onFile}
+            onChange={onFiles}
+            disabled={busy || images.length >= POST_IMAGES_MAX}
           />
         </label>
         <PlacePicker places={places} selected={place} onChange={setPlace} />
         <SubmitText
           label="Đăng"
-          pendingLabel={uploading && file ? 'Đang tải ảnh…' : 'Đang đăng…'}
+          pendingLabel={uploading && images.length > 0 ? 'Đang tải ảnh…' : 'Đang đăng…'}
           pending={busy}
           disabled={text.trim() === ''}
         />
       </div>
 
-      {preview && (
-        <div className={styles.preview}>
-          <img src={preview} alt="Ảnh sẽ đăng" />
-          <button type="button" className={styles.textButton} onClick={clearImage} disabled={busy}>
-            Bỏ ảnh
-          </button>
-        </div>
+      {images.length > 0 && (
+        <ul className={styles.preview} aria-label="Ảnh sẽ đăng">
+          {images.map((img, i) => (
+            <li key={img.preview} className={styles.previewItem}>
+              <img src={img.preview} alt={`Ảnh ${i + 1} sẽ đăng`} />
+              <button
+                type="button"
+                className={styles.previewRemove}
+                onClick={() => removeImage(i)}
+                disabled={busy}
+                aria-label={`Bỏ ảnh ${i + 1}`}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+          <li className={styles.previewCount} aria-live="polite">
+            {images.length}/{POST_IMAGES_MAX}
+          </li>
+        </ul>
       )}
 
       {showMeta && (

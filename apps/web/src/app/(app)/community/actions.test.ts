@@ -6,6 +6,7 @@ const OTHER = '0b7e1d2c-1111-4222-8333-944455556666';
 const POST = '11111111-2222-4333-8444-555555555555';
 const COMMENT = '33333333-2222-4333-8444-555555555555';
 const myImage = `${ME}/22222222-3333-4444-8555-666666666666.jpg`;
+const myImage2 = `${ME}/44444444-3333-4444-8555-666666666666.png`;
 
 const state = {
   user: { id: ME } as { id: string } | null,
@@ -49,9 +50,11 @@ vi.mock('@/lib/posts/api', () => ({ ApiProblem, ...api }));
 
 const { createPost, toggleLike, addComment, deletePost, deleteComment } = await import('./actions');
 
-function form(fields: Record<string, string>) {
+function form(fields: Record<string, string | string[]>) {
   const f = new FormData();
-  for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  for (const [k, v] of Object.entries(fields)) {
+    for (const one of Array.isArray(v) ? v : [v]) f.append(k, one);
+  }
   return f;
 }
 
@@ -74,14 +77,14 @@ describe('createPost', () => {
   it('gửi bài đã chuẩn hoá cho api, không kèm tác giả, id hay created_at', async () => {
     const r = await createPost(
       {},
-      form({ body: '  Đi buổi sáng  ', placeId: 'p001', imagePath: myImage }),
+      form({ body: '  Đi buổi sáng  ', placeId: 'p001', imagePaths: [myImage, myImage2] }),
     );
     expect(r.ok).toBe(true);
     expect(api.createPostApi).toHaveBeenCalledWith({
       body: 'Đi buổi sáng',
       kind: 'moment',
       placeId: 'p001',
-      imagePath: myImage,
+      imagePaths: [myImage, myImage2],
     });
     expect(revalidatePath).toHaveBeenCalledWith('/community');
   });
@@ -89,23 +92,37 @@ describe('createPost', () => {
   it('từ chối ảnh nằm trong thư mục người khác', async () => {
     const r = await createPost(
       {},
-      form({ body: 'x', imagePath: `${OTHER}/22222222-3333-4444-8555-666666666666.jpg` }),
+      form({
+        body: 'x',
+        imagePaths: [myImage, `${OTHER}/22222222-3333-4444-8555-666666666666.jpg`],
+      }),
     );
     expect(r.error).toMatch(/Ảnh không hợp lệ/);
     expect(api.createPostApi).not.toHaveBeenCalled();
     expect(state.removed).toHaveLength(0);
   });
 
+  it('từ chối hơn 4 ảnh hoặc ảnh trùng', async () => {
+    const five = [1, 2, 3, 4, 5].map((i) => `${ME}/2222222${i}-3333-4444-8555-666666666666.jpg`);
+    expect((await createPost({}, form({ body: 'x', imagePaths: five }))).error).toMatch(
+      /Ảnh không hợp lệ/,
+    );
+    expect(
+      (await createPost({}, form({ body: 'x', imagePaths: [myImage, myImage] }))).error,
+    ).toMatch(/Ảnh không hợp lệ/);
+    expect(api.createPostApi).not.toHaveBeenCalled();
+  });
+
   it('nội dung không hợp lệ: xoá ảnh đã tải lên, không gọi api', async () => {
-    const r = await createPost({}, form({ body: '   ', imagePath: myImage }));
+    const r = await createPost({}, form({ body: '   ', imagePaths: [myImage, myImage2] }));
     expect(r.error).toBe('Viết vài chữ cho bài đăng.');
     expect(api.createPostApi).not.toHaveBeenCalled();
-    expect(state.removed).toEqual([myImage]);
+    expect(state.removed).toEqual([myImage, myImage2]);
   });
 
   it('api từ chối bài quảng bá: báo rõ và dọn ảnh', async () => {
     api.createPostApi.mockRejectedValue(new ApiProblem(403, 'not-verified-business'));
-    const r = await createPost({}, form({ body: 'giảm giá', kind: 'promo', imagePath: myImage }));
+    const r = await createPost({}, form({ body: 'giảm giá', kind: 'promo', imagePaths: myImage }));
     expect(r.error).toBe('Chỉ tài khoản doanh nghiệp đã duyệt mới đăng được bài quảng bá.');
     expect(state.removed).toEqual([myImage]);
     expect(revalidatePath).not.toHaveBeenCalled();
@@ -115,6 +132,13 @@ describe('createPost', () => {
     api.createPostApi.mockRejectedValue(new ApiProblem(400, 'validation', ['/placeId']));
     const r = await createPost({}, form({ body: 'x', placeId: 'p999' }));
     expect(r.error).toBe('Địa điểm không hợp lệ.');
+  });
+
+  it('api báo ảnh sai ở một vị trí: câu tiếng Việt về ảnh', async () => {
+    api.createPostApi.mockRejectedValue(new ApiProblem(400, 'validation', ['/imagePaths/1']));
+    const r = await createPost({}, form({ body: 'x', imagePaths: [myImage, myImage2] }));
+    expect(r.error).toMatch(/Ảnh không hợp lệ/);
+    expect(state.removed).toEqual([myImage, myImage2]);
   });
 
   it('api không trả lời được: thông báo chung', async () => {
@@ -167,11 +191,11 @@ describe('addComment', () => {
 });
 
 describe('deletePost', () => {
-  it('xoá ảnh mà api trả về cho đúng bài vừa xoá', async () => {
-    api.deletePostApi.mockResolvedValue(myImage);
+  it('xoá mọi ảnh mà api trả về cho đúng bài vừa xoá', async () => {
+    api.deletePostApi.mockResolvedValue([myImage, myImage2]);
     await deletePost(form({ postId: POST }));
     expect(api.deletePostApi).toHaveBeenCalledWith(POST);
-    expect(state.removed).toEqual([myImage]);
+    expect(state.removed).toEqual([myImage, myImage2]);
   });
 
   it('bài của người khác (403): không đụng tới ảnh', async () => {
@@ -182,7 +206,7 @@ describe('deletePost', () => {
   });
 
   it('bài không có ảnh: không gọi Storage', async () => {
-    api.deletePostApi.mockResolvedValue(null);
+    api.deletePostApi.mockResolvedValue([]);
     await deletePost(form({ postId: POST }));
     expect(state.removed).toHaveLength(0);
   });
