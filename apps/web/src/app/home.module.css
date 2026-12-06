@@ -66,16 +66,11 @@
   font-weight: 700;
 }
 
+/* LogoMark tô ô vuông bằng currentColor; bóng theo hình logo nên dùng drop-shadow, không box-shadow. */
 .brandMark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--brand);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgb(14 124 102 / 0.3);
+  flex: none;
+  color: var(--brand);
+  filter: drop-shadow(0 4px 8px rgb(14 124 102 / 0.3));
 }
 
 .nav {

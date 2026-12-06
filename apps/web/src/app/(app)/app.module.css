@@ -78,15 +78,10 @@
   font-weight: 700;
 }
 
+/* LogoMark tô ô vuông bằng currentColor. */
 .brandMark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: var(--brand);
-  color: #ffffff;
+  flex: none;
+  color: var(--brand);
 }
 
 .nav {
