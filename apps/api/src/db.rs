@@ -37,6 +37,11 @@ impl Db {
         let pool = PgPoolOptions::new()
             // Gói Free của Supabase giới hạn số kết nối, giữ pool nhỏ.
             .max_connections(5)
+            // Database ở Sydney: mỗi lượt đi về ~260 ms, mở kết nối mới (TLS + đăng nhập) ~2 s.
+            // Giữ sẵn 2 kết nối để request đầu sau lúc rảnh không phải chờ mở kết nối, và bỏ
+            // lệnh ping trước mỗi lần mượn kết nối (thêm một lượt đi về cho mọi request).
+            .min_connections(2)
+            .test_before_acquire(false)
             .acquire_timeout(Duration::from_secs(3))
             .connect_lazy(url)
             .map_err(|err| anyhow::anyhow!("DATABASE_URL không hợp lệ: {err}"))?;
