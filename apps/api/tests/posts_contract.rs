@@ -41,6 +41,11 @@ const NO_PROFILE: Uuid = Uuid::from_u128(0x99);
 
 const IMAGE: &str = "2222abcd-3333-4444-8555-66666666ef66";
 
+/// The `n`-th upload of `user`: `<user>/<uuid>.<ext>`, the name the web gives a file.
+fn upload(user: Uuid, n: u32, ext: &str) -> String {
+    format!("{user}/2222abcd-3333-4444-8555-{n:012x}.{ext}")
+}
+
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len())
         .step_by(2)
@@ -155,6 +160,10 @@ async fn post(app: &Router, uri: &str, auth: Uuid, body: Value) -> Res {
     send(app, Method::POST, uri, Some(auth), Some(body)).await
 }
 
+async fn patch(app: &Router, uri: &str, auth: Uuid, body: Value) -> Res {
+    send(app, Method::PATCH, uri, Some(auth), Some(body)).await
+}
+
 async fn new_post(app: &Router, user: Uuid, body: Value) -> Value {
     let res = post(app, "/posts", user, body).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
@@ -266,7 +275,10 @@ async fn s1_es256_token_from_the_project_keys_signs_in() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         res.json,
-        json!({ "id": LINH, "displayName": "Linh", "isVerifiedBusiness": false })
+        json!({
+            "id": LINH, "displayName": "Linh", "bio": null, "avatarPath": null,
+            "isVerifiedBusiness": false
+        })
     );
 }
 
@@ -380,6 +392,13 @@ async fn s4_1_filters() {
         json!({ "body": "ảnh", "imagePath": format!("{LINH}/{IMAGE}.jpg") }),
     )
     .await;
+    new_post(
+        &app,
+        LINH,
+        json!({ "body": "nhiều ảnh", "imagePaths": [upload(LINH, 1, "jpg"), upload(LINH, 2, "png")] }),
+    )
+    .await;
+    new_post(&app, LINH, json!({ "body": "mảng rỗng", "imagePaths": [] })).await;
     new_post(&app, SHOP, json!({ "body": "giảm giá", "kind": "promo" })).await;
 
     let bodies = |res: Res| -> Vec<String> {
@@ -390,9 +409,10 @@ async fn s4_1_filters() {
             .map(|p| p["body"].as_str().unwrap().to_string())
             .collect()
     };
+    // At least one image.
     assert_eq!(
         bodies(get(&app, "/posts?filter=photos", None).await),
-        ["ảnh"]
+        ["nhiều ảnh", "ảnh"]
     );
     assert_eq!(
         bodies(get(&app, "/posts?filter=promo", None).await),
@@ -400,7 +420,7 @@ async fn s4_1_filters() {
     );
     assert_eq!(
         bodies(get(&app, "/posts?filter=mine", Some(LINH)).await),
-        ["ảnh", "chữ"]
+        ["mảng rỗng", "nhiều ảnh", "ảnh", "chữ"]
     );
     assert_problem(
         &get(&app, "/posts?filter=mine", None).await,
@@ -440,10 +460,12 @@ async fn s4_2_creates_a_post_with_the_caller_as_author() {
     assert_ne!(p["id"], json!(Uuid::nil()));
     assert_eq!(p["kind"], "moment");
     assert_eq!(p["body"], "Cà phê sáng");
+    // The legacy field is a one-element imagePaths.
+    assert_eq!(p["imagePaths"], json!([format!("{LINH}/{IMAGE}.webp")]));
     assert_eq!(p["imagePath"], format!("{LINH}/{IMAGE}.webp"));
     assert_eq!(
         p["author"],
-        json!({ "id": LINH, "displayName": "Linh", "isVerifiedBusiness": false })
+        json!({ "id": LINH, "displayName": "Linh", "avatarPath": null, "isVerifiedBusiness": false })
     );
     assert_eq!(p["place"], json!({ "id": "p001", "name": "Chợ Bến Thành" }));
     assert_eq!(p["likeCount"], 0);
@@ -548,6 +570,132 @@ async fn s4_2_body_checks_in_order() {
     assert_eq!(res.status, StatusCode::CREATED);
 }
 
+#[tokio::test]
+async fn s4_2_up_to_four_images_in_order() {
+    let app = app();
+    for n in 2..=4 {
+        let paths: Vec<String> = (0..n)
+            .map(|i| upload(LINH, i, ["jpg", "png", "webp"][i as usize % 3]))
+            .collect();
+        let p = new_post(&app, LINH, json!({ "body": "ảnh", "imagePaths": paths })).await;
+        assert_eq!(p["imagePaths"], json!(paths));
+        // The legacy field is the first image.
+        assert_eq!(p["imagePath"], json!(paths[0]));
+    }
+    let p = new_post(&app, LINH, json!({ "body": "không ảnh" })).await;
+    assert_eq!(p["imagePaths"], json!([]));
+    assert_eq!(p["imagePath"], Value::Null);
+    let p = new_post(&app, LINH, json!({ "body": "null", "imagePaths": null })).await;
+    assert_eq!(p["imagePaths"], json!([]));
+
+    // The feed shows the same list.
+    let feed = get(&app, "/posts?filter=photos", None).await;
+    assert_eq!(
+        feed.json["posts"][0]["imagePaths"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn s4_2_image_paths_rules() {
+    let app = app();
+    let five: Vec<String> = (0..5).map(|i| upload(LINH, i, "jpg")).collect();
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePaths": five }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/imagePaths"]);
+
+    let one = upload(LINH, 1, "jpg");
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePaths": [one, upload(LINH, 2, "png"), one] }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/imagePaths"]);
+
+    // Another user's folder at index 1.
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePaths": [one, upload(SHOP, 2, "jpg")] }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/imagePaths/1"]);
+
+    // Every broken path is reported: wrong extension, upper case, not a string.
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePaths": [
+            upload(LINH, 1, "gif"),
+            upload(LINH, 2, "jpg"),
+            upload(LINH, 3, "jpg").to_uppercase(),
+            7,
+        ] }),
+    )
+    .await;
+    assert_eq!(
+        pointers(&res),
+        ["/imagePaths/0", "/imagePaths/2", "/imagePaths/3"]
+    );
+
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePaths": one }),
+    )
+    .await;
+    assert_eq!(pointers(&res), ["/imagePaths"]);
+}
+
+#[tokio::test]
+async fn s4_2_legacy_image_path_and_both_fields() {
+    let app = app();
+    let legacy = upload(LINH, 9, "png");
+
+    // An empty or missing imagePaths lets the legacy field through.
+    let p = new_post(
+        &app,
+        LINH,
+        json!({ "body": "x", "imagePath": legacy, "imagePaths": [] }),
+    )
+    .await;
+    assert_eq!(p["imagePaths"], json!([legacy]));
+    let p = new_post(
+        &app,
+        LINH,
+        json!({ "body": "x", "imagePath": null, "imagePaths": [upload(LINH, 1, "jpg")] }),
+    )
+    .await;
+    assert_eq!(p["imagePaths"], json!([upload(LINH, 1, "jpg")]));
+
+    // Both non-empty.
+    let res = post(
+        &app,
+        "/posts",
+        LINH,
+        json!({ "body": "x", "imagePath": legacy, "imagePaths": [upload(LINH, 1, "jpg")] }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/imagePath"]);
+}
+
 // ---------- 4.3 DELETE /posts/{postId} ----------
 
 #[tokio::test]
@@ -563,7 +711,10 @@ async fn s4_3_the_author_deletes_and_gets_the_image_path_back() {
     );
     let res = send(&app, Method::DELETE, &uri, Some(LINH), None).await;
     assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(res.json, json!({ "imagePath": image }));
+    assert_eq!(
+        res.json,
+        json!({ "imagePaths": [image], "imagePath": image })
+    );
     assert_eq!(get(&app, "/posts", None).await.json["posts"], json!([]));
     assert_problem(
         &send(&app, Method::DELETE, &uri, Some(LINH), None).await,
@@ -589,6 +740,37 @@ async fn s4_3_a_malformed_id_is_404() {
         .await;
         assert_problem(&res, ProblemType::PostNotFound);
     }
+}
+
+#[tokio::test]
+async fn s4_3_delete_returns_every_image_path() {
+    let app = app();
+    let paths: Vec<String> = (0..3).map(|i| upload(LINH, i, "webp")).collect();
+    let p = new_post(&app, LINH, json!({ "body": "ba ảnh", "imagePaths": paths })).await;
+    let res = send(
+        &app,
+        Method::DELETE,
+        &format!("/posts/{}", id_of(&p)),
+        Some(LINH),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(
+        res.json,
+        json!({ "imagePaths": paths, "imagePath": paths[0] })
+    );
+
+    let p = new_post(&app, LINH, json!({ "body": "không ảnh" })).await;
+    let res = send(
+        &app,
+        Method::DELETE,
+        &format!("/posts/{}", id_of(&p)),
+        Some(LINH),
+        None,
+    )
+    .await;
+    assert_eq!(res.json, json!({ "imagePaths": [], "imagePath": null }));
 }
 
 // ---------- 4.4 likes ----------
@@ -647,7 +829,7 @@ async fn s4_5_comments_appear_oldest_first() {
     assert_eq!(c.json["postId"], p["id"]);
     assert_eq!(
         c.json["author"],
-        json!({ "id": SHOP, "displayName": "Phở Hoà", "isVerifiedBusiness": true })
+        json!({ "id": SHOP, "displayName": "Phở Hoà", "avatarPath": null, "isVerifiedBusiness": true })
     );
     post(&app, &uri, LINH, json!({ "body": "cảm ơn" })).await;
 
@@ -735,11 +917,262 @@ async fn s4_7_counts_tagged_places() {
 #[tokio::test]
 async fn s4_8_profile() {
     let res = get(&app(), "/me", Some(SHOP)).await;
-    assert_eq!(res.json["isVerifiedBusiness"], true);
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(
+        res.json,
+        json!({
+            "id": SHOP, "displayName": "Phở Hoà", "bio": null, "avatarPath": null,
+            "isVerifiedBusiness": true
+        })
+    );
+    let head = send(&app(), Method::HEAD, "/me", Some(SHOP), None).await;
+    assert_eq!(head.status, StatusCode::OK);
     assert_problem(
         &get(&app(), "/me", Some(NO_PROFILE)).await,
         ProblemType::ProfileNotFound,
     );
+}
+
+// ---------- 4.9 PATCH /me ----------
+
+#[tokio::test]
+async fn s4_9_changes_only_the_fields_sent() {
+    let app = app();
+    let avatar = upload(LINH, 4, "jpg");
+
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "displayName": "  Linh Nguyễn  " }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        res.json,
+        json!({
+            "id": LINH, "displayName": "Linh Nguyễn", "bio": null, "avatarPath": null,
+            "isVerifiedBusiness": false
+        })
+    );
+
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "bio": "  Mê cà phê sáng.\nĐi bộ nhiều.  ", "avatarPath": avatar }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["displayName"], "Linh Nguyễn");
+    assert_eq!(res.json["bio"], "Mê cà phê sáng.\nĐi bộ nhiều.");
+    assert_eq!(res.json["avatarPath"], avatar);
+
+    // An empty object changes nothing; unknown and server-owned fields are ignored.
+    let before = get(&app, "/me", Some(LINH)).await.json;
+    for body in [
+        json!({}),
+        json!({ "id": SHOP, "isVerifiedBusiness": true, "nickname": "L" }),
+    ] {
+        let res = patch(&app, "/me", LINH, body).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        assert_eq!(res.json, before);
+    }
+    assert_eq!(get(&app, "/me", Some(LINH)).await.json, before);
+
+    // A blank bio is stored as null; a null avatar removes it.
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "bio": "  \n ", "avatarPath": null }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["bio"], Value::Null);
+    assert_eq!(res.json["avatarPath"], Value::Null);
+    assert_eq!(res.json["displayName"], "Linh Nguyễn");
+    let res = patch(&app, "/me", LINH, json!({ "bio": "Có lại" })).await;
+    assert_eq!(res.json["bio"], "Có lại");
+    let res = patch(&app, "/me", LINH, json!({ "bio": null })).await;
+    assert_eq!(res.json["bio"], Value::Null);
+    assert_eq!(get(&app, "/me", Some(LINH)).await.json, res.json);
+}
+
+#[tokio::test]
+async fn s3_author_shows_the_current_name_and_avatar() {
+    let app = app();
+    let avatar = upload(LINH, 4, "png");
+    let p = new_post(&app, LINH, json!({ "body": "trước khi đổi" })).await;
+    let uri = format!("/posts/{}/comments", id_of(&p));
+    post(&app, &uri, LINH, json!({ "body": "của Linh" })).await;
+    post(&app, &uri, SHOP, json!({ "body": "của quán" })).await;
+
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "displayName": "Linh N.", "avatarPath": avatar }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+
+    let linh = json!({
+        "id": LINH, "displayName": "Linh N.", "avatarPath": avatar, "isVerifiedBusiness": false
+    });
+    let feed = get(&app, "/posts", None).await.json;
+    let post0 = &feed["posts"][0];
+    assert_eq!(post0["author"], linh);
+    assert_eq!(post0["comments"][0]["author"], linh);
+    assert_eq!(post0["comments"][1]["author"]["avatarPath"], Value::Null);
+
+    // New posts and comments carry it too.
+    let p = new_post(&app, LINH, json!({ "body": "sau khi đổi" })).await;
+    assert_eq!(p["author"], linh);
+    let c = post(
+        &app,
+        &format!("/posts/{}/comments", id_of(&p)),
+        LINH,
+        json!({ "body": "hi" }),
+    )
+    .await;
+    assert_eq!(c.json["author"], linh);
+}
+
+#[tokio::test]
+async fn s4_9_field_rules() {
+    let app = app();
+    let cases = [
+        (json!({ "displayName": null }), "/displayName"),
+        (json!({ "displayName": "" }), "/displayName"),
+        (json!({ "displayName": "   " }), "/displayName"),
+        (json!({ "displayName": "x".repeat(41) }), "/displayName"),
+        (json!({ "displayName": 7 }), "/displayName"),
+        (json!({ "bio": "ệ".repeat(161) }), "/bio"),
+        (json!({ "bio": ["a"] }), "/bio"),
+        (
+            json!({ "avatarPath": upload(SHOP, 1, "jpg") }),
+            "/avatarPath",
+        ),
+        (
+            json!({ "avatarPath": upload(LINH, 1, "gif") }),
+            "/avatarPath",
+        ),
+        (
+            json!({ "avatarPath": upload(LINH, 1, "jpg").to_uppercase() }),
+            "/avatarPath",
+        ),
+        (
+            json!({ "avatarPath": format!("{LINH}/avatar.jpg") }),
+            "/avatarPath",
+        ),
+        (json!({ "avatarPath": "" }), "/avatarPath"),
+    ];
+    for (body, pointer) in cases {
+        let res = patch(&app, "/me", LINH, body.clone()).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), [pointer], "{body}");
+    }
+
+    // Every broken field is reported, and nothing is saved.
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({
+            "displayName": "x".repeat(41),
+            "bio": "x".repeat(161),
+            "avatarPath": upload(SHOP, 1, "jpg"),
+        }),
+    )
+    .await;
+    assert_eq!(pointers(&res), ["/displayName", "/bio", "/avatarPath"]);
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "displayName": "Mới", "bio": "x".repeat(161) }),
+    )
+    .await;
+    assert_eq!(pointers(&res), ["/bio"]);
+    assert_eq!(
+        get(&app, "/me", Some(LINH)).await.json["displayName"],
+        "Linh"
+    );
+
+    // The limits themselves are allowed (characters, not bytes).
+    let res = patch(
+        &app,
+        "/me",
+        LINH,
+        json!({ "displayName": "ệ".repeat(40), "bio": "ệ".repeat(160) }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+
+    let res = patch(&app, "/me", LINH, json!(["not", "an", "object"])).await;
+    assert_eq!(pointers(&res), [""]);
+}
+
+#[tokio::test]
+async fn s4_9_sign_in_profile_and_body_checks() {
+    let app = app();
+    let res = send(
+        &app,
+        Method::PATCH,
+        "/me",
+        None,
+        Some(json!({ "displayName": "Ai" })),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Unauthenticated);
+    assert_eq!(res.headers["www-authenticate"], "Bearer");
+
+    assert_problem(
+        &patch(&app, "/me", NO_PROFILE, json!({ "displayName": "Ai" })).await,
+        ProblemType::ProfileNotFound,
+    );
+    assert_problem(
+        &patch(&app, "/me", NO_PROFILE, json!({})).await,
+        ProblemType::ProfileNotFound,
+    );
+    // Fields are checked before the profile is looked up.
+    assert_problem(
+        &patch(&app, "/me", NO_PROFILE, json!({ "displayName": null })).await,
+        ProblemType::Validation,
+    );
+
+    let raw = |ct: Option<&str>, body: String, auth: bool| {
+        let mut b = Request::patch("/me");
+        if auth {
+            b = b.header("authorization", format!("Bearer {}", token(LINH)));
+        }
+        if let Some(ct) = ct {
+            b = b.header("content-type", ct);
+        }
+        b.body(Body::from(body)).unwrap()
+    };
+    let res = send_raw(&app, raw(Some("text/plain"), "{".into(), false)).await;
+    assert_problem(&res, ProblemType::Unauthenticated);
+    let res = send_raw(&app, raw(Some("text/plain"), "{}".into(), true)).await;
+    assert_problem(&res, ProblemType::UnsupportedMediaType);
+    let res = send_raw(&app, raw(None, "{}".into(), true)).await;
+    assert_problem(&res, ProblemType::UnsupportedMediaType);
+    let big = json!({ "bio": "x".repeat(17 * 1024) }).to_string();
+    let res = send_raw(&app, raw(Some("application/json"), big, true)).await;
+    assert_problem(&res, ProblemType::BodyTooLarge);
+    let res = send_raw(&app, raw(Some("application/json"), "".into(), true)).await;
+    assert_problem(&res, ProblemType::InvalidJson);
+    let res = send_raw(
+        &app,
+        raw(
+            Some("application/json; charset=utf-8"),
+            r#"{"displayName":"Linh"}"#.into(),
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK);
 }
 
 // ---------- methods ----------
@@ -760,7 +1193,9 @@ async fn other_methods_are_405_with_allow() {
             format!("/comments/{}", Uuid::new_v4()),
             "DELETE",
         ),
-        (Method::POST, "/me".to_string(), "GET, HEAD"),
+        (Method::POST, "/me".to_string(), "GET, HEAD, PATCH"),
+        (Method::PUT, "/me".to_string(), "GET, HEAD, PATCH"),
+        (Method::DELETE, "/me".to_string(), "GET, HEAD, PATCH"),
     ];
     for (method, uri, allow) in cases {
         let res = send(&app, method, &uri, Some(LINH), None).await;

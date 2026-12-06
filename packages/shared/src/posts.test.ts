@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { CommentInput, Feed, Post, PostInput } from './posts';
+import {
+  CommentInput,
+  DeletedPost,
+  Feed,
+  Post,
+  PostInput,
+  Profile,
+  ProfileUpdateInput,
+} from './posts';
 
 describe('PostInput', () => {
   it('mặc định là khoảnh khắc, không gắn địa điểm', () => {
@@ -47,12 +55,14 @@ describe('response của api (docs/contract/posts.md)', () => {
   const author = {
     id: '6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22',
     displayName: 'Linh',
+    avatarPath: null,
     isVerifiedBusiness: false,
   };
   const post = {
     id: '11111111-2222-4333-8444-555555555555',
     kind: 'moment',
     body: 'Cà phê sáng',
+    imagePaths: [] as string[],
     imagePath: null,
     createdAt: '2026-12-01T07:32:05.123456Z',
     author,
@@ -77,5 +87,44 @@ describe('response của api (docs/contract/posts.md)', () => {
   it('từ chối kind lạ và likeCount không nguyên', () => {
     expect(Post.safeParse({ ...post, kind: 'ad' }).success).toBe(false);
     expect(Post.safeParse({ ...post, likeCount: 1.5 }).success).toBe(false);
+  });
+
+  it('đọc nhiều ảnh và ảnh đại diện; hơn 4 ảnh là sai', () => {
+    const paths = ['a/1.jpg', 'a/2.jpg', 'a/3.png'];
+    const parsed = Post.parse({
+      ...post,
+      imagePaths: paths,
+      imagePath: paths[0],
+      author: { ...author, avatarPath: 'a/me.jpg' },
+    });
+    expect(parsed.imagePaths).toEqual(paths);
+    expect(parsed.author.avatarPath).toBe('a/me.jpg');
+    expect(Post.safeParse({ ...post, imagePaths: [...paths, 'x', 'y'] }).success).toBe(false);
+  });
+
+  it('api bản trước (chỉ có imagePath, chưa có avatarPath) vẫn đọc được', () => {
+    const oldAuthor: Partial<typeof author> = { ...author };
+    delete oldAuthor.avatarPath;
+    const oldPost: Partial<typeof post> = { ...post };
+    delete oldPost.imagePaths;
+    const parsed = Post.parse({ ...oldPost, imagePath: 'a/1.jpg', author: oldAuthor });
+    expect(parsed.imagePaths).toEqual(['a/1.jpg']);
+    expect(parsed.author.avatarPath).toBeNull();
+    expect(DeletedPost.parse({ imagePath: null }).imagePaths).toEqual([]);
+    expect(DeletedPost.parse({ imagePaths: ['a/1.jpg', 'a/2.jpg'], imagePath: 'a/1.jpg' })).toEqual(
+      {
+        imagePaths: ['a/1.jpg', 'a/2.jpg'],
+      },
+    );
+  });
+
+  it('hồ sơ có bio; bio rỗng khi sửa thành null', () => {
+    expect(Profile.parse({ ...author, bio: 'Mê cà phê' }).bio).toBe('Mê cà phê');
+    expect(Profile.parse(author).bio).toBeNull();
+    expect(ProfileUpdateInput.parse({ displayName: '  Dâng ', bio: '   ' })).toEqual({
+      displayName: 'Dâng',
+      bio: null,
+    });
+    expect(ProfileUpdateInput.safeParse({ displayName: ' ', bio: null }).success).toBe(false);
   });
 });
