@@ -1,4 +1,4 @@
-# Agent lập lịch (`/agent/suggest`, `/agent/schedule`, `/agent/conversations`) — contract, version 1
+# Agent lập lịch (`/agent/suggest`, `/agent/schedule`, `/agent/conversations`, `/v2/agent/suggest`) — contract, version 1
 
 Tính năng LLM của dự án (proposal mục 2, F5): người dùng mô tả chuyến đi bằng lời, Agent đề xuất
 điểm đến, người dùng bỏ hoặc ghim (xác nhận 1), Agent xếp lịch một ngày kèm món và tiền, code kiểm
@@ -63,6 +63,13 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
 7. Model đã cấu hình, không thì `503 agent-unavailable`.
 8. Chạy Agent (mục 4.4). Lỗi lúc chạy: `503 agent-unavailable`, `502 agent-failed` hoặc
    `503 database-unavailable` theo bảng.
+
+`POST /v2/agent/suggest` (4.8) chạy đúng các bước 0–7 của `/agent/suggest`, rồi thay bước 8 bằng:
+
+8. Lưu tin cuối của `messages` (kèm `answers`) vào cuộc, tạo cuộc mới nếu không có `conversationId`.
+   Không lưu được thì `503 database-unavailable` (hoặc `404 conversation-not-found` nếu cuộc vừa bị
+   xoá) và model không chạy.
+9. Trả `202`. Agent chạy ở nền; lỗi lúc chạy không còn là response mà là một tin `error` (4.7, 4.8).
 
 Thứ tự kiểm tra của hai endpoint `GET` (4.6, 4.7):
 
@@ -349,6 +356,8 @@ dùng hết. Response không có `conversationId`: client đã biết cuộc c�
 | `503 agent-unavailable`              | sau ít phút                  | "Agent đang tạm nghỉ"                                                 |
 | `503 database-unavailable`, `500`    | có, giãn cách 1 s, 2 s, 4 s  | báo thử lại sau                                                       |
 | `404 conversation-not-found`         | không                        | cuộc đã mất hoặc không phải của người dùng: mở cuộc mới               |
+| `202` của 4.8                        | không                        | mở/giữ cuộc `conversationId`, chờ tin Agent theo 4.9; "Dừng" chỉ ngừng chờ, không huỷ lượt ở server |
+| tin `error` (4.7, 4.8)               | theo `payload.type`          | xử như problem cùng `type`/`status` ở các dòng trên (vd `agent-failed`: "Agent chưa trả lời được, thử lại") |
 
 Hai endpoint `POST` chỉ **thêm** tin vào lịch sử chat, không đổi dữ liệu nào khác, nên không cần
 `Idempotency-Key`: gọi lại thì lịch sử có thêm một lượt nữa. Hai lần gọi giống nhau có thể ra hai kết
@@ -442,6 +451,10 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 
 - `messages` theo thứ tự đã gửi. `text` là đúng chữ đã gửi cho model (với `answers` là chuỗi của 4.3).
   Tin Agent có `text` rỗng được lưu là "Agent đã trả lời.".
+- Mỗi tin có `id`: số nguyên dương, tin gửi sau có `id` lớn hơn (không liền nhau, dùng chung cho mọi
+  cuộc). Và `contextTokens`: số nguyên ≥ 0 như `context.tokens` của 4.1 ở lượt tạo ra tin Agent đó,
+  `null` với tin người dùng, tin `schedule`, `error`, hoặc khi gateway không báo `usage`. (Ví dụ trên
+  lược hai trường này.)
 - `kind` và `payload`:
 
 | `role`      | `kind`       | `payload`                                                      |
@@ -451,9 +464,68 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | `assistant` | `question`   | `{ "questions": [...] }`: các Question (mục 3) của câu trả lời |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings" }` của câu trả lời 4.1  |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3)                                      |
+| `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.8 gặp. `text` là một câu tiếng Việt cho người dùng |
 
 - `kind` có thể thêm giá trị mới trong version 1; client bỏ qua tin có `kind` lạ.
 - Cuộc dài nhất vài chục tin nên không phân trang.
+
+### 4.8 `POST /v2/agent/suggest` — gửi tin, Agent trả lời ở nền (cần đăng nhập)
+
+Body, luật và lỗi như 4.1 (thứ tự kiểm tra ở mục 2). Khác 4.1: server không giữ request tới khi
+Agent xong. Đây là đường dẫn mới vì `200` có câu trả lời thành `202` không có câu trả lời (mục 5).
+
+`202`:
+
+```json
+{ "conversationId": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77", "messageId": 1042, "contextLimit": 65536 }
+```
+
+| Trường           | Luật                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| `conversationId` | cuộc chứa lượt này: cuộc đã gửi lên, hoặc cuộc server vừa tạo (tên như 4.1). Không bao giờ `null` |
+| `messageId`      | `id` (4.7) của tin người dùng vừa lưu                                                    |
+| `contextLimit`   | cửa sổ ngữ cảnh của model, như `context.limit` của 4.1 (số nguyên ≥ 1)                   |
+
+- Khi `202` về, tin người dùng đã nằm trong cuộc (4.7). Agent chạy ở nền với giới hạn của 4.4, cộng
+  một mốc tổng **120 giây** cho cả lượt.
+- Lượt kết thúc bằng **đúng một** tin Agent trong cuộc, có `id > messageId`:
+  - `question` hoặc `candidates`: như hai dạng `200` của 4.1, `payload` như bảng 4.7, `contextTokens`
+    như `context.tokens`.
+  - `error`: lượt không ra câu trả lời. `payload.type` là `agent-failed`, `agent-unavailable`,
+    `database-unavailable` hoặc `internal`; quá 120 giây là `agent-failed`.
+- Server khởi động lại giữa lượt thì lượt mất, không có tin nào. Client coi lượt là hỏng sau
+  **130 giây** không thấy tin Agent (4.9) và cho người dùng thử lại.
+- Gửi tiếp khi lượt trước chưa xong không bị chặn: cuộc có thêm một lượt, như 4.3.
+
+### 4.9 Nhận câu trả lời qua Supabase Realtime
+
+Server không đẩy gì qua HTTP. Client nghe bảng `public.agent_messages` qua Supabase Realtime bằng
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` và **access token của người dùng**: RLS
+chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kênh vẫn `SUBSCRIBED` nhưng không nhận gì.
+
+- Kênh: `postgres_changes`, `event: "INSERT"`, `schema: "public"`, `table: "agent_messages"`,
+  `filter: "conversation_id=eq.<conversationId>"`.
+- Dòng nhận được (`payload.new`), tên cột **snake_case**, khác JSON của 4.7:
+
+```json
+{
+  "id": 1043,
+  "conversation_id": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77",
+  "role": "assistant",
+  "kind": "question",
+  "text": "Bạn đi mấy giờ?",
+  "payload": { "questions": [] },
+  "context_tokens": 3120,
+  "created_at": "2026-12-07T07:45:00.123456+00:00"
+}
+```
+
+- `created_at` theo định dạng của Postgres: có thể có micro giây và offset `+00:00` thay cho `Z`.
+  Cột lạ thì bỏ qua; dòng sai hình thì bỏ, không làm hỏng cả cuộc trò chuyện.
+- Thứ tự client làm sau `202`: subscribe cuộc đó, đợi `SUBSCRIBED`, rồi gọi 4.7 **một lần** để bắt
+  tin có thể đã tới trước khi kênh sẵn sàng. Tin đến từ cả hai nguồn được khử trùng bằng `id`. Tin
+  Agent đầu tiên có `id > messageId` kết thúc lượt. Kết nối lại sau khi mất mạng thì gọi 4.7 lần nữa.
+- Event chỉ là tín hiệu; database (4.7) là nguồn đúng.
 
 ## 5. Thay đổi
 
@@ -471,3 +543,4 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | 04 Dec 2026 | Mô tả bước lập kế hoạch và lần nhắc lại ở lượt cuối (4.4); response không đổi. |
 | 04 Dec 2026 | Thêm: `context` (tokens, limit) trong cả hai dạng của 4.1 (không breaking).     |
 | 05 Dec 2026 | Thêm: lịch sử chat. `conversationId`, `answers` trong request 4.1; `conversationId` trong response 4.1 và request 4.2; bước 6b; 4.6, 4.7; `conversation-not-found` (không breaking). |
+| 07 Dec 2026 | Thêm: `POST /v2/agent/suggest` (4.8, `202`, Agent chạy nền) và nhận câu trả lời qua Supabase Realtime (4.9); `id`, `contextTokens` và `kind` `error` trong 4.7 (không breaking với v1). |
