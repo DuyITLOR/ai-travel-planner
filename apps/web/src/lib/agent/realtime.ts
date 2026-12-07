@@ -8,6 +8,46 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 export const REPLY_TIMEOUT_MS = 130_000;
 
 /**
+ * 4.8: trong lúc chờ, đọc lại 4.7 sau mỗi khoảng này. `SUBSCRIBED` không bảo đảm Supabase đã theo
+ * dõi bảng, nên tin Agent tới nhanh ở lượt đầu của một cuộc vừa tạo có thể lỡ event.
+ */
+export const POLL_INTERVAL_MS = 4_000;
+
+/**
+ * Đọc `read()` mỗi `intervalMs` cho tới khi thấy tin Agent có `id > afterId`, rồi gọi `onReply` đúng
+ * một lần. Lần đọc lỗi bị bỏ qua, lần sau đọc lại. Không chồng request: lần sau chỉ hẹn khi lần trước
+ * xong. Trả hàm dừng.
+ */
+export function pollReply(
+  read: () => Promise<StoredMessage[]>,
+  afterId: number,
+  onReply: (message: StoredMessage) => void,
+  intervalMs: number = POLL_INTERVAL_MS,
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = async () => {
+    try {
+      const reply = replyFor(await read(), afterId);
+      if (stopped) return;
+      if (reply) {
+        stopped = true;
+        onReply(reply);
+        return;
+      }
+    } catch {
+      // Mạng chập chờn: lần sau đọc lại; Realtime hay hẹn giờ 130 s vẫn còn.
+    }
+    if (!stopped) timer = setTimeout(() => void tick(), intervalMs);
+  };
+  timer = setTimeout(() => void tick(), intervalMs);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+/**
  * Nghe các tin mới của một cuộc. `onMessage` nhận từng dòng đã đọc được (dòng sai hình bị bỏ);
  * `onSubscribed` chạy mỗi lần kênh sẵn sàng, kể cả sau khi kết nối lại, để người gọi đọc lại 4.7
  * bắt các tin đã lỡ. Trả hàm huỷ.

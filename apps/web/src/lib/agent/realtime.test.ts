@@ -1,5 +1,5 @@
 import { StoredMessage } from '@atp/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Supabase giả: test không mở kết nối Realtime nào.
 type Handler = (change: { new: unknown }) => void;
@@ -37,7 +37,8 @@ const client = {
 };
 vi.mock('@/lib/supabase/client', () => ({ supabaseBrowser: () => client }));
 
-const { REPLY_TIMEOUT_MS, replyFor, watchConversation } = await import('./realtime');
+const { POLL_INTERVAL_MS, REPLY_TIMEOUT_MS, pollReply, replyFor, watchConversation } =
+  await import('./realtime');
 
 const ID = '5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77';
 const at = '2026-12-07T07:45:00.123Z';
@@ -170,5 +171,73 @@ describe('watchConversation (section 4.8)', () => {
     watchConversation(ID, () => {})();
     await settle();
     expect(calls).not.toContain('subscribe');
+  });
+});
+
+describe('pollReply (section 4.8: reread 4.7 while waiting)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('rereads every interval until the reply, then calls onReply once and stops', async () => {
+    // The first turn of a new conversation: the reply lands after the read that followed SUBSCRIBED.
+    const answers = [[user(10)], [user(10)], [user(10), asks(11)]];
+    const read = vi.fn(async () => answers.shift() ?? [user(10), asks(11)]);
+    const onReply = vi.fn();
+    pollReply(read, 10, onReply);
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS - 1);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(onReply).toHaveBeenCalledTimes(1);
+    expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ id: 11, kind: 'question' }));
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps polling after a failed read', async () => {
+    const read = vi
+      .fn<() => Promise<StoredMessage[]>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue([user(10), fails(11)]);
+    const onReply = vi.fn();
+    pollReply(read, 10, onReply);
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+  });
+
+  it('does not start a read while the previous one is still running', async () => {
+    let finish: (v: StoredMessage[]) => void = () => {};
+    const read = vi.fn(() => new Promise<StoredMessage[]>((r) => (finish = r)));
+    pollReply(read, 10, () => {});
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+    expect(read).toHaveBeenCalledTimes(1);
+    finish([user(10)]);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('the returned function stops it, also during a read', async () => {
+    let finish: (v: StoredMessage[]) => void = () => {};
+    const read = vi.fn(() => new Promise<StoredMessage[]>((r) => (finish = r)));
+    const onReply = vi.fn();
+    const stop = pollReply(read, 10, onReply);
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    stop();
+    finish([user(10), asks(11)]);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3);
+    expect(onReply).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('polls well inside the 130 s wait', () => {
+    expect(POLL_INTERVAL_MS).toBeLessThan(REPLY_TIMEOUT_MS / 10);
   });
 });

@@ -22,7 +22,7 @@ import {
   type Offer,
   type TurnError,
 } from '@/lib/agent/history';
-import { REPLY_TIMEOUT_MS, replyFor, watchConversation } from '@/lib/agent/realtime';
+import { REPLY_TIMEOUT_MS, pollReply, replyFor, watchConversation } from '@/lib/agent/realtime';
 import { isNearBottom } from '@/lib/agent/scroll';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import appStyles from '../../app.module.css';
@@ -409,6 +409,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     return new Promise((resolve, reject) => {
       const done = () => {
         clearTimeout(timer);
+        stopPolling();
         signal.removeEventListener('abort', onAbort);
         if (pending.current === waiting) pending.current = null;
       };
@@ -432,6 +433,14 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
         dropAfter.current = afterId;
         reject(new ReplyTimeout());
       }, REPLY_TIMEOUT_MS);
+      // Mục 4.8: Realtime có thể lỡ tin ở lượt đầu của cuộc vừa tạo, nên đọc lại 4.7 định kỳ.
+      const stopPolling = pollReply(
+        async () => (await conversation(conversationId)).messages,
+        afterId,
+        (m) => {
+          if (pending.current === waiting) waiting.settle(m);
+        },
+      );
       signal.addEventListener('abort', onAbort);
       pending.current = waiting;
       void catchUp(waiting);
