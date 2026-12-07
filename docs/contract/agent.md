@@ -528,9 +528,12 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 
 - `created_at` theo định dạng của Postgres: có thể có micro giây và offset `+00:00` thay cho `Z`.
   Cột lạ thì bỏ qua; dòng sai hình thì bỏ, không làm hỏng cả cuộc trò chuyện.
-- Thứ tự client làm sau `202`: subscribe cuộc đó, đợi `SUBSCRIBED`, rồi gọi 4.7 **một lần** để bắt
-  tin có thể đã tới trước khi kênh sẵn sàng. Tin đến từ cả hai nguồn được khử trùng bằng `id`. Tin
-  Agent đầu tiên có `id > messageId` kết thúc lượt. Kết nối lại sau khi mất mạng thì gọi 4.7 lần nữa.
+- Thứ tự client làm sau `202`: subscribe cuộc đó, đợi `SUBSCRIBED`, rồi gọi 4.7 để bắt tin có thể đã
+  tới trước khi kênh sẵn sàng. Tin đến từ các nguồn được khử trùng bằng `id`. Tin Agent đầu tiên có
+  `id > messageId` kết thúc lượt. Kết nối lại sau khi mất mạng thì gọi 4.7 lần nữa.
+- **Trong lúc chờ, client gọi lại 4.7 định kỳ** (khoảng mỗi 4 giây) cho tới khi có tin Agent hoặc hết
+  130 giây. `SUBSCRIBED` không bảo đảm Supabase đã bắt đầu theo dõi bảng: với một cuộc vừa tạo, tin
+  Agent tới nhanh có thể lỡ event, và lần gọi sau `SUBSCRIBED` có thể sớm hơn tin đó.
 - Event chỉ là tín hiệu; database (4.7) là nguồn đúng.
 
 ## 5. Thay đổi
