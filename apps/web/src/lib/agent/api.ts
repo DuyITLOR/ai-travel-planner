@@ -2,7 +2,7 @@ import {
   Conversation,
   ConversationList,
   ScheduleReply,
-  SuggestReply,
+  SuggestAccepted,
   type AgentAnswer,
   type AgentMessage,
   type TripRequest,
@@ -11,7 +11,7 @@ import { apiCall } from '@/lib/api';
 import { supabaseBrowser } from '@/lib/supabase/client';
 
 // Agent lập lịch (docs/contract/agent.md). Gọi thẳng api từ trình duyệt, không qua server action:
-// một request có thể chạy tới 90 giây, quá giới hạn thời gian của function trên Vercel.
+// `/agent/schedule` có thể chạy tới 90 giây, quá giới hạn thời gian của function trên Vercel.
 
 /** Access token của phiên hiện tại, lấy lúc gọi để luôn là token mới nhất. */
 async function accessToken(): Promise<string | null> {
@@ -27,21 +27,28 @@ export type SuggestExtra = {
   answers?: AgentAnswer[];
 };
 
-/** 4.1: gửi cả hội thoại, nhận một câu hỏi hoặc danh sách điểm đề xuất. */
+function suggestBody(messages: AgentMessage[], { conversationId, answers }: SuggestExtra) {
+  return {
+    messages,
+    ...(conversationId ? { conversationId } : {}),
+    ...(answers && answers.length > 0
+      ? { answers: answers.map(({ question, answer }) => ({ question, answer })) }
+      : {}),
+  };
+}
+
+/**
+ * 4.1: gửi cả hội thoại. Api lưu tin người dùng rồi trả `202` ngay; câu trả lời của Agent tới sau
+ * qua Supabase Realtime (4.8, `./realtime`).
+ */
 export async function suggest(
   messages: AgentMessage[],
   signal?: AbortSignal,
-  { conversationId, answers }: SuggestExtra = {},
+  extra: SuggestExtra = {},
 ) {
-  return apiCall('POST', '/agent/suggest', SuggestReply, {
+  return apiCall('POST', '/agent/suggest', SuggestAccepted, {
     token: await accessToken(),
-    body: {
-      messages,
-      ...(conversationId ? { conversationId } : {}),
-      ...(answers && answers.length > 0
-        ? { answers: answers.map(({ question, answer }) => ({ question, answer })) }
-        : {}),
-    },
+    body: suggestBody(messages, extra),
     signal,
   });
 }

@@ -45,7 +45,7 @@ describe('agent api client: chat history (sections 4.1, 4.2, 4.6, 4.7)', () => {
   it('suggest sends conversationId and answers only when they are set', async () => {
     // A new Response per call: a body can be read once.
     fetchMock.mockImplementation(async () =>
-      json({ kind: 'question', text: 'x', conversationId: ID }),
+      json({ conversationId: ID, messageId: 7, contextLimit: 65536 }, 202),
     );
     await suggest(messages, undefined, { conversationId: null, answers: [] });
     expect(sentBody()).toEqual({ messages });
@@ -54,13 +54,6 @@ describe('agent api client: chat history (sections 4.1, 4.2, 4.6, 4.7)', () => {
     const answers = [{ question: 'Mấy người?', answer: '4 người' }];
     await suggest(messages, undefined, { conversationId: ID, answers });
     expect(sentBody()).toEqual({ messages, conversationId: ID, answers });
-  });
-
-  it('suggest returns the conversationId of the reply, null when the turn was not saved', async () => {
-    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'x', conversationId: ID }));
-    await expect(suggest(messages)).resolves.toMatchObject({ conversationId: ID });
-    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'x', conversationId: null }));
-    await expect(suggest(messages)).resolves.toMatchObject({ conversationId: null });
   });
 
   it('schedule sends conversationId only when it is set', async () => {

@@ -20,6 +20,8 @@ export type Offer = {
   warnings: string[];
 };
 export type Asking = { id: string; questions: AgentQuestion[] };
+/** An `error` message of section 4.1: the problem `type`/`status` the background turn met. */
+export type TurnError = { type: string; status: number; text: string };
 
 /** What the chat shows for a stored conversation (docs/contract/agent.md section 4.7). */
 export type Restored = {
@@ -27,22 +29,27 @@ export type Restored = {
   offer: Offer | null;
   plan: ScheduleReply | null;
   asking: Asking | null;
+  /** The conversation ends on a turn that gave no answer: shown as a failure with a retry. */
+  failure: TurnError | null;
 };
 
 /**
  * Stored messages back into the chat's state. Text messages become lines in order; a `schedule`
  * message is not a line (the live chat never sends it to the model either). The chat holds one
  * offer, one plan and one question form at a time, so only the latest of each comes back: the plan
- * only when it came after the latest offer, the form only when the conversation ends on it.
+ * only when it came after the latest offer, the form and an `error` only when the conversation
+ * ends on them.
  */
 export function restore(messages: StoredMessage[], newId: () => string): Restored {
   const lines: Line[] = [];
   let offer: Offer | null = null;
   let plan: ScheduleReply | null = null;
   let asking: Asking | null = null;
+  let failure: TurnError | null = null;
 
   for (const m of messages) {
     asking = null;
+    failure = null;
     switch (m.kind) {
       case 'text':
         lines.push({ id: newId(), role: 'user', text: m.text });
@@ -74,9 +81,12 @@ export function restore(messages: StoredMessage[], newId: () => string): Restore
       case 'schedule':
         plan = m.payload;
         break;
+      case 'error':
+        failure = { type: m.payload.type, status: m.payload.status, text: m.text };
+        break;
     }
   }
-  return { lines, offer, plan, asking };
+  return { lines, offer, plan, asking, failure };
 }
 
 /** The address of a conversation, or of the empty chat for `null`. */

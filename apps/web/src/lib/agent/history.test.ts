@@ -126,7 +126,34 @@ describe('restore (stored messages back into the chat)', () => {
   });
 
   it('an empty conversation restores to the empty chat', () => {
-    expect(restore([], ids())).toEqual({ lines: [], offer: null, plan: null, asking: null });
+    expect(restore([], ids())).toEqual({
+      lines: [],
+      offer: null,
+      plan: null,
+      asking: null,
+      failure: null,
+    });
+  });
+
+  it('an error message (section 4.1) is a failure, not a line, and only when it is the last', () => {
+    const fails = msg({
+      id: 12,
+      role: 'assistant',
+      kind: 'error',
+      text: 'Agent chưa trả lời được, bạn thử lại nhé.',
+      payload: { type: 'agent-failed', status: 502 },
+      contextTokens: null,
+    });
+    const restored = restore([userText('Mai đi'), fails], ids());
+    expect(restored.failure).toEqual({
+      type: 'agent-failed',
+      status: 502,
+      text: 'Agent chưa trả lời được, bạn thử lại nhé.',
+    });
+    expect(restored.lines.map((l) => l.text)).toEqual(['Mai đi']);
+    expect(restore([userText('Mai đi'), fails, userText('Lại'), asks('x')], ids()).failure).toBe(
+      null,
+    );
   });
 });
 

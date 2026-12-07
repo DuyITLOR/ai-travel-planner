@@ -5,6 +5,7 @@ import {
   AGENT_MESSAGES_MAX,
   type AgentContext,
   type ScheduleReply,
+  type StoredMessage,
   type TripRequest,
 } from '@atp/shared';
 import Link from 'next/link';
@@ -19,7 +20,9 @@ import {
   type Asking,
   type Line,
   type Offer,
+  type TurnError,
 } from '@/lib/agent/history';
+import { REPLY_TIMEOUT_MS, replyFor, watchConversation } from '@/lib/agent/realtime';
 import { isNearBottom } from '@/lib/agent/scroll';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import appStyles from '../../app.module.css';
@@ -59,8 +62,21 @@ const CLIENT_ERRORS = new Map<string, string>([
   ],
 ]);
 
+/** 4.1: quá `REPLY_TIMEOUT_MS` mà chưa thấy tin Agent của lượt. */
+class ReplyTimeout extends Error {}
+
+/** Một lượt đang chờ tin Agent có `id > afterId` trong cuộc `conversationId` (mục 4.1, 4.8). */
+type Pending = {
+  conversationId: string;
+  afterId: number;
+  settle: (message: StoredMessage) => void;
+};
+
 /** Lỗi của api thành câu cho người dùng; rẽ nhánh theo slug (docs/contract/agent.md mục 4.3). */
 function describe(e: unknown): Failure {
+  if (e instanceof ReplyTimeout) {
+    return { text: 'Agent chưa trả lời kịp, thử lại.', signIn: false, canRetry: true };
+  }
   if (!(e instanceof ApiProblem)) {
     return {
       text: 'Không kết nối được tới máy chủ hoặc câu trả lời bị hỏng. Thử lại sau.',
@@ -86,6 +102,11 @@ function describe(e: unknown): Failure {
     return { text: e.detail || 'Yêu cầu không hợp lệ.', signIn: false, canRetry: false };
   }
   return { text: 'Máy chủ đang bận. Thử lại sau giây lát.', signIn: false, canRetry: true };
+}
+
+/** Tin `error` (mục 4.3): xử như problem cùng `type`/`status`; `text` thay cho `detail`. */
+function describeTurnError(e: TurnError): Failure {
+  return describe(new ApiProblem(e.status, e.type, [], e.text));
 }
 
 function grow(el: HTMLTextAreaElement) {
@@ -119,6 +140,16 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
   const conversationRef = useRef<string | null>(initialConversationId);
   const [historyState, setHistoryState] = useState<HistoryState>({ status: 'loading' });
   const historyController = useRef<AbortController | null>(null);
+  // Mục 4.1: cửa sổ ngữ cảnh do `202` báo, để thanh ngữ cảnh vẫn hiện với tin Agent tới sau.
+  const contextLimit = useRef<number | null>(null);
+  // Lượt đang chờ tin Agent; `null` khi không chờ.
+  const pending = useRef<Pending | null>(null);
+  // `id` các tin đã hiện, để tin tới từ cả Realtime lẫn GET 4.7 chỉ hiện một lần.
+  const seen = useRef(new Set<number>());
+  // Đã Dừng lượt chờ tin sau `id` này: tin Agent đầu tiên tới sau đó không hiện (mục 4.3).
+  const dropAfter = useRef<number | null>(null);
+  const linesRef = useRef<Line[]>([]);
+  linesRef.current = lines;
 
   const controller = useRef<AbortController | null>(null);
   const retry = useRef<(() => void) | null>(null);
@@ -141,6 +172,29 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     },
     [],
   );
+
+  // Cuộc đang mở luôn được nghe (mục 4.8), để câu trả lời vẫn hiện khi tới sau khi tải lại trang.
+  // Hàm xử lý đọc qua ref nên luôn thấy trạng thái mới nhất mà không phải subscribe lại.
+  const onRealtime = useRef<(m: StoredMessage) => void>(() => {});
+  const onSubscribed = useRef<() => void>(() => {});
+  onRealtime.current = receive;
+  onSubscribed.current = () => {
+    const waiting = pending.current;
+    if (waiting) void catchUp(waiting);
+  };
+  useEffect(() => {
+    if (!conversationId) return;
+    try {
+      return watchConversation(
+        conversationId,
+        (m) => onRealtime.current(m),
+        () => onSubscribed.current(),
+      );
+    } catch {
+      // Supabase chưa cấu hình: không nghe được, hẹn giờ 130 s của lượt sẽ báo lỗi.
+      return;
+    }
+  }, [conversationId]);
 
   // Danh sách cuộc và cuộc trong `?c=` được tải một lần khi mở trang.
   useEffect(() => {
@@ -249,11 +303,17 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
       const stored = await conversation(id, signal);
       if (signal.aborted) return;
       const restored = restore(stored.messages, newId);
+      seen.current = new Set(stored.messages.flatMap((m) => (m.id === undefined ? [] : [m.id])));
+      dropAfter.current = null;
       setLines(restored.lines);
       setOffer(restored.offer);
       setPlan(restored.plan);
       setAsking(restored.asking);
       setActiveConversation(stored.id);
+      if (restored.failure) {
+        setFailure(describeTurnError(restored.failure));
+        retryLastTurn();
+      }
     } catch (e) {
       if (signal.aborted) return;
       const failed = describe(e);
@@ -266,36 +326,139 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     }
   }
 
+  /** Nút Thử lại gửi lại lượt cuối khi cuộc kết thúc bằng tin người dùng. */
+  function retryLastTurn() {
+    retry.current = () => {
+      const history = linesRef.current;
+      if (history.at(-1)?.role === 'user') void ask(history);
+    };
+  }
+
+  /** Một tin Agent (mục 4.7) vào chat như câu trả lời của lượt: câu hỏi, điểm đề xuất hoặc lỗi. */
+  function show(m: StoredMessage) {
+    if (m.id !== undefined) seen.current.add(m.id);
+    switch (m.kind) {
+      case 'question':
+      case 'candidates': {
+        const line: Line = { id: newId(), role: 'assistant', text: m.text };
+        setLines((prev) => [...prev, line]);
+        const limit = contextLimit.current;
+        if (m.contextTokens != null && limit !== null) {
+          setContext({ tokens: m.contextTokens, limit });
+        } else if (m.contextTokens === null) {
+          setContext(null);
+        }
+        if (m.kind === 'question') {
+          const { questions } = m.payload;
+          setAsking(questions.length > 0 ? { id: newId(), questions } : null);
+        } else {
+          setOffer({
+            id: newId(),
+            request: m.payload.request,
+            candidates: m.payload.candidates,
+            warnings: m.payload.warnings,
+          });
+          setPlan(null);
+        }
+        break;
+      }
+      case 'error':
+        setFailure(describeTurnError({ ...m.payload, text: m.text }));
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Một tin từ Realtime: kết thúc lượt đang chờ, hoặc là câu trả lời của một lượt trước đó. */
+  function receive(m: StoredMessage) {
+    if (m.role !== 'assistant' || m.id === undefined || seen.current.has(m.id)) return;
+    const waiting = pending.current;
+    if (waiting) {
+      if (replyFor([m], waiting.afterId)) waiting.settle(m);
+      return;
+    }
+    seen.current.add(m.id);
+    const dropped = dropAfter.current;
+    if (dropped !== null && m.id > dropped) {
+      dropAfter.current = null;
+      return;
+    }
+    show(m);
+    if (m.kind === 'error') retryLastTurn();
+    void loadHistory();
+  }
+
+  /** GET 4.7 một lần, bắt tin đã tới trước khi kênh sẵn sàng; lỗi thì chờ Realtime hay hẹn giờ. */
+  async function catchUp(waiting: Pending) {
+    try {
+      const stored = await conversation(waiting.conversationId);
+      const reply = replyFor(stored.messages, waiting.afterId);
+      if (reply && pending.current === waiting) waiting.settle(reply);
+    } catch {
+      // Không đọc được lần này: Realtime hoặc hẹn giờ 130 s kết thúc việc chờ.
+    }
+  }
+
+  /** Chờ tin Agent của lượt (mục 4.1, 4.8): từ Realtime hoặc GET 4.7, tối đa `REPLY_TIMEOUT_MS`. */
+  function waitForReply(
+    conversationId: string,
+    afterId: number,
+    signal: AbortSignal,
+  ): Promise<StoredMessage> {
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        if (pending.current === waiting) pending.current = null;
+      };
+      const waiting: Pending = {
+        conversationId,
+        afterId,
+        settle: (m) => {
+          done();
+          if (m.id !== undefined) seen.current.add(m.id);
+          resolve(m);
+        },
+      };
+      const onAbort = () => {
+        done();
+        // Dừng không huỷ lượt ở server: câu trả lời tới sau không chen vào chat đang xem.
+        dropAfter.current = afterId;
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        done();
+        dropAfter.current = afterId;
+        reject(new ReplyTimeout());
+      }, REPLY_TIMEOUT_MS);
+      signal.addEventListener('abort', onAbort);
+      pending.current = waiting;
+      void catchUp(waiting);
+    });
+  }
+
   async function ask(history: Line[]) {
     const signal = begin('suggest', () => void ask(history));
     try {
       // Hợp đồng nhận tối đa 20 tin; tin cuối luôn là của người dùng.
       const messages = history.slice(-AGENT_MESSAGES_MAX).map(({ role, text }) => ({ role, text }));
-      const reply = await suggest(messages, signal, {
+      const accepted = await suggest(messages, signal, {
         conversationId: conversationRef.current,
         answers: history.at(-1)?.answers,
       });
-      // Đã Dừng hoặc bấm Cuộc mới trong lúc câu trả lời về: không đưa vào cuộc trò chuyện.
       if (signal.aborted) return;
-      setLines([...history, { id: newId(), role: 'assistant', text: reply.text }]);
-      setContext(reply.context);
-      // `null`: lượt này không lưu được (mục 4.1); cuộc đang mở, nếu có, vẫn giữ.
-      if (reply.conversationId) {
-        if (reply.conversationId !== conversationRef.current)
-          setActiveConversation(reply.conversationId);
-        void loadHistory();
-      }
-      if (reply.kind === 'question') {
-        setAsking(reply.questions.length > 0 ? { id: newId(), questions: reply.questions } : null);
-      } else {
-        setOffer({
-          id: newId(),
-          request: reply.request,
-          candidates: reply.candidates,
-          warnings: reply.warnings,
-        });
-        setPlan(null);
-      }
+      contextLimit.current = accepted.contextLimit;
+      seen.current.add(accepted.messageId);
+      dropAfter.current = null;
+      if (accepted.conversationId !== conversationRef.current)
+        setActiveConversation(accepted.conversationId);
+      void loadHistory();
+      const reply = await waitForReply(accepted.conversationId, accepted.messageId, signal);
+      // Đã Dừng hoặc bấm Cuộc mới trong lúc chờ: không đưa vào cuộc trò chuyện.
+      if (signal.aborted) return;
+      show(reply);
+      void loadHistory();
     } catch (e) {
       if (!signal.aborted) setFailure(describe(e));
     } finally {
@@ -369,6 +532,8 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     controller.current?.abort();
     controller.current = null;
     retry.current = null;
+    seen.current = new Set();
+    dropAfter.current = null;
     setBusy(null);
     setStopShown(false);
     setLines([]);

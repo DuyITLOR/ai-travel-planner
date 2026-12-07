@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_PROBLEMS,
   AgentContext,
+  AgentMessageRow,
   AgentQuestion,
   AgentViolation,
   Candidate,
@@ -11,8 +12,9 @@ import {
   ConversationList,
   ScheduleReply,
   StoredMessage,
-  SuggestReply,
+  SuggestAccepted,
   TripRequest,
+  rowToStoredMessage,
 } from '../src';
 
 const contract = readFileSync(
@@ -31,6 +33,9 @@ const find = (pred: (e: Record<string, unknown>) => boolean) => {
 };
 
 const scheduleExample = () => find((e) => 'stops' in e && 'complete' in e);
+/** The agent messages of 4.1, shaped like 4.7 (not the snake_case Realtime row of 4.8). */
+const isReply = (e: Record<string, unknown>) =>
+  e.role === 'assistant' && 'kind' in e && !('conversation_id' in e);
 
 describe('agent contract (docs/contract/agent.md)', () => {
   it('every json example of the contract parses', () => {
@@ -45,12 +50,13 @@ describe('agent contract (docs/contract/agent.md)', () => {
     expect(AgentViolation.safeParse(find((e) => 'rule' in e)).success).toBe(true);
   });
 
-  it('both 200 shapes of section 4.1 parse as SuggestReply', () => {
-    const replies = examples.filter((e) => 'kind' in e);
-    expect(replies.map((r) => r.kind).sort()).toEqual(['candidates', 'question']);
+  it('the three agent messages of section 4.1 parse as StoredMessage, id and contextTokens kept', () => {
+    const replies = examples.filter(isReply);
+    expect(replies.map((r) => r.kind)).toEqual(['question', 'candidates', 'error']);
     for (const r of replies) {
-      const parsed = SuggestReply.safeParse(r);
+      const parsed = StoredMessage.safeParse(r);
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      expect(parsed.data).toEqual(r);
     }
   });
 
@@ -124,16 +130,19 @@ describe('agent questions (section 3 Question, 4.1 questions)', () => {
   it('the Question block and the question example of the contract parse', () => {
     const question = AgentQuestion.safeParse(questionExample());
     expect(question.success, JSON.stringify(question.error?.issues)).toBe(true);
-    const reply = SuggestReply.safeParse(replyExample());
+    const reply = StoredMessage.safeParse(replyExample());
     expect(reply.success, JSON.stringify(reply.error?.issues)).toBe(true);
-    expect(reply.data?.kind === 'question' && reply.data.questions.length).toBeGreaterThan(0);
+    expect(reply.data?.kind === 'question' && reply.data.payload.questions.length).toBeGreaterThan(
+      0,
+    );
   });
 
   it('rejects five questions, an option of 41 characters and seven options', () => {
     const q = questionExample();
-    const reply = { kind: 'question', text: 'x' };
-    expect(SuggestReply.safeParse({ ...reply, questions: [q, q, q, q] }).success).toBe(true);
-    expect(SuggestReply.safeParse({ ...reply, questions: [q, q, q, q, q] }).success).toBe(false);
+    const reply = { ...replyExample() };
+    const asking = (questions: unknown[]) => ({ ...reply, payload: { questions } });
+    expect(StoredMessage.safeParse(asking([q, q, q, q])).success).toBe(true);
+    expect(StoredMessage.safeParse(asking([q, q, q, q, q])).success).toBe(false);
     expect(AgentQuestion.safeParse({ ...q, options: ['a'.repeat(40)] }).success).toBe(true);
     expect(AgentQuestion.safeParse({ ...q, options: ['a'.repeat(41)] }).success).toBe(false);
     // An astral emoji is 2 UTF-16 units, as the api counts.
@@ -145,35 +154,16 @@ describe('agent questions (section 3 Question, 4.1 questions)', () => {
     expect(AgentQuestion.safeParse({ ...q, text: '' }).success).toBe(false);
     expect(AgentQuestion.safeParse({ ...q, text: 'a'.repeat(121) }).success).toBe(false);
   });
-
-  it('a question without questions (an older api) parses with questions: []', () => {
-    const parsed = SuggestReply.parse({ kind: 'question', text: 'Ngày nào?' });
-    expect(parsed).toEqual({
-      kind: 'question',
-      text: 'Ngày nào?',
-      questions: [],
-      context: null,
-      conversationId: null,
-    });
-  });
 });
 
-describe('agent context (section 4.1 context)', () => {
-  const replies = () => examples.filter((e) => 'kind' in e);
+describe('agent context (section 4.1 contextTokens and contextLimit)', () => {
+  const replies = () => examples.filter(isReply);
 
-  it('both 200 examples carry context and parse with it', () => {
+  it('the question and candidates examples carry contextTokens; the error none', () => {
     for (const r of replies()) {
-      const parsed = SuggestReply.parse(r);
-      expect(parsed.context).toEqual(r.context);
-      expect(parsed.context).not.toBeNull();
-    }
-  });
-
-  it('a reply with context: null keeps null; without context (an older api) it is null', () => {
-    for (const r of replies()) {
-      expect(SuggestReply.parse({ ...r, context: null }).context).toBeNull();
-      const older = Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'context'));
-      expect(SuggestReply.parse(older).context).toBeNull();
+      const parsed = StoredMessage.parse(r);
+      if (parsed.kind === 'error') expect(parsed.contextTokens).toBeNull();
+      else expect(parsed.contextTokens).toBeGreaterThan(0);
     }
   });
 
@@ -188,8 +178,10 @@ describe('agent context (section 4.1 context)', () => {
       { tokens: 10 },
     ]) {
       expect(AgentContext.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    for (const bad of [-1, 1.5, '3120', Number.MAX_SAFE_INTEGER + 2]) {
       for (const r of replies()) {
-        expect(SuggestReply.safeParse({ ...r, context: bad }).success).toBe(false);
+        expect(StoredMessage.safeParse({ ...r, contextTokens: bad }).success).toBe(false);
       }
     }
   });
@@ -201,36 +193,21 @@ describe('agent context (section 4.1 context)', () => {
 });
 
 describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
-  const replies = () => examples.filter((e) => 'kind' in e);
   const listExample = () => find((e) => 'conversations' in e);
   const conversationExample = () => find((e) => 'messages' in e && 'title' in e);
   const at = '2026-12-05T02:13:40.101Z';
 
-  it('both 200 examples of 4.1 carry a conversationId and keep it', () => {
-    for (const r of replies()) {
-      expect(typeof r.conversationId).toBe('string');
-      expect(SuggestReply.parse(r).conversationId).toBe(r.conversationId);
-    }
-  });
-
-  it('conversationId: null stays null; without it (an older api) it is null', () => {
-    for (const r of replies()) {
-      expect(SuggestReply.parse({ ...r, conversationId: null }).conversationId).toBeNull();
-      const older = Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'conversationId'));
-      expect(SuggestReply.parse(older).conversationId).toBeNull();
-    }
-  });
-
-  it('rejects a conversationId that is not a hyphenated uuid', () => {
+  it('the 202 of 4.1 rejects a conversationId that is not a hyphenated uuid', () => {
+    const accepted = find((e) => 'messageId' in e);
+    expect(SuggestAccepted.parse(accepted).conversationId).toBe(accepted.conversationId);
     for (const bad of [
       '5b1f8f0e2c6a4d7e9a430f6c2d1e8b77',
       '{5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77}',
       'nope',
       42,
+      null,
     ]) {
-      for (const r of replies()) {
-        expect(SuggestReply.safeParse({ ...r, conversationId: bad }).success).toBe(false);
-      }
+      expect(SuggestAccepted.safeParse({ ...accepted, conversationId: bad }).success).toBe(false);
     }
   });
 
@@ -244,7 +221,7 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
 
   it('reads each payload by its kind', () => {
     const schedule = scheduleExample();
-    const candidates = find((e) => e.kind === 'candidates');
+    const candidates = find((e) => e.kind === 'candidates').payload as Record<string, unknown>;
     const good = [
       { role: 'user', kind: 'text', text: 'Mai đi', payload: null, createdAt: at },
       {
@@ -313,5 +290,117 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     expect(
       ConversationList.safeParse({ conversations: [{ ...(one as object), id: 'x' }] }).success,
     ).toBe(false);
+  });
+});
+
+describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () => {
+  const ID = '5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77';
+  const at = '2026-12-07T07:45:00.123Z';
+  const acceptedExample = () => find((e) => 'messageId' in e);
+  const rowExample = () => find((e) => 'conversation_id' in e);
+
+  it('the 202 example of 4.1 parses', () => {
+    const parsed = SuggestAccepted.safeParse(acceptedExample());
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data).toEqual(acceptedExample());
+  });
+
+  it('rejects a 202 without a conversation, with a bad message id or a limit below 1', () => {
+    const ok = { conversationId: ID, messageId: 1042, contextLimit: 65536 };
+    expect(SuggestAccepted.safeParse({ ...ok, extra: 1 }).success).toBe(true);
+    for (const bad of [
+      { ...ok, conversationId: null },
+      { ...ok, conversationId: 'nope' },
+      { ...ok, messageId: 0 },
+      { ...ok, messageId: 1.5 },
+      { ...ok, messageId: '1042' },
+      { ...ok, messageId: Number.MAX_SAFE_INTEGER + 2 },
+      { ...ok, contextLimit: 0 },
+      { conversationId: ID, messageId: 1 },
+    ]) {
+      expect(SuggestAccepted.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('a stored message carries id and contextTokens; an error message its type and status', () => {
+    const reply = StoredMessage.parse({
+      id: 1043,
+      role: 'assistant',
+      kind: 'question',
+      text: 'Mấy người?',
+      payload: { questions: [] },
+      contextTokens: 3120,
+      createdAt: at,
+    });
+    expect(reply).toMatchObject({ id: 1043, contextTokens: 3120 });
+    const error = StoredMessage.parse({
+      id: 1044,
+      role: 'assistant',
+      kind: 'error',
+      text: 'Agent chưa trả lời được, bạn thử lại nhé.',
+      payload: { type: 'agent-failed', status: 502 },
+      contextTokens: null,
+      createdAt: at,
+    });
+    expect(error.kind === 'error' && error.payload).toEqual({ type: 'agent-failed', status: 502 });
+    for (const bad of [
+      { ...error, role: 'user' },
+      { ...error, payload: null },
+      { ...error, payload: { type: 'agent-failed' } },
+      { ...error, payload: { type: '', status: 502 } },
+      { ...error, id: 0 },
+      { ...error, id: 2.5 },
+      { ...reply, contextTokens: -1 },
+      { ...reply, contextTokens: 1.5 },
+    ]) {
+      expect(StoredMessage.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('the Realtime row of 4.8 becomes the 4.7 message it is', () => {
+    const row = rowExample();
+    const parsed = AgentMessageRow.safeParse(row);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(rowToStoredMessage(row)).toEqual({
+      id: 1043,
+      role: 'assistant',
+      kind: 'question',
+      text: 'Bạn đi mấy giờ?',
+      payload: { questions: [] },
+      contextTokens: 3120,
+      createdAt: '2026-12-07T07:45:00.123456+00:00',
+    });
+  });
+
+  it('accepts a Postgres timestamp with microseconds and an offset, and columns it does not know', () => {
+    for (const createdAt of [
+      '2026-12-07T07:45:00.123456+00:00',
+      '2026-12-07T14:45:00+07:00',
+      '2026-12-07T07:45:00Z',
+    ]) {
+      const ok = { ...rowExample(), created_at: createdAt, extra: true };
+      expect(rowToStoredMessage(ok)?.createdAt, createdAt).toBe(createdAt);
+    }
+  });
+
+  it('leaves out a row it cannot read instead of throwing', () => {
+    const row = rowExample();
+    for (const bad of [
+      null,
+      'x',
+      { ...row, id: '1043' },
+      { ...row, id: 1.5 },
+      { ...row, id: 0 },
+      { ...row, conversation_id: 'nope' },
+      { ...row, kind: 'weather' },
+      { ...row, role: 'system' },
+      { ...row, payload: null },
+      { ...row, context_tokens: -3 },
+      { ...row, created_at: 'yesterday' },
+      { ...row, text: '' },
+    ]) {
+      expect(() => rowToStoredMessage(bad)).not.toThrow();
+      expect(rowToStoredMessage(bad), JSON.stringify(bad)).toBeNull();
+    }
   });
 });
