@@ -23,8 +23,8 @@ Test: `apps/api/tests/agent_contract.rs` đọc bảng lỗi ở mục 2 của f
   `posts.md` mục 1. Không có chế độ khách: model tốn tiền và thời gian máy.
 - Body (chỉ hai endpoint `POST`): `Content-Type: application/json`, tối đa **128 KiB** (131072 byte), là một object. Lớn hơn
   `posts.md` vì 20 tin nhắn × 2000 ký tự tiếng Việt có thể tới khoảng 120 KB.
-- `/agent/schedule` có thể chạy tới **90 giây** (mục 4.4); client đặt timeout của mình lớn hơn mức đó.
-  `/agent/suggest` trả `202` ngay, câu trả lời tới sau qua Supabase Realtime (4.1, 4.8).
+- Hai endpoint `POST` lưu tin của người dùng rồi trả `202` ngay; câu trả lời của Agent tới sau qua
+  Supabase Realtime (4.1, 4.2, 4.8). Không request HTTP nào phải chờ Agent.
 - `message` của vi phạm, `text` và `warnings` viết bằng tiếng Việt, để web hiện thẳng cho người dùng.
 
 ## 2. Lỗi
@@ -58,12 +58,14 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
 5. Các trường theo mục 4.1 / 4.2, không thì `400 validation` liệt kê **mọi** trường sai.
 6. Chỉ `/agent/schedule`: mọi `placeIds` có trong database, không thì `400 validation` với pointer
    `/placeIds/<i>`. Database không dùng được thì `503 database-unavailable`.
-6b. Có `conversationId` thì đó phải là cuộc của người gọi, không thì `404 conversation-not-found`.
+6b. Có `conversationId` (luôn có ở 4.2) thì đó phải là cuộc của người gọi, không thì `404 conversation-not-found`.
    Database không dùng được thì `503 database-unavailable`. Bước này chạy trước model, để không tốn
    lượt model cho một cuộc không được phép.
 7. Model đã cấu hình, không thì `503 agent-unavailable`.
-8. Chỉ `/agent/schedule`: chạy Agent (mục 4.4). Lỗi lúc chạy: `503 agent-unavailable`,
-   `502 agent-failed` hoặc `503 database-unavailable` theo bảng.
+8. Chỉ `/agent/schedule`: tải menu và thời gian đi giữa các điểm của `placeIds`, không được thì
+   `503 database-unavailable`. Rồi lưu tin `selection` (4.7) vào cuộc; không lưu được thì
+   `503 database-unavailable` (hoặc `404 conversation-not-found` nếu cuộc vừa bị xoá) và model không
+   chạy. Lưu được thì trả `202`; Agent chạy ở nền, lỗi lúc chạy là một tin `error` (4.2, 4.7).
 8. Chỉ `/agent/suggest`: lưu tin cuối của `messages` (kèm `answers`) vào cuộc, tạo cuộc mới nếu không
    có `conversationId`. Không lưu được thì `503 database-unavailable` (hoặc `404
    conversation-not-found` nếu cuộc vừa bị xoá) và model không chạy. Lưu được thì trả `202`; Agent
@@ -363,18 +365,50 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
     "budgetPerPersonVnd": 500000,
     "interests": ["bảo tàng", "cà phê"]
   },
-  "placeIds": ["p001", "p091", "p126"]
+  "placeIds": ["p001", "p091", "p126"],
+  "pinnedIds": ["p091"],
+  "droppedIds": ["p047"],
+  "conversationId": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77"
 }
 ```
 
-| Trường     | Luật                                                                                |
-| ---------- | ----------------------------------------------------------------------------------- |
-| `request`  | một TripRequest (mục 3)                                                             |
-| `placeIds` | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1 |
-| `conversationId` | tuỳ chọn. Uuid dạng có gạch của một cuộc của người gọi. Có thì lịch được lưu vào cuộc đó thành một tin `schedule` (lỗi khi ghi chỉ ghi log, response vẫn là `200`); không có thì không lưu gì |
+| Trường           | Luật                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `request`        | một TripRequest (mục 3)                                                             |
+| `placeIds`       | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1, theo thứ tự hiện trên thẻ |
+| `pinnedIds`      | tuỳ chọn, mặc định `[]`. Mảng 0–12 id, không trùng, mỗi id phải có trong `placeIds`: các điểm người dùng ghim. Chỉ để lưu và hiện lại; chưa có nghĩa "bắt buộc có trong lịch" |
+| `droppedIds`     | tuỳ chọn, mặc định `[]`. Mảng 0–12 id dạng `p` + 3 chữ số, không trùng, không id nào có trong `placeIds`: các điểm người dùng bỏ. Chỉ để lưu và hiện lại; không tra database (bước 6 chỉ tra `placeIds`) |
+| `conversationId` | **bắt buộc**. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6), thường là cuộc có tin `candidates` vừa hiện |
 
-`200` là một ScheduleReply (mục 3). Agent chỉ được xếp các điểm trong `placeIds`, không nhất thiết
-dùng hết. Response không có `conversationId`: client đã biết cuộc của mình.
+**Lưu tin rồi trả `202`.** Server tải menu và thời gian đi, rồi lưu một tin `selection` (4.7) vào
+cuộc **trước** khi chạy Agent, như 4.1. Không lưu được thì trả lỗi như mục 2 (bước 8) và model không
+chạy.
+
+`202` giống hệt 4.1: `{ "conversationId", "messageId", "contextLimit" }`, `messageId` là `id` của tin
+`selection` vừa lưu.
+
+**Câu trả lời của Agent.** Agent chạy ở nền với giới hạn của 4.4, cộng mốc tổng **120 giây** cho cả
+lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` có `id > messageId`, nhận qua 4.8 hoặc
+4.7, là một trong hai dạng:
+
+```json
+{
+  "id": 1051,
+  "role": "assistant",
+  "kind": "schedule",
+  "text": "Lịch 3 điểm, mỗi người khoảng 166.000đ.",
+  "payload": { "text": "Lịch 3 điểm, mỗi người khoảng 166.000đ.", "stops": ["…"], "cost": { "…": "…" }, "violations": [], "complete": true, "warnings": [] },
+  "contextTokens": null,
+  "createdAt": "2026-12-05T02:16:40.002Z"
+}
+```
+
+- `schedule`: `payload` là một ScheduleReply đầy đủ (mục 3; ví dụ trên lược `stops` và `cost`), `text`
+  là `text` của nó. Agent chỉ được xếp các điểm trong `placeIds`, không nhất thiết dùng hết.
+  `complete` false vẫn là tin `schedule`, không phải `error`.
+- `error`: như 4.1 (`payload.type` là `agent-failed`, `agent-unavailable`, `database-unavailable`
+  hoặc `internal`; quá 120 giây là `agent-failed`).
+- Server khởi động lại giữa lượt, client chờ quá 130 giây, gửi tiếp khi lượt chưa xong: như 4.1.
 
 ### 4.3 Câu trả lời và việc client làm
 
@@ -382,33 +416,38 @@ dùng hết. Response không có `conversationId`: client đã biết cuộc c�
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
 | tin Agent `question` (4.1)           | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
 | tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
-| `200` ScheduleReply, `complete` true | không                        | hiện lịch và chi tiêu                                                 |
-| `200` ScheduleReply, `complete` false| người dùng quyết định        | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
+| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu                                                 |
+| tin Agent `schedule` (4.2), `complete` false| người dùng quyết định | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
 | `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
 | `400`, `405`, `413`, `415`           | không                        | lỗi của client; hiện `detail`                                         |
 | `502 agent-failed`                   | có, khi người dùng bấm lại   | "Agent chưa trả lời được, thử lại"                                    |
 | `503 agent-unavailable`              | sau ít phút                  | "Agent đang tạm nghỉ"                                                 |
 | `503 database-unavailable`, `500`    | có, giãn cách 1 s, 2 s, 4 s  | báo thử lại sau                                                       |
 | `404 conversation-not-found`         | không                        | cuộc đã mất hoặc không phải của người dùng: mở cuộc mới               |
-| `202` của 4.1                        | không                        | mở/giữ cuộc `conversationId`, chờ tin Agent theo 4.8; "Dừng" chỉ ngừng chờ, không huỷ lượt ở server |
-| tin Agent `error` (4.1)              | theo `payload.type`          | xử như problem cùng `type`/`status` ở các dòng trên (vd `agent-failed`: "Agent chưa trả lời được, thử lại") |
+| `202` của 4.1 hoặc 4.2               | không                        | mở/giữ cuộc `conversationId`, chờ tin Agent theo 4.8; "Dừng" chỉ ngừng chờ, không huỷ lượt ở server |
+| tin Agent `error` (4.1, 4.2)         | theo `payload.type`          | xử như problem cùng `type`/`status` ở các dòng trên (vd `agent-failed`: "Agent chưa trả lời được, thử lại") |
+
+Thử lại sau một tin `error`: nếu tin người dùng ngay trước nó là `selection` thì gửi lại 4.2 với
+`placeIds`, `pinnedIds`, `droppedIds` của tin đó và `request` của tin `candidates` gần nhất trước nó;
+còn lại thì gửi lại 4.1. Tin `selection` không bao giờ nằm trong `messages` của 4.1: nó là thao tác
+trên thẻ, không phải lời nói với model.
 
 Hai endpoint `POST` chỉ **thêm** tin vào lịch sử chat, không đổi dữ liệu nào khác, nên không cần
 `Idempotency-Key`: gọi lại thì lịch sử có thêm một lượt nữa. Hai lần gọi giống nhau có thể ra hai kết
-quả khác nhau vì model không tất định. Với 4.2, việc lưu không bao giờ làm một câu trả lời `200` thành lỗi; với 4.1, tin người dùng phải lưu được trước khi có `202`.
+quả khác nhau vì model không tất định. Với cả hai, tin người dùng phải lưu được trước khi có `202`.
 
 ### 4.4 Vòng Agent và giới hạn
 
 - Tool model được gọi trong version 1: `search_places` (lọc theo loại, quận, mức giá, đang mở lúc nào),
   `get_menu` (món và giá của một điểm), `get_travel_time` (phút xe máy giữa hai điểm), `compute_cost`
   và `validate_plan` (code thuần, mục 4.5). `get_profile` và `get_weather` của proposal chưa có.
-- Mỗi request của 4.2, mỗi lượt chạy nền của 4.1: tối đa **12 lần gọi tool** và **90 giây**. `/agent/schedule` tự sửa tối đa **2 vòng**
-  khi `validate_plan` còn vi phạm.
-- Chạm giới hạn mà đã có bản lịch: `200` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi giới hạn đã
-  chạm. Chưa có bản nào: `502 agent-failed`.
+- Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
+  của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
+- Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi
+  giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
 - Trả lời sai định dạng được nhắc lại 1 lần, kể cả ở lượt cuối sau khi hết lượt gọi tool; sai lần nữa
-  thì `502 agent-failed` (mục 2); ở 4.1 là tin `error` với `agent-failed`.
+  thì tin `error` với `agent-failed` (mục 2).
 
 **Bước lập kế hoạch** (chỉ `/agent/suggest`, có thể tắt ở server; câu trả lời và lỗi không đổi):
 
@@ -483,7 +522,8 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 }
 ```
 
-- `messages` theo thứ tự đã gửi. `text` là đúng chữ đã gửi cho model (với `answers` là chuỗi của 4.3).
+- `messages` theo thứ tự đã gửi. `text` là đúng chữ đã gửi cho model (với `answers` là chuỗi của 4.3;
+  `selection` không gửi cho model, `text` của nó theo mẫu ở dưới).
   Tin Agent có `text` rỗng được lưu là "Agent đã trả lời.".
 - Mỗi tin có `id`: số nguyên dương, tin gửi sau có `id` lớn hơn (không liền nhau, dùng chung cho mọi
   cuộc). Và `contextTokens`: số nguyên ≥ 0 như `context.tokens` của 4.1 ở lượt tạo ra tin Agent đó,
@@ -495,10 +535,33 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | ----------- | ------------ | -------------------------------------------------------------- |
 | `user`      | `text`       | `null`                                                         |
 | `user`      | `answers`    | mảng `{ "question", "answer" }` như `answers` của 4.1          |
+| `user`      | `selection`  | `{ "placeIds", "pinnedIds", "droppedIds" }` của request 4.2 (hai mảng sau là `[]` khi request không gửi) |
 | `assistant` | `question`   | `{ "questions": [...] }`: các Question (mục 3) của câu trả lời |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings" }` của câu trả lời 4.1  |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3)                                      |
-| `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 gặp. `text` là một câu tiếng Việt cho người dùng |
+| `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp. `text` là một câu tiếng Việt cho người dùng |
+
+- `text` của `selection` do server viết theo mẫu cố định, để client cũng dựng được đúng chữ đó:
+  `Xếp lịch với <n> điểm: <tên>, <tên>.` với `<n>` là số phần tử của `placeIds` và tên lấy từ database
+  theo thứ tự `placeIds`, cách nhau `, `, mỗi tên cắt còn 60 ký tự. Quá 5 điểm thì chỉ ghi 5 tên đầu
+  rồi ` và <n − 5> điểm khác` trước dấu chấm. Sau đó ` Ghim <k> điểm.` nếu `pinnedIds` có `k ≥ 1` phần tử, và
+  ` Bỏ <m> điểm.` nếu `droppedIds` có `m ≥ 1` phần tử. Ví dụ:
+
+```json
+{
+  "id": 1050,
+  "role": "user",
+  "kind": "selection",
+  "text": "Xếp lịch với 7 điểm: Bảo tàng Chứng tích Chiến tranh, Bánh mì Huỳnh Hoa, Cà phê Vợt Cheo Leo, Bảo tàng Lực lượng Vũ trang miền Đông Nam Bộ, Bảo tàng Lịch sử Thành phố Hồ Chí Minh và 2 điểm khác. Ghim 1 điểm. Bỏ 3 điểm.",
+  "payload": {
+    "placeIds": ["p001", "p091", "p126", "p010", "p002", "p145", "p150"],
+    "pinnedIds": ["p091"],
+    "droppedIds": ["p047", "p060", "p071"]
+  },
+  "contextTokens": null,
+  "createdAt": "2026-12-05T02:16:01.440Z"
+}
+```
 
 - `kind` có thể thêm giá trị mới trong version 1; client bỏ qua tin có `kind` lạ.
 - Cuộc dài nhất vài chục tin nên không phân trang.
@@ -528,6 +591,8 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 
 - `created_at` theo định dạng của Postgres: có thể có micro giây và offset `+00:00` thay cho `Z`.
   Cột lạ thì bỏ qua; dòng sai hình thì bỏ, không làm hỏng cả cuộc trò chuyện.
+- Áp dụng như nhau cho `202` của 4.1 và 4.2: `messageId` là tin người dùng (`text`, `answers` hoặc
+  `selection`) vừa lưu.
 - Thứ tự client làm sau `202`: subscribe cuộc đó, đợi `SUBSCRIBED`, rồi gọi 4.7 để bắt tin có thể đã
   tới trước khi kênh sẵn sàng. Tin đến từ các nguồn được khử trùng bằng `id`. Tin Agent đầu tiên có
   `id > messageId` kết thúc lượt. Kết nối lại sau khi mất mạng thì gọi 4.7 lần nữa.
@@ -554,3 +619,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 04 Dec 2026 | Thêm: `context` (tokens, limit) trong cả hai dạng của 4.1 (không breaking).     |
 | 05 Dec 2026 | Thêm: lịch sử chat. `conversationId`, `answers` trong request 4.1; `conversationId` trong response 4.1 và request 4.2; bước 6b; 4.6, 4.7; `conversation-not-found` (không breaking). |
 | 07 Dec 2026 | **Breaking, trước khi phát hành** (chưa có client): `POST /agent/suggest` lưu tin rồi trả `202` `{ conversationId, messageId, contextLimit }`, Agent chạy nền, câu trả lời là một tin của 4.7 (4.1) nhận qua Supabase Realtime (4.8). Thêm `id`, `contextTokens`, `kind` `error` trong 4.7. Không có `/v2`. |
+| 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
