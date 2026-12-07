@@ -28,3 +28,7 @@ docs/plans/
 
 # Ảnh địa điểm là tài nguyên riêng của team, không đưa lên repo
 data/images/
+# Dữ liệu thô và script tạo bộ dữ liệu: repo chỉ giữ kết quả cuối
+data/raw/
+data/scripts/
+__pycache__/
