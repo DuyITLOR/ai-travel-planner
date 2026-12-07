@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { MAX_SAFE, Vnd } from './plan';
 
 /**
- * Shapes of `POST /agent/suggest` and `POST /agent/schedule` — docs/contract/agent.md.
+ * Shapes of `POST /agent/suggest` (its `202`), `POST /agent/schedule`, the chat history of
+ * `GET /agent/conversations` and the Realtime rows of `agent_messages` — docs/contract/agent.md.
  * Matches the views in apps/api/src/agent/model.rs; `packages/shared/test/agent.test.ts`
  * checks this file against the contract.
  */
@@ -73,8 +74,8 @@ export const AgentQuestion = z
 export type AgentQuestion = z.infer<typeof AgentQuestion>;
 
 /**
- * Section 4.1 `context`: the largest context a model call of the request used, and the model's
- * window as the api is configured (`LLM_GATEWAY_CONTEXT_TOKENS`). `tokens` may exceed `limit`.
+ * What the web's context meter shows: `contextTokens` of the latest agent message (section 4.1,
+ * 4.7) against the `contextLimit` of the `202`. `tokens` may exceed `limit`.
  */
 export const AgentContext = z
   .object({
@@ -84,33 +85,24 @@ export const AgentContext = z
   .passthrough();
 export type AgentContext = z.infer<typeof AgentContext>;
 
-/** `null` when no model call reported usage; `default`: an api deployed before the field parses. */
-const SuggestContext = AgentContext.nullable().default(null);
+/** Section 4.1, 4.7: a conversation id is a hyphenated uuid. */
+export const ConversationId = z.string().uuid();
 
-export const SuggestQuestion = z
+/** Section 4.1, 4.7: a message id, positive and larger for a later message. */
+const MessageId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+/** Section 4.1, 4.7 `contextTokens`: the largest context a model call of the turn used. */
+const ContextTokens = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** Section 4.1: the `202` of `POST /agent/suggest`; the reply arrives later (4.8). */
+export const SuggestAccepted = z
   .object({
-    kind: z.literal('question'),
-    text: z.string(),
-    // `default`: an api deployed before this field still parses (Vercel and Render deploy apart).
-    questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX).default([]),
-    context: SuggestContext,
+    conversationId: ConversationId,
+    /** The `id` of the user's message just saved: the reply is the first agent message after it. */
+    messageId: MessageId,
+    contextLimit: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   })
   .passthrough();
-
-export const SuggestCandidates = z
-  .object({
-    kind: z.literal('candidates'),
-    text: z.string(),
-    request: TripRequest,
-    candidates: z.array(Candidate).min(1).max(12),
-    warnings: z.array(z.string()),
-    context: SuggestContext,
-  })
-  .passthrough();
-
-/** Section 4.1: a question, or candidates to drop and pin. */
-export const SuggestReply = z.discriminatedUnion('kind', [SuggestQuestion, SuggestCandidates]);
-export type SuggestReply = z.infer<typeof SuggestReply>;
+export type SuggestAccepted = z.infer<typeof SuggestAccepted>;
 
 export const AgentItem = z
   .object({
@@ -171,6 +163,169 @@ export const ScheduleReply = z
   });
 export type ScheduleReply = z.infer<typeof ScheduleReply>;
 
+/** Section 4.1 `answers`. Same limit as `ANSWERS_MAX` in apps/api/src/agent/model.rs. */
+export const AGENT_ANSWERS_MAX = 4;
+
+/** Section 4.1 `answers[]`: one question of the form and what the user answered. */
+export const AgentAnswer = z
+  .object({
+    question: z.string().min(1).max(AGENT_MESSAGE_MAX),
+    answer: z.string().min(1).max(AGENT_MESSAGE_MAX),
+  })
+  .passthrough();
+export type AgentAnswer = z.infer<typeof AgentAnswer>;
+
+/** Section 4.6: one conversation in the list. `updatedAt` is UTC (RFC 3339). */
+export const ConversationSummary = z
+  .object({
+    id: ConversationId,
+    title: z.string().min(1),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .passthrough();
+export type ConversationSummary = z.infer<typeof ConversationSummary>;
+
+/** Section 4.6. Same limit as `LIST_MAX` in apps/api/src/agent/conversations.rs. */
+export const AGENT_CONVERSATIONS_MAX = 50;
+
+export const ConversationList = z
+  .object({
+    conversations: z.array(ConversationSummary).max(AGENT_CONVERSATIONS_MAX),
+  })
+  .passthrough();
+export type ConversationList = z.infer<typeof ConversationList>;
+
+const storedMessage = <R extends 'user' | 'assistant', K extends string, P extends z.ZodTypeAny>(
+  role: R,
+  kind: K,
+  payload: P,
+) =>
+  z
+    .object({
+      /**
+       * `optional`, unlike the contract: the 4.7 example leaves it out, and an api deployed before
+       * the field still parses (Vercel and Render deploy apart). A message without it is never
+       * taken as the reply of a 4.1 turn.
+       */
+      id: MessageId.optional(),
+      role: z.literal(role),
+      kind: z.literal(kind),
+      text: z.string().min(1),
+      payload,
+      /** `null` for a user message, a schedule, an error, or without usage; absent on an older api. */
+      contextTokens: ContextTokens.nullable().optional(),
+      createdAt: z.string().datetime({ offset: true }),
+    })
+    .passthrough();
+
+/** The `kind` values of the section 4.7 table. */
+export const STORED_MESSAGE_KINDS = [
+  'text',
+  'answers',
+  'question',
+  'candidates',
+  'schedule',
+  'error',
+] as const;
+
+/** Section 4.7: one stored message, its `payload` read according to its `kind`. */
+export const StoredMessage = z.discriminatedUnion('kind', [
+  storedMessage('user', 'text', z.null()),
+  storedMessage('user', 'answers', z.array(AgentAnswer).min(1).max(AGENT_ANSWERS_MAX)),
+  storedMessage(
+    'assistant',
+    'question',
+    z.object({ questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX) }).passthrough(),
+  ),
+  storedMessage(
+    'assistant',
+    'candidates',
+    z
+      .object({
+        request: TripRequest,
+        candidates: z.array(Candidate).min(1).max(12),
+        warnings: z.array(z.string()),
+      })
+      .passthrough(),
+  ),
+  storedMessage('assistant', 'schedule', ScheduleReply),
+  /** Section 4.1: the background turn gave no answer; handled like a problem of this type. */
+  storedMessage(
+    'assistant',
+    'error',
+    z
+      .object({
+        /** Open set, like problem types: a slug of section 2. */
+        type: z.string().min(1),
+        status: z.number().int().min(100).max(599),
+      })
+      .passthrough(),
+  ),
+]);
+export type StoredMessage = z.infer<typeof StoredMessage>;
+
+/**
+ * Section 4.7: a message with a `kind` this client does not know is left out, rather than
+ * failing the whole conversation. A known kind must still match its payload.
+ */
+const UnknownStoredMessage = z
+  .object({
+    kind: z.string().refine((k) => !(STORED_MESSAGE_KINDS as readonly string[]).includes(k), {
+      message: 'a known kind must match its payload',
+    }),
+  })
+  .passthrough()
+  .transform(() => null);
+
+/** Section 4.7: one conversation with its messages in the order they were sent. */
+export const Conversation = z
+  .object({
+    id: ConversationId,
+    title: z.string().min(1),
+    messages: z
+      .array(z.union([StoredMessage, UnknownStoredMessage]))
+      .transform((list) => list.filter((m): m is StoredMessage => m !== null)),
+  })
+  .passthrough();
+export type Conversation = z.infer<typeof Conversation>;
+
+/**
+ * Section 4.8: one `agent_messages` row as Supabase Realtime delivers it (`payload.new`), column
+ * names in snake_case. `created_at` is Postgres's form: microseconds and `+00:00` are fine.
+ */
+export const AgentMessageRow = z
+  .object({
+    id: MessageId,
+    conversation_id: ConversationId,
+    role: z.enum(['user', 'assistant']),
+    kind: z.string(),
+    text: z.string(),
+    payload: z.unknown(),
+    context_tokens: ContextTokens.nullable(),
+    created_at: z.string().datetime({ offset: true }),
+  })
+  .passthrough();
+export type AgentMessageRow = z.infer<typeof AgentMessageRow>;
+
+/**
+ * A Realtime row as the section 4.7 message it is, or `null` when it does not have that shape
+ * or its `kind` is one this client does not know: a bad row is left out, never thrown.
+ */
+export function rowToStoredMessage(value: unknown): StoredMessage | null {
+  const row = AgentMessageRow.safeParse(value);
+  if (!row.success) return null;
+  const message = StoredMessage.safeParse({
+    id: row.data.id,
+    role: row.data.role,
+    kind: row.data.kind,
+    text: row.data.text,
+    payload: row.data.payload,
+    contextTokens: row.data.context_tokens,
+    createdAt: row.data.created_at,
+  });
+  return message.success ? message.data : null;
+}
+
 /** Section 2 of the contract: every problem type, its status, title and extra member. */
 export const AGENT_PROBLEMS = {
   'invalid-json': { status: 400, title: 'Malformed JSON' },
@@ -183,5 +338,6 @@ export const AGENT_PROBLEMS = {
   'agent-failed': { status: 502, title: 'The planning agent gave no usable answer' },
   'agent-unavailable': { status: 503, title: 'The planning agent is unavailable' },
   'database-unavailable': { status: 503, title: 'Database unavailable' },
+  'conversation-not-found': { status: 404, title: 'Conversation not found' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
 export type AgentProblemSlug = keyof typeof AGENT_PROBLEMS;

@@ -38,6 +38,7 @@ pub enum ProblemType {
     DatabaseUnavailable,
     AgentFailed,
     AgentUnavailable,
+    ConversationNotFound,
 }
 
 impl ProblemType {
@@ -77,7 +78,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/agent.md`.
-    pub const AGENT: [ProblemType; 10] = [
+    pub const AGENT: [ProblemType; 11] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -88,6 +89,7 @@ impl ProblemType {
         Self::AgentFailed,
         Self::AgentUnavailable,
         Self::DatabaseUnavailable,
+        Self::ConversationNotFound,
     ];
 
     /// The problems of `docs/contract/travel-profile.md`.
@@ -127,6 +129,7 @@ impl ProblemType {
             Self::DatabaseUnavailable => "database-unavailable",
             Self::AgentFailed => "agent-failed",
             Self::AgentUnavailable => "agent-unavailable",
+            Self::ConversationNotFound => "conversation-not-found",
         }
     }
 
@@ -143,7 +146,8 @@ impl ProblemType {
             Self::PlanNotFound
             | Self::PostNotFound
             | Self::CommentNotFound
-            | Self::ProfileNotFound => StatusCode::NOT_FOUND,
+            | Self::ProfileNotFound
+            | Self::ConversationNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict => StatusCode::CONFLICT,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -179,6 +183,7 @@ impl ProblemType {
             Self::DatabaseUnavailable => "Database unavailable",
             Self::AgentFailed => "The planning agent gave no usable answer",
             Self::AgentUnavailable => "The planning agent is unavailable",
+            Self::ConversationNotFound => "Conversation not found",
         }
     }
 

@@ -11,6 +11,8 @@ use axum::{
 
 use crate::AppState;
 
+pub(crate) use agent::TURN_TIMEOUT;
+
 /// Gắn route của từng tính năng tại đây (places, itineraries, groups, ...).
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -73,5 +75,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/agent/schedule",
             post(agent::schedule).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/agent/conversations",
+            get(agent::conversations).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/agent/conversations/{id}",
+            get(agent::conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
 }

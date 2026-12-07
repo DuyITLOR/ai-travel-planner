@@ -1,12 +1,15 @@
-//! Shapes of docs/contract/agent.md section 3 and the request rules of sections 4.1 and 4.2.
+//! Shapes of docs/contract/agent.md section 3, the request rules of sections 4.1 and 4.2, and
+//! the views of sections 4.1 (`202`), 4.6 and 4.7.
 //! The Zod mirror is `packages/shared/src/agent.ts`.
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
+use super::conversations::{Conversation, ConversationSummary, MessageKind, Role, StoredMessage};
 use crate::plans::validator::MAX_VND;
 
 /// Section 3: `people` is 1 to 20.
@@ -17,6 +20,8 @@ pub const INTEREST_LEN_MAX: usize = 40;
 /// Section 4.1: 1 to 20 messages of 1 to 2000 characters.
 pub const MESSAGES_MAX: usize = 20;
 pub const MESSAGE_LEN_MAX: usize = 2000;
+/// Section 4.1 `answers`: 1 to 4 pairs, each string 1 to 2000 characters.
+pub const ANSWERS_MAX: usize = 4;
 /// Section 4.2: 1 to 12 place ids.
 pub const PLACE_IDS_MAX: usize = 12;
 /// Section 3: at most 12 candidates, a reason of at most 300 characters (UTF-16 code units).
@@ -280,14 +285,105 @@ pub struct ChatLine {
     pub text: String,
 }
 
+/// One `{ question, answer }` of section 4.1 `answers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnswerPair {
+    pub question: String,
+    pub answer: String,
+}
+
+/// Section 4.1 body, after its rules passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestBody {
+    pub lines: Vec<ChatLine>,
+    pub conversation_id: Option<Uuid>,
+    pub answers: Option<Vec<AnswerPair>>,
+}
+
+/// Section 4.2 body, after its rules passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleBody {
+    pub request: TripRequest,
+    pub place_ids: Vec<String>,
+    pub conversation_id: Option<Uuid>,
+}
+
+/// A conversation id: the hyphenated 36-character uuid form only (contract sections 4.1, 4.7).
+/// `Uuid::parse_str` alone also takes braces, `urn:uuid:` and the simple form.
+pub fn parse_conversation_id(s: &str) -> Option<Uuid> {
+    if s.len() != 36 {
+        return None;
+    }
+    Uuid::parse_str(s).ok()
+}
+
+/// The optional `conversationId` of sections 4.1 and 4.2; `null` counts as absent.
+fn conversation_id_field(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<Uuid> {
+    match obj.get("conversationId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v.as_str().and_then(parse_conversation_id);
+            if id.is_none() {
+                errors.push(field_error(
+                    "/conversationId",
+                    "must be a conversation id, a hyphenated uuid",
+                ));
+            }
+            id
+        }
+    }
+}
+
+fn answer_text(pair: &Value, name: &str, i: usize, errors: &mut Vec<Value>) -> Option<String> {
+    match pair.get(name).and_then(Value::as_str) {
+        Some(t) if (1..=MESSAGE_LEN_MAX).contains(&t.chars().count()) => Some(t.to_string()),
+        _ => {
+            errors.push(field_error(
+                &format!("/answers/{i}/{name}"),
+                "must be a string of 1 to 2000 characters",
+            ));
+            None
+        }
+    }
+}
+
+/// The optional `answers` of section 4.1; `null` counts as absent.
+fn answers_field(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<Vec<AnswerPair>> {
+    match obj.get("answers") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(list)) if (1..=ANSWERS_MAX).contains(&list.len()) => {
+            let mut out = Vec::with_capacity(list.len());
+            for (i, pair) in list.iter().enumerate() {
+                let question = answer_text(pair, "question", i, errors);
+                let answer = answer_text(pair, "answer", i, errors);
+                if let (Some(question), Some(answer)) = (question, answer) {
+                    out.push(AnswerPair { question, answer });
+                }
+            }
+            Some(out)
+        }
+        Some(_) => {
+            errors.push(field_error(
+                "/answers",
+                "must be an array of 1 to 4 { question, answer } pairs",
+            ));
+            None
+        }
+    }
+}
+
 /// Section 4.1 body.
-pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<Vec<ChatLine>, Vec<Value>> {
+pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<SuggestBody, Vec<Value>> {
     let mut errors = Vec::new();
+    let conversation_id = conversation_id_field(obj, &mut errors);
+    let answers = answers_field(obj, &mut errors);
     let Some(list) = obj.get("messages").and_then(Value::as_array) else {
-        return Err(vec![field_error("/messages", "must be an array")]);
+        errors.push(field_error("/messages", "must be an array"));
+        return Err(errors);
     };
     if list.is_empty() || list.len() > MESSAGES_MAX {
-        return Err(vec![field_error("/messages", "must have 1 to 20 messages")]);
+        errors.push(field_error("/messages", "must have 1 to 20 messages"));
+        return Err(errors);
     }
     let mut lines = Vec::with_capacity(list.len());
     for (i, m) in list.iter().enumerate() {
@@ -332,7 +428,11 @@ pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<Vec<ChatLine>, Vec
         ));
     }
     if errors.is_empty() {
-        Ok(lines)
+        Ok(SuggestBody {
+            lines,
+            conversation_id,
+            answers,
+        })
     } else {
         Err(errors)
     }
@@ -345,9 +445,7 @@ pub fn is_place_id(s: &str) -> bool {
 }
 
 /// Section 4.2 body.
-pub fn parse_schedule_body(
-    obj: &Map<String, Value>,
-) -> Result<(TripRequest, Vec<String>), Vec<Value>> {
+pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec<Value>> {
     let mut errors = Vec::new();
     let request = parse_trip_request(obj.get("request"), "/request")
         .map_err(|e| errors.extend(e))
@@ -379,8 +477,14 @@ pub fn parse_schedule_body(
         )),
     }
 
+    let conversation_id = conversation_id_field(obj, &mut errors);
+
     match request {
-        Some(r) if errors.is_empty() => Ok((r, ids)),
+        Some(request) if errors.is_empty() => Ok(ScheduleBody {
+            request,
+            place_ids: ids,
+            conversation_id,
+        }),
         _ => Err(errors),
     }
 }
@@ -547,36 +651,27 @@ pub enum SuggestReply {
     },
 }
 
-/// Section 4.1 `context`: the largest context a model call of the request used, and the
-/// model's window as the server is configured (`LLM_GATEWAY_CONTEXT_TOKENS`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextView {
-    pub tokens: u64,
-    pub limit: u64,
-}
-
 /// 2^53 − 1: the largest integer a JavaScript client reads exactly.
 pub const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
 
-impl ContextView {
-    /// `None` when no model call reported usage. Both numbers are kept within what the web
-    /// reads exactly; `limit` is at least 1.
-    pub fn new(tokens: Option<u64>, limit: u64) -> Option<Self> {
-        tokens.map(|tokens| Self {
-            tokens: tokens.min(MAX_SAFE_INT),
-            limit: limit.clamp(1, MAX_SAFE_INT),
-        })
-    }
+/// The `202` of section 4.1: the turn's conversation, the id of the user's message just saved,
+/// and the model's context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestAcceptedView {
+    pub conversation_id: Uuid,
+    pub message_id: i64,
+    pub context_limit: u64,
 }
 
-/// The `200` of section 4.1: a `SuggestReply` with `context` beside `kind`, always present
-/// (`null` when no model call reported usage).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SuggestResponse {
-    #[serde(flatten)]
-    pub reply: SuggestReply,
-    pub context: Option<ContextView>,
+impl SuggestAcceptedView {
+    pub fn new(conversation_id: Uuid, message_id: i64, context_limit: u64) -> Self {
+        Self {
+            conversation_id,
+            message_id,
+            context_limit: context_limit.clamp(1, MAX_SAFE_INT),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -632,4 +727,84 @@ pub struct ScheduleReply {
     pub violations: Vec<Violation>,
     pub complete: bool,
     pub warnings: Vec<String>,
+}
+
+// ---------- chat history views (sections 4.6, 4.7) ----------
+
+/// UTC with milliseconds, as sections 4.6 and 4.7 write timestamps.
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationSummaryView {
+    pub id: Uuid,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// The `200` of section 4.6.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConversationListView {
+    pub conversations: Vec<ConversationSummaryView>,
+}
+
+impl ConversationListView {
+    pub fn new(list: &[ConversationSummary]) -> Self {
+        Self {
+            conversations: list
+                .iter()
+                .map(|c| ConversationSummaryView {
+                    id: c.id,
+                    title: c.title.clone(),
+                    updated_at: timestamp(c.updated_at),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageView {
+    pub id: i64,
+    pub role: Role,
+    pub kind: MessageKind,
+    pub text: String,
+    pub payload: Option<Value>,
+    pub context_tokens: Option<u32>,
+    pub created_at: String,
+}
+
+impl MessageView {
+    fn new(m: &StoredMessage) -> Self {
+        Self {
+            id: m.id,
+            role: m.role,
+            kind: m.kind,
+            text: m.text.clone(),
+            payload: m.payload.clone(),
+            context_tokens: m.context_tokens,
+            created_at: timestamp(m.created_at),
+        }
+    }
+}
+
+/// The `200` of section 4.7.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConversationView {
+    pub id: Uuid,
+    pub title: String,
+    pub messages: Vec<MessageView>,
+}
+
+impl ConversationView {
+    pub fn new(c: &Conversation) -> Self {
+        Self {
+            id: c.id,
+            title: c.title.clone(),
+            messages: c.messages.iter().map(MessageView::new).collect(),
+        }
+    }
 }

@@ -29,6 +29,12 @@ const request = {
   interests: ['bảo tàng'],
 };
 
+const accepted = {
+  conversationId: '5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77',
+  messageId: 1042,
+  contextLimit: 65536,
+};
+
 const reply = {
   text: 'Lịch 1 điểm, mỗi người khoảng 60.000đ.',
   stops: [
@@ -49,18 +55,15 @@ const reply = {
 };
 
 describe('agent api client', () => {
-  it('suggest: POST with the session token, a JSON body and the abort signal', async () => {
-    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'Ngày nào?' }));
+  it('suggest: POST /agent/suggest with the token, the body and the signal, parses the 202', async () => {
+    fetchMock.mockResolvedValue(json(accepted, 202));
     const controller = new AbortController();
     const messages = [{ role: 'user' as const, text: 'Mai đi 4 người' }];
+    const answers = [{ question: 'Mấy người?', answer: '4 người' }];
 
-    // An api older than `questions` (contract 4.1, 04 Dec 2026) still parses, with none.
-    await expect(suggest(messages, controller.signal)).resolves.toEqual({
-      kind: 'question',
-      text: 'Ngày nào?',
-      questions: [],
-      context: null,
-    });
+    await expect(
+      suggest(messages, controller.signal, { conversationId: accepted.conversationId, answers }),
+    ).resolves.toEqual(accepted);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(`${API_URL}/agent/suggest`);
     expect(init.method).toBe('POST');
@@ -68,30 +71,43 @@ describe('agent api client', () => {
       authorization: 'Bearer tok',
       'content-type': 'application/json',
     });
-    expect(JSON.parse(init.body)).toEqual({ messages });
+    expect(JSON.parse(init.body)).toEqual({
+      messages,
+      conversationId: accepted.conversationId,
+      answers,
+    });
     expect(init.signal).toBe(controller.signal);
+
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(json(accepted, 202));
+    await suggest(messages, undefined, { conversationId: null, answers: [] });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ messages });
   });
 
-  it('suggest: a question with options parses with its questions', async () => {
-    const questions = [
-      {
-        id: 'people',
-        text: 'Nhóm bạn đi mấy người?',
-        options: ['1 người', '2 người', '4 người', '6 người'],
-        multiple: false,
-      },
-    ];
-    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'Mấy người?', questions }));
-    await expect(suggest([{ role: 'user', text: 'Đi bảo tàng' }])).resolves.toEqual({
-      kind: 'question',
-      text: 'Mấy người?',
-      questions,
-      context: null,
-    });
+  it('suggest: a 202 that breaks the schema throws; a problem becomes an ApiProblem', async () => {
     fetchMock.mockResolvedValue(
-      json({ kind: 'question', text: 'x', questions: [{ ...questions[0], options: [''] }] }),
+      json({ conversationId: null, messageId: 1042, contextLimit: 65536 }, 202),
     );
     await expect(suggest([{ role: 'user', text: 'a' }])).rejects.toThrow();
+    fetchMock.mockResolvedValue(
+      json({ conversationId: '5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77', messageId: 1.5 }, 202),
+    );
+    await expect(suggest([{ role: 'user', text: 'a' }])).rejects.toThrow();
+
+    fetchMock.mockResolvedValue(
+      json(
+        {
+          type: 'https://atp.example/problems/database-unavailable',
+          title: 'Database unavailable',
+          status: 503,
+          detail: 'The database is not available right now. Try again later.',
+        },
+        503,
+      ),
+    );
+    const err = await suggest([{ role: 'user', text: 'a' }]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiProblem);
+    expect(err).toMatchObject({ status: 503, slug: 'database-unavailable' });
   });
 
   it('schedule: sends the request and the kept place ids, parses the reply', async () => {
@@ -104,7 +120,7 @@ describe('agent api client', () => {
 
   it('without a session no Authorization header is sent (the api answers 401)', async () => {
     session = null;
-    fetchMock.mockResolvedValue(json({ kind: 'question', text: 'x' }));
+    fetchMock.mockResolvedValue(json(accepted, 202));
     await suggest([{ role: 'user', text: 'a' }]);
     expect(fetchMock.mock.calls[0]![1].headers).toEqual({ 'content-type': 'application/json' });
   });
