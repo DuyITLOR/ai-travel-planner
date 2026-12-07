@@ -1,8 +1,11 @@
 //! `POST /agent/suggest`, `POST /agent/schedule`, `GET /agent/conversations` and
 //! `GET /agent/conversations/{id}`: docs/contract/agent.md. The `POST` checks run in the order
 //! of its section 2: method (route fallback), sign-in (`AuthUser`), Content-Type, size, JSON,
-//! fields, place ids (schedule only), the conversation (6b), model configured, then the agent.
-//! The `GET` checks have their own order: method, sign-in, id, database.
+//! fields, place ids (schedule only), the conversation (6b), model configured, then step 8:
+//! schedule runs the agent; suggest saves the user's message, answers `202` and runs the agent
+//! in the background. The `GET` checks have their own order: method, sign-in, id, database.
+
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -10,9 +13,9 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{TimeDelta, Utc};
+use chrono::{NaiveDate, TimeDelta, Utc};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
@@ -21,9 +24,10 @@ use crate::{
         conversations::{
             ConversationError, LIST_MAX, MessageKind, NewMessage, Role, Target, title_of,
         },
+        llm::ChatModel,
         model::{
-            AnswerPair, CandidateView, ContextView, ConversationListView, ConversationView,
-            PlaceData, QuestionView, ScheduleReply, SuggestBody, SuggestReply, SuggestResponse,
+            AnswerPair, CandidateView, ChatLine, ConversationListView, ConversationView, PlaceData,
+            QuestionView, ScheduleReply, SuggestAcceptedView, SuggestBody, SuggestReply,
             TripRequest, field_error, parse_conversation_id, parse_schedule_body,
             parse_suggest_body,
         },
@@ -37,17 +41,16 @@ use crate::{
 /// Section 1: 20 messages of 2000 Vietnamese characters reach about 120 KB.
 pub const MAX_BODY_BYTES: usize = 128 * 1024;
 
+/// Section 4.1: the background turn of `/agent/suggest` ends within 120 s in all, on top of
+/// the agent's own 90 s of section 4.4, so the web (which waits 130 s) always sees a message.
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Asia/Ho_Chi_Minh has no daylight saving time: always UTC+7.
 const VIETNAM_OFFSET_HOURS: i64 = 7;
 
-fn json_response<T: Serialize>(body: &T) -> Response {
+fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
     match serde_json::to_string(body) {
-        Ok(text) => (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/json")],
-            text,
-        )
-            .into_response(),
+        Ok(text) => (status, [(header::CONTENT_TYPE, "application/json")], text).into_response(),
         Err(err) => {
             tracing::error!(%err, "serializing an agent response failed");
             Problem::internal().into_response()
@@ -100,23 +103,37 @@ fn conversation_problem(err: ConversationError) -> Problem {
     }
 }
 
-fn agent_problem(err: AgentError) -> Problem {
+/// The problem type of a failed run, logged once here.
+fn agent_error_kind(err: &AgentError) -> ProblemType {
     match err {
         AgentError::Unavailable(why) => {
             tracing::error!(error = %why, "the LLM gateway failed");
-            Problem::new(
-                ProblemType::AgentUnavailable,
-                "The planning agent cannot be reached right now. Try again in a few minutes.",
-            )
+            ProblemType::AgentUnavailable
         }
         AgentError::Failed(why) => {
             tracing::warn!(reason = %why, "the agent gave no usable answer");
-            Problem::new(
-                ProblemType::AgentFailed,
-                "The planning agent did not give a usable answer. Try again.",
-            )
+            ProblemType::AgentFailed
         }
-        AgentError::Store(e) => store_problem(e),
+        AgentError::Store(StoreError::Unavailable) => ProblemType::DatabaseUnavailable,
+        AgentError::Store(StoreError::Internal(msg)) => {
+            tracing::error!(error = %msg, "reading place data failed");
+            ProblemType::Internal
+        }
+    }
+}
+
+fn agent_problem(err: AgentError) -> Problem {
+    match agent_error_kind(&err) {
+        ProblemType::AgentUnavailable => Problem::new(
+            ProblemType::AgentUnavailable,
+            "The planning agent cannot be reached right now. Try again in a few minutes.",
+        ),
+        ProblemType::AgentFailed => Problem::new(
+            ProblemType::AgentFailed,
+            "The planning agent did not give a usable answer. Try again.",
+        ),
+        ProblemType::DatabaseUnavailable => database_unavailable(),
+        _ => Problem::internal(),
     }
 }
 
@@ -174,27 +191,19 @@ async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> R
     }
 }
 
-/// Saves one turn. Section 4.3: saving never turns a `200` into an error, so a failure is only
-/// logged and answered as `None`.
-async fn save(
-    state: &AppState,
-    user: Uuid,
-    target: Target,
-    messages: Vec<NewMessage>,
-) -> Option<Uuid> {
+/// Appends messages nobody waits on: a schedule (section 4.2: saving never turns its `200`
+/// into an error) or a background reply (4.1). A failure is only logged.
+async fn save_quietly(state: &AppState, user: Uuid, target: Target, messages: Vec<NewMessage>) {
     match state.conversations.append(user, target, messages).await {
-        Ok(id) => Some(id),
+        Ok(_) => {}
         Err(ConversationError::Unavailable) => {
-            tracing::warn!("the agent turn was not saved: no database");
-            None
+            tracing::warn!("an agent message was not saved: no database");
         }
         Err(ConversationError::NotFound) => {
-            tracing::warn!("the agent turn was not saved: the conversation is gone");
-            None
+            tracing::warn!("an agent message was not saved: the conversation is gone");
         }
         Err(ConversationError::Internal(msg)) => {
-            tracing::error!(error = %msg, "saving the agent turn failed");
-            None
+            tracing::error!(error = %msg, "saving an agent message failed");
         }
     }
 }
@@ -219,27 +228,29 @@ struct CandidatesPayload<'a> {
     warnings: &'a [String],
 }
 
-/// The user's last message (with its `answers`) and the reply, as section 4.7 stores them.
-fn suggest_turn(
-    text: &str,
-    answers: Option<&[AnswerPair]>,
-    reply: &SuggestReply,
-) -> Option<Vec<NewMessage>> {
-    let user = match answers {
+/// The user's last message (with its `answers`), as section 4.7 stores it.
+fn user_message(text: &str, answers: Option<&[AnswerPair]>) -> Option<NewMessage> {
+    Some(match answers {
         Some(pairs) => NewMessage {
             role: Role::User,
             kind: MessageKind::Answers,
             text: text.to_string(),
             payload: Some(payload(&pairs)?),
+            context_tokens: None,
         },
         None => NewMessage {
             role: Role::User,
             kind: MessageKind::Text,
             text: text.to_string(),
             payload: None,
+            context_tokens: None,
         },
-    };
-    let assistant = match reply {
+    })
+}
+
+/// The agent's reply, as section 4.7 stores it, with the context the turn used.
+fn reply_message(reply: &SuggestReply, context: Option<u64>) -> Option<NewMessage> {
+    let message = match reply {
         SuggestReply::Question { text, questions } => NewMessage::assistant(
             MessageKind::Question,
             text,
@@ -260,7 +271,24 @@ fn suggest_turn(
             })?,
         ),
     };
-    Some(vec![user, assistant])
+    Some(message.with_context_tokens(context))
+}
+
+/// Section 4.1: the `error` message that ends a background turn without an answer; its
+/// `payload` is the section 4.7 `{ type, status }`.
+fn error_message(kind: ProblemType) -> NewMessage {
+    let text = match kind {
+        ProblemType::AgentFailed => "Agent chưa trả lời được, bạn thử lại nhé.",
+        ProblemType::AgentUnavailable => "Agent đang tạm nghỉ, bạn thử lại sau ít phút nhé.",
+        ProblemType::DatabaseUnavailable => "Chưa đọc được dữ liệu, bạn thử lại sau nhé.",
+        _ => "Máy chủ gặp lỗi, bạn thử lại sau nhé.",
+    };
+    let body = json!({ "type": kind.slug(), "status": kind.status().as_u16() });
+    NewMessage::assistant(MessageKind::Error, text, body)
+}
+
+fn today_in_vietnam() -> NaiveDate {
+    (Utc::now() + TimeDelta::hours(VIETNAM_OFFSET_HOURS)).date_naive()
 }
 
 /// 4.1 `POST /agent/suggest`
@@ -292,38 +320,68 @@ async fn handle_suggest(
     check_conversation(&state, user, conversation_id).await?;
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;
-    // 8. Agent
-    let today = (Utc::now() + TimeDelta::hours(VIETNAM_OFFSET_HOURS)).date_naive();
-    let outcome = run::suggest(
+    // 8. Save the user's message: the reply reaches the web only through the database, so a
+    // turn that cannot be saved never runs the model.
+    let last = lines.last().map(|l| l.text.as_str()).unwrap_or_default();
+    let message = user_message(last, answers.as_deref()).ok_or_else(Problem::internal)?;
+    let target = match conversation_id {
+        Some(id) => Target::Existing(id),
+        None => Target::New {
+            title: title_of(last),
+        },
+    };
+    let appended = state
+        .conversations
+        .append(user, target, vec![message])
+        .await
+        .map_err(conversation_problem)?;
+    let Some(message_id) = appended.last_message_id else {
+        tracing::error!("saving the user's message returned no message id");
+        return Err(Problem::internal());
+    };
+    // Saved: `202`; the agent runs in the background and ends with one assistant message.
+    let accepted = SuggestAcceptedView::new(
+        appended.conversation_id,
+        message_id,
+        state.agent_context_tokens,
+    );
+    tokio::spawn(run_turn(
+        state,
+        model,
+        user,
+        appended.conversation_id,
+        lines,
+    ));
+    Ok(json_response(StatusCode::ACCEPTED, &accepted))
+}
+
+/// Section 4.1: runs the agent within `agent_turn_timeout` and appends exactly one assistant
+/// message, the reply or an `error`. Nobody waits on this task, so a failed write is only logged.
+async fn run_turn(
+    state: AppState,
+    model: Arc<dyn ChatModel>,
+    user: Uuid,
+    conversation: Uuid,
+    lines: Vec<ChatLine>,
+) {
+    let run = run::suggest(
         model.as_ref(),
         state.places.as_ref(),
         &lines,
-        today,
+        today_in_vietnam(),
         state.agent_deadline,
         state.agent_planner,
-    )
-    .await
-    .map_err(agent_problem)?;
-
-    // Section 4.1: the last message, which the rules make the user's, and the reply.
-    let last = lines.last().map(|l| l.text.as_str()).unwrap_or_default();
-    let saved = match suggest_turn(last, answers.as_deref(), &outcome.reply) {
-        Some(messages) => {
-            let target = match conversation_id {
-                Some(id) => Target::Existing(id),
-                None => Target::New {
-                    title: title_of(last),
-                },
-            };
-            save(&state, user, target, messages).await
+    );
+    let message = match tokio::time::timeout(state.agent_turn_timeout, run).await {
+        Ok(Ok(outcome)) => reply_message(&outcome.reply, outcome.context)
+            .unwrap_or_else(|| error_message(ProblemType::Internal)),
+        Ok(Err(err)) => error_message(agent_error_kind(&err)),
+        Err(_) => {
+            tracing::warn!("the background agent turn reached its time limit");
+            error_message(ProblemType::AgentFailed)
         }
-        None => None,
     };
-    Ok(json_response(&SuggestResponse {
-        reply: outcome.reply,
-        context: ContextView::new(outcome.context, state.agent_context_tokens),
-        conversation_id: saved,
-    }))
+    save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
 }
 
 /// 4.2 `POST /agent/schedule`
@@ -385,9 +443,9 @@ async fn handle_schedule(
     if let Some(id) = body.conversation_id
         && let Some(message) = schedule_message(&reply)
     {
-        save(&state, user, Target::Existing(id), vec![message]).await;
+        save_quietly(&state, user, Target::Existing(id), vec![message]).await;
     }
-    Ok(json_response(&reply))
+    Ok(json_response(StatusCode::OK, &reply))
 }
 
 fn schedule_message(reply: &ScheduleReply) -> Option<NewMessage> {
@@ -402,7 +460,7 @@ fn schedule_message(reply: &ScheduleReply) -> Option<NewMessage> {
 pub async fn conversations(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
     // 3. Database
     match state.conversations.list(user, LIST_MAX).await {
-        Ok(list) => json_response(&ConversationListView::new(&list)),
+        Ok(list) => json_response(StatusCode::OK, &ConversationListView::new(&list)),
         Err(e) => conversation_problem(e).into_response(),
     }
 }
@@ -419,7 +477,7 @@ pub async fn conversation(
     };
     // 2, 3. The caller's conversation, from a database that answers
     match state.conversations.get(user, id).await {
-        Ok(c) => json_response(&ConversationView::new(&c)),
+        Ok(c) => json_response(StatusCode::OK, &ConversationView::new(&c)),
         Err(e) => conversation_problem(e).into_response(),
     }
 }

@@ -20,6 +20,8 @@ pub const TITLE_MAX: usize = 80;
 pub const TEXT_MAX: usize = 8000;
 /// Section 4.7: what an assistant message with an empty `text` is stored as.
 pub const EMPTY_REPLY_TEXT: &str = "Agent đã trả lời.";
+/// The `context_tokens` column is a Postgres `integer`: larger counts are stored as this.
+pub const CONTEXT_TOKENS_MAX: u32 = i32::MAX.unsigned_abs();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConversationError {
@@ -59,6 +61,8 @@ pub enum MessageKind {
     Question,
     Candidates,
     Schedule,
+    /// Section 4.1: the background turn gave no answer; `payload` is `{ type, status }`.
+    Error,
 }
 
 impl MessageKind {
@@ -69,6 +73,7 @@ impl MessageKind {
             Self::Question => "question",
             Self::Candidates => "candidates",
             Self::Schedule => "schedule",
+            Self::Error => "error",
         }
     }
 }
@@ -80,6 +85,8 @@ pub struct NewMessage {
     pub kind: MessageKind,
     pub text: String,
     pub payload: Option<Value>,
+    /// Section 4.7 `contextTokens`: set only on an assistant reply of a suggest turn.
+    pub context_tokens: Option<u32>,
 }
 
 impl NewMessage {
@@ -96,7 +103,15 @@ impl NewMessage {
             kind,
             text,
             payload: Some(payload),
+            context_tokens: None,
         }
+    }
+
+    /// The context the turn used (section 4.1 `context.tokens`), clamped to what the column holds.
+    pub fn with_context_tokens(mut self, tokens: Option<u64>) -> Self {
+        self.context_tokens = tokens
+            .map(|t| u32::try_from(t).map_or(CONTEXT_TOKENS_MAX, |t| t.min(CONTEXT_TOKENS_MAX)));
+        self
     }
 }
 
@@ -121,10 +136,13 @@ pub struct ConversationSummary {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StoredMessage {
+    /// Section 4.7 `id`: positive, larger for a later message, shared by every conversation.
+    pub id: i64,
     pub role: Role,
     pub kind: MessageKind,
     pub text: String,
     pub payload: Option<Value>,
+    pub context_tokens: Option<u32>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -135,16 +153,24 @@ pub struct Conversation {
     pub messages: Vec<StoredMessage>,
 }
 
+/// What `append` wrote: the conversation, and the id of its last new message (`None` only when
+/// no message was given).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Appended {
+    pub conversation_id: Uuid,
+    pub last_message_id: Option<i64>,
+}
+
 pub trait ConversationStore: Send + Sync {
     /// `Ok` when `id` is a conversation of `user` (contract section 2, step 6b).
     fn check(&self, user: Uuid, id: Uuid) -> ConversationFuture<'_, ()>;
-    /// Appends `messages` in order, all or none, and returns the conversation's id.
+    /// Appends `messages` in order, all or none.
     fn append(
         &self,
         user: Uuid,
         target: Target,
         messages: Vec<NewMessage>,
-    ) -> ConversationFuture<'_, Uuid>;
+    ) -> ConversationFuture<'_, Appended>;
     /// The caller's conversations, latest message first, at most `limit`.
     fn list(&self, user: Uuid, limit: usize) -> ConversationFuture<'_, Vec<ConversationSummary>>;
     /// One conversation of the caller with its messages in the order they were sent.
@@ -176,6 +202,8 @@ struct Inner {
     conversations: Vec<Row>,
     /// Each message is one millisecond after the previous one, so order is deterministic.
     clock: i64,
+    /// The last message id handed out, across every conversation like the identity column.
+    last_id: i64,
 }
 
 struct Row {
@@ -246,7 +274,7 @@ impl ConversationStore for InMemoryConversationStore {
         user: Uuid,
         target: Target,
         messages: Vec<NewMessage>,
-    ) -> ConversationFuture<'_, Uuid> {
+    ) -> ConversationFuture<'_, Appended> {
         if self.mode == Mode::FailingWrites {
             return ready(Err(ConversationError::Internal(
                 "writes fail in this test store".into(),
@@ -273,20 +301,29 @@ impl ConversationStore for InMemoryConversationStore {
             };
             let stamped: Vec<StoredMessage> = messages
                 .into_iter()
-                .map(|m| StoredMessage {
-                    role: m.role,
-                    kind: m.kind,
-                    text: m.text,
-                    payload: m.payload,
-                    created_at: inner.tick(),
+                .map(|m| {
+                    inner.last_id += 1;
+                    StoredMessage {
+                        id: inner.last_id,
+                        role: m.role,
+                        kind: m.kind,
+                        text: m.text,
+                        payload: m.payload,
+                        context_tokens: m.context_tokens,
+                        created_at: inner.tick(),
+                    }
                 })
                 .collect();
+            let last_message_id = stamped.last().map(|m| m.id);
             let row = inner.mine(user, id).ok_or(ConversationError::NotFound)?;
             if let Some(last) = stamped.last() {
                 row.updated_at = last.created_at;
             }
             row.messages.extend(stamped);
-            Ok(id)
+            Ok(Appended {
+                conversation_id: id,
+                last_message_id,
+            })
         }))
     }
 

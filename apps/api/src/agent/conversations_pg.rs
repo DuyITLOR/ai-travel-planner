@@ -12,8 +12,8 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::conversations::{
-    Conversation, ConversationError, ConversationFuture, ConversationResult, ConversationStore,
-    ConversationSummary, NewMessage, StoredMessage, Target,
+    Appended, Conversation, ConversationError, ConversationFuture, ConversationResult,
+    ConversationStore, ConversationSummary, NewMessage, StoredMessage, Target,
 };
 use crate::db::Db;
 
@@ -83,12 +83,14 @@ const CREATE_SQL: &str = "insert into public.agent_conversations (user_id, title
      returning id::text";
 
 /// `$1` conversation, `$2` role, `$3` kind, `$4` text, `$5` payload as JSON text or null,
-/// `$6` caller. Inserts nothing unless the conversation is the caller's.
+/// `$6` caller, `$7` context tokens or null. Inserts nothing unless the conversation is the
+/// caller's; returns the new message's id.
 const INSERT_MESSAGE_SQL: &str = "insert into public.agent_messages
-       (conversation_id, role, kind, text, payload)
-     select c.id, $2, $3, $4, $5::jsonb
+       (conversation_id, role, kind, text, payload, context_tokens)
+     select c.id, $2, $3, $4, $5::jsonb, $7
      from public.agent_conversations c
-     where c.id = $1::uuid and c.user_id = $6::uuid";
+     where c.id = $1::uuid and c.user_id = $6::uuid
+     returning id";
 
 /// `$1` caller, `$2` limit.
 const LIST_SQL: &str = r#"select coalesce(json_agg(json_build_object(
@@ -106,7 +108,8 @@ const TITLE_SQL: &str = "select title from public.agent_conversations
 
 /// `$1` conversation id, `$2` caller.
 const MESSAGES_SQL: &str = r#"select coalesce(json_agg(json_build_object(
-       'role', m.role, 'kind', m.kind, 'text', m.text, 'payload', m.payload,
+       'id', m.id, 'role', m.role, 'kind', m.kind, 'text', m.text, 'payload', m.payload,
+       'context_tokens', m.context_tokens,
        'created_at', to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
        order by m.id), '[]'::json)::text
      from public.agent_messages m
@@ -133,7 +136,7 @@ impl ConversationStore for PgConversationStore {
         user: Uuid,
         target: Target,
         messages: Vec<NewMessage>,
-    ) -> ConversationFuture<'_, Uuid> {
+    ) -> ConversationFuture<'_, Appended> {
         Box::pin(async move {
             let mut payloads = Vec::with_capacity(messages.len());
             for m in &messages {
@@ -162,25 +165,36 @@ impl ConversationStore for PgConversationStore {
                     .await
                     .map_err(db_error)?,
             };
+            let mut last_message_id = None;
             for (m, payload) in messages.iter().zip(payloads) {
-                let inserted = sqlx::query(INSERT_MESSAGE_SQL)
+                // `CONTEXT_TOKENS_MAX` keeps the count within `integer`.
+                let tokens = m
+                    .context_tokens
+                    .map(|t| i32::try_from(t).unwrap_or(i32::MAX));
+                let inserted: Option<i64> = sqlx::query_scalar(INSERT_MESSAGE_SQL)
                     .bind(&id)
                     .bind(m.role.as_str())
                     .bind(m.kind.as_str())
                     .bind(&m.text)
                     .bind(payload)
                     .bind(user.to_string())
-                    .execute(&mut *tx)
+                    .bind(tokens)
+                    .fetch_optional(&mut *tx)
                     .await
                     .map_err(db_error)?;
-                if inserted.rows_affected() != 1 {
+                let Some(message_id) = inserted else {
                     // The transaction is dropped, not committed: no half turn is kept.
                     return Err(ConversationError::NotFound);
-                }
+                };
+                last_message_id = Some(message_id);
             }
             tx.commit().await.map_err(db_error)?;
-            Uuid::parse_str(&id)
-                .map_err(|e| ConversationError::Internal(format!("decoding an id: {e}")))
+            let conversation_id = Uuid::parse_str(&id)
+                .map_err(|e| ConversationError::Internal(format!("decoding an id: {e}")))?;
+            Ok(Appended {
+                conversation_id,
+                last_message_id,
+            })
         })
     }
 
