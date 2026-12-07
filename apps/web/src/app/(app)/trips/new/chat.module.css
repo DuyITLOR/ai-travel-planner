@@ -1442,3 +1442,178 @@ button.option:active:not(:disabled) {
     margin-left: 0;
   }
 }
+
+/* ---------- Lịch sử trò chuyện (docs/contract/agent.md mục 4.6), như cột trái của ChatGPT ----------
+   Máy tính: cột trái cố định của `.fill`, nền xám nhạt không viền; khung chat dịch sang phải bằng
+   padding; nút "Cuộc mới" của khung chat nhường cho nút ở đầu cột.
+   Điện thoại: không có cột, danh sách nằm trên màn hình trống (bấm "Cuộc mới" để về đó). */
+.withHistory {
+  --history-w: 260px;
+}
+
+.history {
+  display: none;
+}
+
+.historyInline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 721px) {
+  .withHistory {
+    padding-left: var(--history-w);
+  }
+
+  .withHistory .newChat {
+    display: none;
+  }
+
+  .history {
+    position: absolute;
+    inset: 0 auto 0 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: var(--history-w);
+    padding: 12px 8px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--surface-sunken);
+    scrollbar-width: thin;
+  }
+
+  .historyInline {
+    display: none;
+  }
+}
+
+/* Nút cuộc mới: một dòng như các cuộc, có bút ở trước. */
+.historyNew {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.historyGroup + .historyGroup {
+  margin-top: 16px;
+}
+
+.historyTitle {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Hai lớp để thắng màu liên kết chung `.shell a` của app.module.css. Một dòng, tên dài cắt bằng "…". */
+.historyList .historyItem {
+  display: block;
+  min-height: 36px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease;
+}
+
+.historyList .historyItem[aria-current='page'] {
+  background: var(--line-soft);
+  font-weight: 500;
+}
+
+.historyList .historyItem:focus-visible,
+.historyNew:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .historyList .historyItem:hover,
+  .historyNew:hover {
+    background: var(--line-soft);
+  }
+
+  .historyList .historyItem:hover {
+    color: var(--ink);
+  }
+}
+
+/* Vùng bấm 44 px khi chạm. */
+@media (pointer: coarse) {
+  .historyList .historyItem,
+  .historyNew {
+    min-height: 44px;
+    padding-block: 12px;
+  }
+}
+
+.historyNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+.historyNoteText {
+  margin: 0;
+}
+
+.historyRetry {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .historyList .historyItem,
+  .historyNew {
+    transition: none;
+  }
+}

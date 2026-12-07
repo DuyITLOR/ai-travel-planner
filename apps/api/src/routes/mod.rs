@@ -74,4 +74,12 @@ pub fn router() -> Router<AppState> {
             "/agent/schedule",
             post(agent::schedule).fallback(|| posts::method_not_allowed("POST")),
         )
+        .route(
+            "/agent/conversations",
+            get(agent::conversations).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/agent/conversations/{id}",
+            get(agent::conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
 }
