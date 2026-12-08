@@ -11,13 +11,36 @@ import type { AnswerPair } from './answers';
 /** Trang chat; `?c=<id>` là cuộc đang mở. */
 export const CHAT_PATH = '/trips/new';
 
-/** `answers`: a user line that came from the question form, shown as `AnsweredMessage`. */
-export type Line = { id: string; role: 'user' | 'assistant'; text: string; answers?: AnswerPair[] };
+/**
+ * `answers`: a user line that came from the question form, shown as `AnsweredMessage`.
+ * `selection`: the user pressed Xếp lịch (section 4.2); shown, never sent to the model (4.3).
+ */
+export type Line = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  answers?: AnswerPair[];
+  selection?: true;
+};
+
+/** What the user did with one candidate card; a card without a choice is kept. */
+export type Choice = 'pinned' | 'dropped';
+export type Choices = Record<string, Choice>;
+
+/** Section 4.2 `placeIds` (kept, in card order), `pinnedIds` and `droppedIds`. */
+export type Chosen = { placeIds: string[]; pinnedIds: string[]; droppedIds: string[] };
+/** A whole 4.2 request but `conversationId`: what Thử lại sends again after a failed schedule. */
+export type ScheduleTurn = Chosen & { request: TripRequest };
+
 export type Offer = {
   id: string;
+  /** The `id` of the Agent line that brought these cards: they are drawn right under it. */
+  lineId: string;
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
+  /** The pins and drops of the latest selection made on these cards, to show them again. */
+  choices?: Choices;
 };
 export type Asking = { id: string; questions: AgentQuestion[] };
 /** An `error` message of section 4.1: the problem `type`/`status` the background turn met. */
@@ -31,11 +54,45 @@ export type Restored = {
   asking: Asking | null;
   /** The conversation ends on a turn that gave no answer: shown as a failure with a retry. */
   failure: TurnError | null;
+  /**
+   * The conversation ends on a `selection`, or a `selection` then an `error`: the schedule turn to
+   * send again (section 4.3), with the `request` of the offer before it.
+   */
+  lastSelection: ScheduleTurn | null;
 };
+
+/** Section 4.7: at most 5 names, each cut to 60 characters. Same as `SELECTION_*` in model.rs. */
+const SELECTION_NAMES_MAX = 5;
+const SELECTION_NAME_LEN_MAX = 60;
+
+/**
+ * The `text` the server writes for a `selection` message (section 4.7), so the live bubble reads
+ * the same as the stored one. Names are cut by characters (code points), as the server does.
+ */
+export function selectionText(names: string[], pinned: number, dropped: number): string {
+  const shown = names
+    .slice(0, SELECTION_NAMES_MAX)
+    .map((n) => Array.from(n).slice(0, SELECTION_NAME_LEN_MAX).join(''));
+  const more = names.length - SELECTION_NAMES_MAX;
+  let text = `Xếp lịch với ${names.length} điểm: ${shown.join(', ')}`;
+  if (more > 0) text += ` và ${more} điểm khác`;
+  text += '.';
+  if (pinned > 0) text += ` Ghim ${pinned} điểm.`;
+  if (dropped > 0) text += ` Bỏ ${dropped} điểm.`;
+  return text;
+}
+
+function choicesOf({ pinnedIds, droppedIds }: Chosen): Choices {
+  const choices: Choices = {};
+  for (const id of pinnedIds) choices[id] = 'pinned';
+  for (const id of droppedIds) choices[id] = 'dropped';
+  return choices;
+}
 
 /**
  * Stored messages back into the chat's state. Text messages become lines in order; a `schedule`
- * message is not a line (the live chat never sends it to the model either). The chat holds one
+ * message is not a line (the live chat never sends it to the model either), a `selection` is a
+ * line marked as such and its pins and drops go back onto the offer's cards. The chat holds one
  * offer, one plan and one question form at a time, so only the latest of each comes back: the plan
  * only when it came after the latest offer, the form and an `error` only when the conversation
  * ends on them.
@@ -46,10 +103,14 @@ export function restore(messages: StoredMessage[], newId: () => string): Restore
   let plan: ScheduleReply | null = null;
   let asking: Asking | null = null;
   let failure: TurnError | null = null;
+  let lastSelection: ScheduleTurn | null = null;
+  // Ghim/bỏ của tin `selection` mới nhất sau `offer`.
+  let choices: Choices | undefined;
 
   for (const m of messages) {
     asking = null;
     failure = null;
+    if (m.kind !== 'error') lastSelection = null;
     switch (m.kind) {
       case 'text':
         lines.push({ id: newId(), role: 'user', text: m.text });
@@ -68,16 +129,33 @@ export function restore(messages: StoredMessage[], newId: () => string): Restore
           asking = { id: newId(), questions: m.payload.questions };
         }
         break;
-      case 'candidates':
-        lines.push({ id: newId(), role: 'assistant', text: m.text });
+      case 'selection': {
+        const chosen: Chosen = {
+          placeIds: [...m.payload.placeIds],
+          pinnedIds: [...m.payload.pinnedIds],
+          droppedIds: [...m.payload.droppedIds],
+        };
+        lines.push({ id: newId(), role: 'user', text: m.text, selection: true });
+        if (offer) {
+          choices = choicesOf(chosen);
+          lastSelection = { request: offer.request, ...chosen };
+        }
+        break;
+      }
+      case 'candidates': {
+        const lineId = newId();
+        lines.push({ id: lineId, role: 'assistant', text: m.text });
         offer = {
           id: newId(),
+          lineId,
           request: m.payload.request,
           candidates: m.payload.candidates,
           warnings: m.payload.warnings,
         };
+        choices = undefined;
         plan = null;
         break;
+      }
       case 'schedule':
         plan = m.payload;
         break;
@@ -86,7 +164,14 @@ export function restore(messages: StoredMessage[], newId: () => string): Restore
         break;
     }
   }
-  return { lines, offer, plan, asking, failure };
+  return {
+    lines,
+    offer: offer && choices ? { ...offer, choices } : offer,
+    plan,
+    asking,
+    failure,
+    lastSelection,
+  };
 }
 
 /** The address of a conversation, or of the empty chat for `null`. */

@@ -3,33 +3,35 @@
 import type { Candidate, TripRequest } from '@atp/shared';
 import Link from 'next/link';
 import { useState } from 'react';
+import type { Choice, Choices, Chosen } from '@/lib/agent/history';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
 import { CategoryIcon } from '../../CategoryIcon';
 import styles from './chat.module.css';
-
-type Choice = 'pinned' | 'dropped';
 
 const money = new Intl.NumberFormat('vi-VN');
 const isCategory = (c: string): c is Category => c in CATEGORY_LABEL;
 
 /**
- * Xác nhận 1: người dùng bỏ hoặc ghim từng điểm Agent đề xuất. Điểm ghim đứng đầu danh sách gửi
- * đi; contract chưa có trường "ghim" nên Agent chỉ thấy thứ tự.
+ * Xác nhận 1: người dùng bỏ hoặc ghim từng điểm Agent đề xuất. Xếp lịch gửi điểm giữ lại theo thứ
+ * tự trên thẻ, kèm điểm ghim và điểm bỏ (docs/contract/agent.md 4.2); ghim chỉ để lưu và hiện lại.
+ * `initialChoices`: ghim/bỏ của lần Xếp lịch đã lưu, khi mở lại cuộc (4.7).
  */
 export function CandidateList({
   request,
   candidates,
   warnings,
   disabled,
+  initialChoices,
   onSchedule,
 }: {
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
   disabled: boolean;
-  onSchedule: (placeIds: string[]) => void;
+  initialChoices?: Choices;
+  onSchedule: (chosen: Chosen) => void;
 }) {
-  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [choices, setChoices] = useState<Choices>(() => ({ ...initialChoices }));
 
   const toggle = (id: string, choice: Choice) =>
     setChoices((prev) => {
@@ -39,13 +41,14 @@ export function CandidateList({
       return next;
     });
 
-  const kept = candidates.filter((c) => choices[c.placeId] !== 'dropped');
-  const ordered = [
-    ...kept.filter((c) => choices[c.placeId] === 'pinned'),
-    ...kept.filter((c) => choices[c.placeId] !== 'pinned'),
-  ].map((c) => c.placeId);
-
-  const pinned = kept.filter((c) => choices[c.placeId] === 'pinned').length;
+  const having = (choice: Choice) =>
+    candidates.filter((c) => choices[c.placeId] === choice).map((c) => c.placeId);
+  const chosen: Chosen = {
+    placeIds: candidates.filter((c) => choices[c.placeId] !== 'dropped').map((c) => c.placeId),
+    pinnedIds: having('pinned'),
+    droppedIds: having('dropped'),
+  };
+  const kept = chosen.placeIds.length;
 
   return (
     <section className={styles.panel} aria-labelledby="candidates-title">
@@ -158,15 +161,15 @@ export function CandidateList({
       </ul>
       <div className={styles.panelFoot}>
         <p className={styles.footNote}>
-          {ordered.length === 0
+          {kept === 0
             ? 'Giữ lại ít nhất một điểm để xếp lịch.'
-            : `${ordered.length} điểm · ${pinned} đã ghim`}
+            : `${kept} điểm · ${chosen.pinnedIds.length} đã ghim`}
         </p>
         <button
           type="button"
           className={styles.confirm}
-          disabled={disabled || ordered.length === 0}
-          onClick={() => onSchedule(ordered)}
+          disabled={disabled || kept === 0}
+          onClick={() => onSchedule(chosen)}
         >
           Xếp lịch
         </button>

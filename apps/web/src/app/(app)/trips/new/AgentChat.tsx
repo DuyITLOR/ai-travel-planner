@@ -9,7 +9,7 @@ import {
   type TripRequest,
 } from '@atp/shared';
 import Link from 'next/link';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiProblem } from '@/lib/api';
 import type { AnswerPair } from '@/lib/agent/answers';
 import { conversation, conversations, schedule, suggest } from '@/lib/agent/api';
@@ -17,9 +17,12 @@ import {
   CHAT_PATH,
   conversationHref,
   restore,
+  selectionText,
   type Asking,
+  type Chosen,
   type Line,
   type Offer,
+  type ScheduleTurn,
   type TurnError,
 } from '@/lib/agent/history';
 import { REPLY_TIMEOUT_MS, pollReply, replyFor, watchConversation } from '@/lib/agent/realtime';
@@ -148,6 +151,8 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
   const seen = useRef(new Set<number>());
   // Đã Dừng lượt chờ tin sau `id` này: tin Agent đầu tiên tới sau đó không hiện (mục 4.3).
   const dropAfter = useRef<number | null>(null);
+  // Lần Xếp lịch gần nhất, để Thử lại gửi lại đúng 4.2 khi cuộc kết thúc bằng tin lựa chọn (mục 4.3).
+  const lastSelection = useRef<ScheduleTurn | null>(null);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
 
@@ -305,6 +310,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
       const restored = restore(stored.messages, newId);
       seen.current = new Set(stored.messages.flatMap((m) => (m.id === undefined ? [] : [m.id])));
       dropAfter.current = null;
+      lastSelection.current = restored.lastSelection;
       setLines(restored.lines);
       setOffer(restored.offer);
       setPlan(restored.plan);
@@ -326,15 +332,26 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     }
   }
 
-  /** Nút Thử lại gửi lại lượt cuối khi cuộc kết thúc bằng tin người dùng. */
+  /**
+   * Nút Thử lại gửi lại lượt cuối khi cuộc kết thúc bằng tin người dùng: tin lựa chọn thì gửi lại
+   * 4.2 với đúng lựa chọn đó, tin khác thì gửi lại 4.1 (mục 4.3).
+   */
   function retryLastTurn() {
     retry.current = () => {
       const history = linesRef.current;
-      if (history.at(-1)?.role === 'user') void ask(history);
+      const last = history.at(-1);
+      const selected = lastSelection.current;
+      if (last?.selection) {
+        if (selected) void arrange(selected.request, selected);
+      } else if (last?.role === 'user') {
+        void ask(history);
+      }
     };
   }
 
-  /** Một tin Agent (mục 4.7) vào chat như câu trả lời của lượt: câu hỏi, điểm đề xuất hoặc lỗi. */
+  /**
+   * Một tin Agent (mục 4.7) vào chat như câu trả lời của lượt: câu hỏi, điểm đề xuất, lịch hoặc lỗi.
+   */
   function show(m: StoredMessage) {
     if (m.id !== undefined) seen.current.add(m.id);
     switch (m.kind) {
@@ -354,6 +371,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
         } else {
           setOffer({
             id: newId(),
+            lineId: line.id,
             request: m.payload.request,
             candidates: m.payload.candidates,
             warnings: m.payload.warnings,
@@ -362,6 +380,11 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
         }
         break;
       }
+      case 'schedule':
+        // The selection turn is finished: a later error must not make Thử lại send it again.
+        lastSelection.current = null;
+        setPlan(m.payload);
+        break;
       case 'error':
         setFailure(describeTurnError({ ...m.payload, text: m.text }));
         break;
@@ -450,8 +473,12 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
   async function ask(history: Line[]) {
     const signal = begin('suggest', () => void ask(history));
     try {
-      // Hợp đồng nhận tối đa 20 tin; tin cuối luôn là của người dùng.
-      const messages = history.slice(-AGENT_MESSAGES_MAX).map(({ role, text }) => ({ role, text }));
+      // Hợp đồng nhận tối đa 20 tin; tin cuối luôn là của người dùng. Tin lựa chọn là thao tác
+      // trên thẻ, không phải lời nói với model (mục 4.3).
+      const messages = history
+        .filter((l) => !l.selection)
+        .slice(-AGENT_MESSAGES_MAX)
+        .map(({ role, text }) => ({ role, text }));
       const accepted = await suggest(messages, signal, {
         conversationId: conversationRef.current,
         answers: history.at(-1)?.answers,
@@ -460,6 +487,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
       contextLimit.current = accepted.contextLimit;
       seen.current.add(accepted.messageId);
       dropAfter.current = null;
+      lastSelection.current = null;
       if (accepted.conversationId !== conversationRef.current)
         setActiveConversation(accepted.conversationId);
       void loadHistory();
@@ -475,14 +503,48 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     }
   }
 
-  async function arrange(request: TripRequest, placeIds: string[]) {
-    const signal = begin('schedule', () => void arrange(request, placeIds));
+  /**
+   * Bấm Xếp lịch: bong bóng lựa chọn (cùng chữ server lưu, mục 4.7) rồi gửi 4.2. Thẻ chỉ có sau một
+   * lượt 4.1 đã lưu, nên luôn có cuộc; không có thì không gửi.
+   */
+  function onSchedule(offered: Offer, chosen: Chosen) {
+    if (busy) return;
+    if (!conversationRef.current) {
+      setFailure(describe(new ApiProblem(404, 'conversation-not-found')));
+      return;
+    }
+    const names = chosen.placeIds.map(
+      (id) => offered.candidates.find((c) => c.placeId === id)?.name ?? id,
+    );
+    const line: Line = {
+      id: newId(),
+      role: 'user',
+      text: selectionText(names, chosen.pinnedIds.length, chosen.droppedIds.length),
+      selection: true,
+    };
+    stick.current = true;
+    setLines((prev) => [...prev, line]);
+    void arrange(offered.request, chosen);
+  }
+
+  /** 4.2: lưu lựa chọn, `202`, rồi chờ tin `schedule` hoặc `error` như một lượt 4.1 (mục 4.8). */
+  async function arrange(request: TripRequest, chosen: Chosen) {
+    const signal = begin('schedule', () => void arrange(request, chosen));
+    lastSelection.current = { request, ...chosen };
     try {
       const id = conversationRef.current;
-      const reply = await schedule(request, placeIds, signal, id);
+      if (!id) throw new ApiProblem(404, 'conversation-not-found');
+      const accepted = await schedule(request, chosen, id, signal);
       if (signal.aborted) return;
-      setPlan(reply);
-      if (id) void loadHistory();
+      contextLimit.current = accepted.contextLimit;
+      seen.current.add(accepted.messageId);
+      dropAfter.current = null;
+      void loadHistory();
+      const reply = await waitForReply(accepted.conversationId, accepted.messageId, signal);
+      // Đã Dừng hoặc bấm Cuộc mới trong lúc chờ: không đưa vào cuộc trò chuyện.
+      if (signal.aborted) return;
+      show(reply);
+      void loadHistory();
     } catch (e) {
       if (!signal.aborted) setFailure(describe(e));
     } finally {
@@ -543,6 +605,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     retry.current = null;
     seen.current = new Set();
     dropAfter.current = null;
+    lastSelection.current = null;
     setBusy(null);
     setStopShown(false);
     setLines([]);
@@ -572,6 +635,22 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
     onOpen,
     onRetry: () => void loadHistory(),
   };
+
+  const offerCards = offer && (
+    <div className={styles.attached}>
+      <CandidateList
+        key={offer.id}
+        request={offer.request}
+        candidates={offer.candidates}
+        warnings={offer.warnings}
+        disabled={busy !== null}
+        initialChoices={offer.choices}
+        onSchedule={(chosen) => onSchedule(offer, chosen)}
+      />
+    </div>
+  );
+  // A line cut away (a new conversation) leaves the cards at the end, as before.
+  const offerAnchored = offer !== null && lines.some((l) => l.id === offer.lineId);
 
   return (
     <>
@@ -608,37 +687,31 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
           )}
 
           <div className={styles.log} role="log" aria-live="polite">
-            {lines.map((l) =>
-              l.role === 'user' && l.answers ? (
-                <AnsweredMessage key={l.id} pairs={l.answers} />
-              ) : l.role === 'user' ? (
-                <p key={l.id} className={styles.fromUser}>
-                  <span className={appStyles.sr}>Bạn: </span>
-                  {l.text}
-                </p>
-              ) : (
-                <div key={l.id} className={styles.agentTurn}>
-                  <AgentAvatar />
-                  <p className={styles.agentText}>
-                    <span className={appStyles.sr}>Agent: </span>
+            {lines.map((l) => (
+              <Fragment key={l.id}>
+                {l.role === 'user' && l.answers ? (
+                  <AnsweredMessage pairs={l.answers} />
+                ) : l.role === 'user' ? (
+                  <p className={styles.fromUser}>
+                    <span className={appStyles.sr}>Bạn: </span>
                     {l.text}
                   </p>
-                </div>
-              ),
-            )}
+                ) : (
+                  <div className={styles.agentTurn}>
+                    <AgentAvatar />
+                    <p className={styles.agentText}>
+                      <span className={appStyles.sr}>Agent: </span>
+                      {l.text}
+                    </p>
+                  </div>
+                )}
+                {/* The cards sit under the Agent line that brought them, so a later selection
+                    bubble comes after them, as in the conversation (section 4.7 order). */}
+                {offer?.lineId === l.id && offerCards}
+              </Fragment>
+            ))}
 
-            {offer && (
-              <div className={styles.attached}>
-                <CandidateList
-                  key={offer.id}
-                  request={offer.request}
-                  candidates={offer.candidates}
-                  warnings={offer.warnings}
-                  disabled={busy !== null}
-                  onSchedule={(ids) => void arrange(offer.request, ids)}
-                />
-              </div>
-            )}
+            {offer && !offerAnchored && offerCards}
 
             {plan && (
               <div className={styles.attached}>

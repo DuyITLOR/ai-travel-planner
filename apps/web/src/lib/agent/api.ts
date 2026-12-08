@@ -1,7 +1,6 @@
 import {
   Conversation,
   ConversationList,
-  ScheduleReply,
   SuggestAccepted,
   type AgentAnswer,
   type AgentMessage,
@@ -9,9 +8,10 @@ import {
 } from '@atp/shared';
 import { apiCall } from '@/lib/api';
 import { supabaseBrowser } from '@/lib/supabase/client';
+import type { Chosen } from './history';
 
-// Agent lập lịch (docs/contract/agent.md). Gọi thẳng api từ trình duyệt, không qua server action:
-// `/agent/schedule` có thể chạy tới 90 giây, quá giới hạn thời gian của function trên Vercel.
+// Agent lập lịch (docs/contract/agent.md). Gọi thẳng api từ trình duyệt bằng access token của
+// người dùng, như kênh Realtime (4.8) cũng dùng; hai `POST` trả `202` ngay, câu trả lời tới sau.
 
 /** Access token của phiên hiện tại, lấy lúc gọi để luôn là token mới nhất. */
 async function accessToken(): Promise<string | null> {
@@ -53,16 +53,20 @@ export async function suggest(
   });
 }
 
-/** 4.2: xếp lịch trên các điểm người dùng giữ lại (xác nhận 1); có cuộc thì lịch được lưu vào đó. */
+/**
+ * 4.2: xếp lịch trên các điểm người dùng giữ lại (xác nhận 1) trong cuộc `conversationId`. Api lưu
+ * lựa chọn thành tin `selection` rồi trả `202`; lịch (tin `schedule`) hoặc tin `error` tới sau qua
+ * Supabase Realtime (4.8), như 4.1.
+ */
 export async function schedule(
   request: TripRequest,
-  placeIds: string[],
+  { placeIds, pinnedIds, droppedIds }: Chosen,
+  conversationId: string,
   signal?: AbortSignal,
-  conversationId?: string | null,
 ) {
-  return apiCall('POST', '/agent/schedule', ScheduleReply, {
+  return apiCall('POST', '/agent/schedule', SuggestAccepted, {
     token: await accessToken(),
-    body: { request, placeIds, ...(conversationId ? { conversationId } : {}) },
+    body: { request, placeIds, pinnedIds, droppedIds, conversationId },
     signal,
   });
 }

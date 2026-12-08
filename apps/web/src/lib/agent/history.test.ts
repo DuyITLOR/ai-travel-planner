@@ -6,6 +6,7 @@ import {
   formatUpdatedAt,
   groupByDay,
   restore,
+  selectionText,
 } from './history';
 
 const at = '2026-12-05T02:13:40.101Z';
@@ -52,6 +53,21 @@ const offers = (text: string) =>
   });
 const schedules = () =>
   msg({ role: 'assistant', kind: 'schedule', text: plan.text, payload: plan });
+const chosen = { placeIds: ['p001'], pinnedIds: ['p001'], droppedIds: ['p047', 'p060'] };
+const selects = (payload: Record<string, string[]> = chosen) =>
+  msg({
+    role: 'user',
+    kind: 'selection',
+    text: 'Xếp lịch với 1 điểm: Bảo tàng Chứng tích Chiến tranh. Ghim 1 điểm. Bỏ 2 điểm.',
+    payload,
+  });
+const failsWith = (type: string, status: number) =>
+  msg({
+    role: 'assistant',
+    kind: 'error',
+    text: 'Agent chưa trả lời được.',
+    payload: { type, status },
+  });
 
 const ids = () => {
   let n = 0;
@@ -115,6 +131,16 @@ describe('restore (stored messages back into the chat)', () => {
     expect(restored.offer!.id).not.toBe(restored.lines.at(-1)!.id);
   });
 
+  it('the cards hang under their own Agent line, so a later selection comes after them', () => {
+    const restored = restore(
+      [userText('a'), offers('cũ'), userText('b'), offers('mới'), selects()],
+      ids(),
+    );
+    const at = restored.lines.findIndex((l) => l.id === restored.offer!.lineId);
+    expect(restored.lines[at]!.text).toBe('mới');
+    expect(restored.lines[at + 1]!.selection).toBe(true);
+  });
+
   it('shows the question form only when the conversation ends on it', () => {
     expect(restore([userText('a'), asks('Mấy người?', [question])], ids()).asking).toMatchObject({
       questions: [question],
@@ -132,6 +158,7 @@ describe('restore (stored messages back into the chat)', () => {
       plan: null,
       asking: null,
       failure: null,
+      lastSelection: null,
     });
   });
 
@@ -154,6 +181,102 @@ describe('restore (stored messages back into the chat)', () => {
     expect(restore([userText('Mai đi'), fails, userText('Lại'), asks('x')], ids()).failure).toBe(
       null,
     );
+  });
+});
+
+describe('restore: the selection of section 4.2 (4.7 kind selection)', () => {
+  it('is a line marked as a selection, and puts its pins and drops back on the cards', () => {
+    const restored = restore(
+      [userText('Mai đi'), offers('Chọn 1 điểm.'), selects(), schedules()],
+      ids(),
+    );
+    expect(restored.lines.map(({ role, text, selection }) => ({ role, text, selection }))).toEqual([
+      { role: 'user', text: 'Mai đi', selection: undefined },
+      { role: 'assistant', text: 'Chọn 1 điểm.', selection: undefined },
+      {
+        role: 'user',
+        text: 'Xếp lịch với 1 điểm: Bảo tàng Chứng tích Chiến tranh. Ghim 1 điểm. Bỏ 2 điểm.',
+        selection: true,
+      },
+    ]);
+    expect(restored.offer!.choices).toEqual({ p001: 'pinned', p047: 'dropped', p060: 'dropped' });
+    expect(restored.plan).toEqual(plan);
+    // The schedule came: nothing to send again.
+    expect(restored.lastSelection).toBeNull();
+  });
+
+  it('the latest selection gives the choices; a new offer starts without any', () => {
+    const later = { placeIds: ['p001'], pinnedIds: [], droppedIds: [] };
+    expect(
+      restore([offers('a'), selects(), schedules(), selects(later)], ids()).offer!.choices,
+    ).toEqual({});
+    expect(restore([offers('a'), selects(), offers('b')], ids()).offer!.choices).toBeUndefined();
+  });
+
+  it('lastSelection when the conversation ends on a selection, or a selection then an error', () => {
+    const turn = { request, ...chosen };
+    expect(restore([userText('a'), offers('b'), selects()], ids()).lastSelection).toEqual(turn);
+    const failed = restore(
+      [userText('a'), offers('b'), selects(), failsWith('agent-failed', 502)],
+      ids(),
+    );
+    expect(failed.lastSelection).toEqual(turn);
+    expect(failed.failure).toMatchObject({ type: 'agent-failed', status: 502 });
+    expect(failed.lines.at(-1)!.selection).toBe(true);
+    // A text turn after it, or its error followed by more talk: a 4.1 turn, not this one.
+    expect(
+      restore([offers('b'), selects(), failsWith('internal', 500), userText('Lại')], ids())
+        .lastSelection,
+    ).toBeNull();
+    expect(
+      restore([offers('b'), selects(), userText('Thôi'), failsWith('internal', 500)], ids())
+        .lastSelection,
+    ).toBeNull();
+    // No offer before it: no request to send again.
+    expect(restore([selects()], ids()).lastSelection).toBeNull();
+  });
+});
+
+describe('selectionText (the 4.7 template the server writes)', () => {
+  it('matches the example of the contract', () => {
+    expect(
+      selectionText(
+        [
+          'Bảo tàng Chứng tích Chiến tranh',
+          'Bánh mì Huỳnh Hoa',
+          'Cà phê Vợt Cheo Leo',
+          'Bảo tàng Lực lượng Vũ trang miền Đông Nam Bộ',
+          'Bảo tàng Lịch sử Thành phố Hồ Chí Minh',
+          'Chill Skybar',
+          'Yoko Cafe',
+        ],
+        1,
+        3,
+      ),
+    ).toBe(
+      'Xếp lịch với 7 điểm: Bảo tàng Chứng tích Chiến tranh, Bánh mì Huỳnh Hoa, Cà phê Vợt Cheo Leo, Bảo tàng Lực lượng Vũ trang miền Đông Nam Bộ, Bảo tàng Lịch sử Thành phố Hồ Chí Minh và 2 điểm khác. Ghim 1 điểm. Bỏ 3 điểm.',
+    );
+  });
+
+  it('leaves out the pin and drop sentences at 0, and names five at most', () => {
+    expect(selectionText(['A'], 0, 0)).toBe('Xếp lịch với 1 điểm: A.');
+    expect(selectionText(['A', 'B', 'C', 'D', 'E'], 0, 2)).toBe(
+      'Xếp lịch với 5 điểm: A, B, C, D, E. Bỏ 2 điểm.',
+    );
+    expect(selectionText(['A', 'B', 'C', 'D', 'E', 'F'], 3, 0)).toBe(
+      'Xếp lịch với 6 điểm: A, B, C, D, E và 1 điểm khác. Ghim 3 điểm.',
+    );
+  });
+
+  it('cuts each name to 60 characters, an emoji counting once, and stays short', () => {
+    const cut = selectionText(['😀'.repeat(70)], 0, 0);
+    expect(cut).toBe(`Xếp lịch với 1 điểm: ${'😀'.repeat(60)}.`);
+    const long = selectionText(
+      Array.from({ length: 12 }, () => 'ệ'.repeat(500)),
+      12,
+      12,
+    );
+    expect(Array.from(long).length).toBeLessThanOrEqual(2000);
   });
 });
 
