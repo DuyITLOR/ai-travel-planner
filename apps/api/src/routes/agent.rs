@@ -2,8 +2,9 @@
 //! `GET /agent/conversations/{id}`: docs/contract/agent.md. The `POST` checks run in the order
 //! of its section 2: method (route fallback), sign-in (`AuthUser`), Content-Type, size, JSON,
 //! fields, place ids (schedule only), the conversation (6b), model configured, then step 8:
-//! schedule runs the agent; suggest saves the user's message, answers `202` and runs the agent
-//! in the background. The `GET` checks have their own order: method, sign-in, id, database.
+//! each saves the user's message (schedule loads menus and travel times first and saves a
+//! `selection`), answers `202` and runs the agent in the background. The `GET` checks have their
+//! own order: method, sign-in, id, database.
 
 use std::{sync::Arc, time::Duration};
 
@@ -27,9 +28,9 @@ use crate::{
         llm::ChatModel,
         model::{
             AnswerPair, CandidateView, ChatLine, ConversationListView, ConversationView, PlaceData,
-            QuestionView, ScheduleReply, SuggestAcceptedView, SuggestBody, SuggestReply,
-            TripRequest, field_error, parse_conversation_id, parse_schedule_body,
-            parse_suggest_body,
+            QuestionView, ScheduleBody, ScheduleReply, SelectionPayload, SuggestAcceptedView,
+            SuggestBody, SuggestReply, TripRequest, field_error, parse_conversation_id,
+            parse_schedule_body, parse_suggest_body, selection_text,
         },
         run::{self, AgentError},
         store::StoreError,
@@ -41,8 +42,8 @@ use crate::{
 /// Section 1: 20 messages of 2000 Vietnamese characters reach about 120 KB.
 pub const MAX_BODY_BYTES: usize = 128 * 1024;
 
-/// Section 4.1: the background turn of `/agent/suggest` ends within 120 s in all, on top of
-/// the agent's own 90 s of section 4.4, so the web (which waits 130 s) always sees a message.
+/// Sections 4.1 and 4.2: a background turn ends within 120 s in all, on top of the agent's own
+/// 90 s of section 4.4, so the web (which waits 130 s) always sees a message.
 pub const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Asia/Ho_Chi_Minh has no daylight saving time: always UTC+7.
@@ -122,21 +123,6 @@ fn agent_error_kind(err: &AgentError) -> ProblemType {
     }
 }
 
-fn agent_problem(err: AgentError) -> Problem {
-    match agent_error_kind(&err) {
-        ProblemType::AgentUnavailable => Problem::new(
-            ProblemType::AgentUnavailable,
-            "The planning agent cannot be reached right now. Try again in a few minutes.",
-        ),
-        ProblemType::AgentFailed => Problem::new(
-            ProblemType::AgentFailed,
-            "The planning agent did not give a usable answer. Try again.",
-        ),
-        ProblemType::DatabaseUnavailable => database_unavailable(),
-        _ => Problem::internal(),
-    }
-}
-
 /// Steps 2 to 4: Content-Type, size and JSON of the body, which must be an object.
 async fn read_object(headers: &HeaderMap, body: Body) -> Result<Map<String, Value>, Problem> {
     // 2. Content-Type
@@ -191,8 +177,8 @@ async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> R
     }
 }
 
-/// Appends messages nobody waits on: a schedule (section 4.2: saving never turns its `200`
-/// into an error) or a background reply (4.1). A failure is only logged.
+/// Appends the message that ends a background turn (sections 4.1, 4.2); nobody waits on it, so
+/// a failure is only logged.
 async fn save_quietly(state: &AppState, user: Uuid, target: Target, messages: Vec<NewMessage>) {
     match state.conversations.append(user, target, messages).await {
         Ok(_) => {}
@@ -274,8 +260,8 @@ fn reply_message(reply: &SuggestReply, context: Option<u64>) -> Option<NewMessag
     Some(message.with_context_tokens(context))
 }
 
-/// Section 4.1: the `error` message that ends a background turn without an answer; its
-/// `payload` is the section 4.7 `{ type, status }`.
+/// Sections 4.1 and 4.2: the `error` message that ends a background turn without an answer;
+/// its `payload` is the section 4.7 `{ type, status }`.
 fn error_message(kind: ProblemType) -> NewMessage {
     let text = match kind {
         ProblemType::AgentFailed => "Agent chưa trả lời được, bạn thử lại nhé.",
@@ -285,6 +271,22 @@ fn error_message(kind: ProblemType) -> NewMessage {
     };
     let body = json!({ "type": kind.slug(), "status": kind.status().as_u16() });
     NewMessage::assistant(MessageKind::Error, text, body)
+}
+
+/// The one assistant message that ends a background turn: the reply, or an `error` for a failed
+/// run, a reply that cannot be encoded, or a turn past `agent_turn_timeout` (`agent-failed`).
+fn turn_message<T>(
+    outcome: Result<Result<T, AgentError>, tokio::time::error::Elapsed>,
+    reply: impl FnOnce(T) -> Option<NewMessage>,
+) -> NewMessage {
+    match outcome {
+        Ok(Ok(done)) => reply(done).unwrap_or_else(|| error_message(ProblemType::Internal)),
+        Ok(Err(err)) => error_message(agent_error_kind(&err)),
+        Err(_) => {
+            tracing::warn!("the background agent turn reached its time limit");
+            error_message(ProblemType::AgentFailed)
+        }
+    }
 }
 
 fn today_in_vietnam() -> NaiveDate {
@@ -372,15 +374,8 @@ async fn run_turn(
         state.agent_deadline,
         state.agent_planner,
     );
-    let message = match tokio::time::timeout(state.agent_turn_timeout, run).await {
-        Ok(Ok(outcome)) => reply_message(&outcome.reply, outcome.context)
-            .unwrap_or_else(|| error_message(ProblemType::Internal)),
-        Ok(Err(err)) => error_message(agent_error_kind(&err)),
-        Err(_) => {
-            tracing::warn!("the background agent turn reached its time limit");
-            error_message(ProblemType::AgentFailed)
-        }
-    };
+    let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
+    let message = turn_message(outcome, |o| reply_message(&o.reply, o.context));
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
 }
 
@@ -404,48 +399,105 @@ async fn handle_schedule(
 ) -> Result<Response, Problem> {
     let obj = read_object(&headers, body).await?;
     // 5. Fields
-    let body = parse_schedule_body(&obj).map_err(validation)?;
-    let ids = &body.place_ids;
+    let ScheduleBody {
+        request,
+        place_ids: ids,
+        pinned_ids,
+        dropped_ids,
+        conversation_id,
+    } = parse_schedule_body(&obj).map_err(validation)?;
     // 6. Every place id is in the database
-    let places = state.places.places(ids).await.map_err(store_problem)?;
-    let missing: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| !places.iter().any(|p| &p.id == *id))
-        .map(|(i, _)| field_error(&format!("/placeIds/{i}"), "no place with this id"))
-        .collect();
+    let places = state.places.places(&ids).await.map_err(store_problem)?;
+    let mut names = Vec::with_capacity(ids.len());
+    let mut missing = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        match places.iter().find(|p| &p.id == id) {
+            Some(p) => names.push(p.name.as_str()),
+            None => missing.push(field_error(
+                &format!("/placeIds/{i}"),
+                "no place with this id",
+            )),
+        }
+    }
     if !missing.is_empty() {
         return Err(validation(missing));
     }
     // 6b. The conversation is the caller's
-    check_conversation(&state, user, body.conversation_id).await?;
+    check_conversation(&state, user, Some(conversation_id)).await?;
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;
-    // 8. Agent, on the chosen places' menus and travel times
-    let menu = state.places.menus(ids).await.map_err(store_problem)?;
+    // 8. The chosen places' menus and travel times, then the `selection` message: the schedule
+    // reaches the web only through the database, so a turn that cannot be saved never runs.
+    let menu = state.places.menus(&ids).await.map_err(store_problem)?;
     let travel = state
         .places
-        .travel_times(ids)
+        .travel_times(&ids)
         .await
         .map_err(store_problem)?;
+    let selection = SelectionPayload {
+        place_ids: &ids,
+        pinned_ids: &pinned_ids,
+        dropped_ids: &dropped_ids,
+    };
+    let message = NewMessage {
+        role: Role::User,
+        kind: MessageKind::Selection,
+        text: selection_text(&names, pinned_ids.len(), dropped_ids.len()),
+        payload: Some(payload(&selection).ok_or_else(Problem::internal)?),
+        context_tokens: None,
+    };
+    let appended = state
+        .conversations
+        .append(user, Target::Existing(conversation_id), vec![message])
+        .await
+        .map_err(conversation_problem)?;
+    let Some(message_id) = appended.last_message_id else {
+        tracing::error!("saving the selection returned no message id");
+        return Err(Problem::internal());
+    };
+    // Saved: `202`; the agent schedules in the background and ends with one assistant message.
+    let accepted = SuggestAcceptedView::new(
+        appended.conversation_id,
+        message_id,
+        state.agent_context_tokens,
+    );
     let data = PlaceData::new(places, menu, travel);
-    let reply = run::schedule(
-        model.as_ref(),
-        &body.request,
-        ids,
-        &data,
-        state.agent_deadline,
-    )
-    .await
-    .map_err(agent_problem)?;
+    tokio::spawn(run_schedule_turn(
+        state,
+        model,
+        user,
+        appended.conversation_id,
+        ScheduleJob { request, ids, data },
+    ));
+    Ok(json_response(StatusCode::ACCEPTED, &accepted))
+}
 
-    // Section 4.2: saved only into a conversation the client named; the response is unchanged.
-    if let Some(id) = body.conversation_id
-        && let Some(message) = schedule_message(&reply)
-    {
-        save_quietly(&state, user, Target::Existing(id), vec![message]).await;
-    }
-    Ok(json_response(StatusCode::OK, &reply))
+/// What the background schedule turn works on, all read before the `202`.
+struct ScheduleJob {
+    request: TripRequest,
+    ids: Vec<String>,
+    data: PlaceData,
+}
+
+/// Section 4.2: runs the schedule agent within `agent_turn_timeout` and appends exactly one
+/// assistant message, the `schedule` or an `error`.
+async fn run_schedule_turn(
+    state: AppState,
+    model: Arc<dyn ChatModel>,
+    user: Uuid,
+    conversation: Uuid,
+    job: ScheduleJob,
+) {
+    let run = run::schedule(
+        model.as_ref(),
+        &job.request,
+        &job.ids,
+        &job.data,
+        state.agent_deadline,
+    );
+    let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
+    let message = turn_message(outcome, |reply| schedule_message(&reply));
+    save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
 }
 
 fn schedule_message(reply: &ScheduleReply) -> Option<NewMessage> {

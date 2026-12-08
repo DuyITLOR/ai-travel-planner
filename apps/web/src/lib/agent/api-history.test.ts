@@ -30,14 +30,6 @@ const request = {
   budgetPerPersonVnd: 500000,
   interests: [],
 };
-const plan = {
-  text: 'Lịch 0 điểm.',
-  stops: [],
-  cost: { perPersonVnd: 0, people: 4, totalVnd: 0, budgetPerPersonVnd: 500000 },
-  violations: [],
-  complete: true,
-  warnings: [],
-};
 const messages = [{ role: 'user' as const, text: 'Mai đi' }];
 const sentBody = () => JSON.parse(fetchMock.mock.calls[0]![1].body) as Record<string, unknown>;
 
@@ -56,13 +48,18 @@ describe('agent api client: chat history (sections 4.1, 4.2, 4.6, 4.7)', () => {
     expect(sentBody()).toEqual({ messages, conversationId: ID, answers });
   });
 
-  it('schedule sends conversationId only when it is set', async () => {
-    fetchMock.mockImplementation(async () => json(plan));
-    await schedule(request, ['p001'], undefined, null);
-    expect(sentBody()).toEqual({ request, placeIds: ['p001'] });
-    fetchMock.mockClear();
-    await schedule(request, ['p001'], undefined, ID);
-    expect(sentBody()).toEqual({ request, placeIds: ['p001'], conversationId: ID });
+  it('schedule always sends the conversation and the three lists, empty ones too', async () => {
+    fetchMock.mockImplementation(async () =>
+      json({ conversationId: ID, messageId: 8, contextLimit: 65536 }, 202),
+    );
+    await schedule(request, { placeIds: ['p001'], pinnedIds: [], droppedIds: [] }, ID);
+    expect(sentBody()).toEqual({
+      request,
+      placeIds: ['p001'],
+      pinnedIds: [],
+      droppedIds: [],
+      conversationId: ID,
+    });
   });
 
   it('conversations: GET with the token, parsed with its schema', async () => {

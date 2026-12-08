@@ -58,6 +58,8 @@ impl Role {
 pub enum MessageKind {
     Text,
     Answers,
+    /// Section 4.2: what the user kept, pinned and dropped; never sent to the model.
+    Selection,
     Question,
     Candidates,
     Schedule,
@@ -70,6 +72,7 @@ impl MessageKind {
         match self {
             Self::Text => "text",
             Self::Answers => "answers",
+            Self::Selection => "selection",
             Self::Question => "question",
             Self::Candidates => "candidates",
             Self::Schedule => "schedule",
@@ -240,6 +243,23 @@ impl InMemoryConversationStore {
             mode,
             inner: Mutex::default(),
         }
+    }
+
+    /// Adds a conversation of `user` with a known id and no message, so a test can name it in
+    /// a request that requires one (section 4.2 `conversationId`).
+    pub fn with_conversation(self, user: Uuid, id: Uuid, title: &str) -> Self {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let now = inner.tick();
+            inner.conversations.push(Row {
+                id,
+                user,
+                title: title.to_string(),
+                updated_at: now,
+                messages: Vec::new(),
+            });
+        }
+        self
     }
 
     fn check_mode(&self) -> ConversationResult<()> {

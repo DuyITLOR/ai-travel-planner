@@ -35,6 +35,8 @@ const accepted = {
   contextLimit: 65536,
 };
 
+const chosen = { placeIds: ['p001', 'p091'], pinnedIds: ['p091'], droppedIds: ['p047'] };
+
 const reply = {
   text: 'Lịch 1 điểm, mỗi người khoảng 60.000đ.',
   stops: [
@@ -110,12 +112,42 @@ describe('agent api client', () => {
     expect(err).toMatchObject({ status: 503, slug: 'database-unavailable' });
   });
 
-  it('schedule: sends the request and the kept place ids, parses the reply', async () => {
-    fetchMock.mockResolvedValue(json(reply));
-    await expect(schedule(request, ['p001'])).resolves.toMatchObject({ complete: true });
+  it('schedule: POST /agent/schedule with the selection and the conversation, parses the 202', async () => {
+    fetchMock.mockResolvedValue(json(accepted, 202));
+    const controller = new AbortController();
+    await expect(
+      schedule(request, chosen, accepted.conversationId, controller.signal),
+    ).resolves.toEqual(accepted);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(`${API_URL}/agent/schedule`);
-    expect(JSON.parse(init.body)).toEqual({ request, placeIds: ['p001'] });
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({
+      authorization: 'Bearer tok',
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(init.body)).toEqual({
+      request,
+      placeIds: ['p001', 'p091'],
+      pinnedIds: ['p091'],
+      droppedIds: ['p047'],
+      conversationId: accepted.conversationId,
+    });
+    expect(init.signal).toBe(controller.signal);
+  });
+
+  it('schedule: a ScheduleReply is no 202 any more, and only the three lists are sent', async () => {
+    fetchMock.mockResolvedValue(json(reply));
+    await expect(schedule(request, chosen, accepted.conversationId)).rejects.toThrow();
+    fetchMock.mockResolvedValue(json(accepted, 202));
+    const withExtra = { ...chosen, extra: 1 };
+    await schedule(request, withExtra, accepted.conversationId);
+    expect(Object.keys(JSON.parse(fetchMock.mock.calls[1]![1].body)).sort()).toEqual([
+      'conversationId',
+      'droppedIds',
+      'pinnedIds',
+      'placeIds',
+      'request',
+    ]);
   });
 
   it('without a session no Authorization header is sent (the api answers 401)', async () => {
@@ -167,7 +199,11 @@ describe('agent api client', () => {
         400,
       ),
     );
-    const err = await schedule(request, ['p001', 'p999']).catch((e: unknown) => e);
+    const err = await schedule(
+      request,
+      { placeIds: ['p001', 'p999'], pinnedIds: [], droppedIds: [] },
+      accepted.conversationId,
+    ).catch((e: unknown) => e);
     expect(err).toMatchObject({
       status: 400,
       slug: 'validation',
@@ -177,8 +213,8 @@ describe('agent api client', () => {
   });
 
   it('a response that breaks the schema throws instead of reaching the page', async () => {
-    fetchMock.mockResolvedValue(json({ ...reply, cost: { ...reply.cost, perPersonVnd: 60000.5 } }));
-    await expect(schedule(request, ['p001'])).rejects.toThrow();
+    fetchMock.mockResolvedValue(json({ ...accepted, messageId: 1042.5 }, 202));
+    await expect(schedule(request, chosen, accepted.conversationId)).rejects.toThrow();
     fetchMock.mockResolvedValue(json({ kind: 'chat', text: 'hi' }));
     await expect(suggest([{ role: 'user', text: 'a' }])).rejects.toThrow();
   });

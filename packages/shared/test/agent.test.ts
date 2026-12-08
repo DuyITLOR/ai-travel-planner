@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_PROBLEMS,
   AgentContext,
+  AgentSelection,
   AgentMessageRow,
   AgentQuestion,
   AgentViolation,
@@ -23,9 +24,13 @@ const contract = readFileSync(
 );
 
 // `\r?`: a Windows checkout may have CRLF line endings.
-const examples: Record<string, unknown>[] = [
-  ...contract.matchAll(/```json\r?\n([\s\S]*?)```/g),
-].map((m) => JSON.parse(m[1]!));
+const examplesIn = (text: string): Record<string, unknown>[] =>
+  [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]!));
+const examples = examplesIn(contract);
+/** The examples of section 4.1 only: 4.2 has an abridged `schedule` message of its own. */
+const section41 = examplesIn(
+  contract.slice(contract.indexOf('### 4.1'), contract.indexOf('### 4.2')),
+);
 const find = (pred: (e: Record<string, unknown>) => boolean) => {
   const found = examples.find(pred);
   if (!found) throw new Error('example not found in docs/contract/agent.md');
@@ -51,7 +56,7 @@ describe('agent contract (docs/contract/agent.md)', () => {
   });
 
   it('the three agent messages of section 4.1 parse as StoredMessage, id and contextTokens kept', () => {
-    const replies = examples.filter(isReply);
+    const replies = section41.filter(isReply);
     expect(replies.map((r) => r.kind)).toEqual(['question', 'candidates', 'error']);
     for (const r of replies) {
       const parsed = StoredMessage.safeParse(r);
@@ -157,7 +162,7 @@ describe('agent questions (section 3 Question, 4.1 questions)', () => {
 });
 
 describe('agent context (section 4.1 contextTokens and contextLimit)', () => {
-  const replies = () => examples.filter(isReply);
+  const replies = () => section41.filter(isReply);
 
   it('the question and candidates examples carry contextTokens; the error none', () => {
     for (const r of replies()) {
@@ -402,5 +407,58 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       expect(() => rowToStoredMessage(bad)).not.toThrow();
       expect(rowToStoredMessage(bad), JSON.stringify(bad)).toBeNull();
     }
+  });
+});
+
+describe('agent schedule (4.2 202, 4.7 selection)', () => {
+  const selectionExample = () => find((e) => e.kind === 'selection');
+  const scheduleMessage = () => find((e) => e.kind === 'schedule');
+
+  it('the selection example of 4.7 parses as StoredMessage, kept as it is', () => {
+    const parsed = StoredMessage.safeParse(selectionExample());
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data).toEqual(selectionExample());
+  });
+
+  it('the schedule message of 4.2 is an assistant message with the ScheduleReply example', () => {
+    const m = scheduleMessage();
+    expect(m.role).toBe('assistant');
+    expect(m.contextTokens).toBeNull();
+    const full = StoredMessage.safeParse({ ...m, payload: scheduleExample() });
+    expect(full.success, JSON.stringify(full.error?.issues)).toBe(true);
+  });
+
+  it('a selection is a user message with three lists; pinned among kept, dropped outside', () => {
+    const example = selectionExample();
+    const payload = example.payload as AgentSelection;
+    for (const bad of [
+      { ...example, role: 'assistant' },
+      { ...example, payload: null },
+      { ...example, payload: { ...payload, pinnedIds: undefined } },
+      { ...example, payload: { ...payload, droppedIds: undefined } },
+      { ...example, payload: { ...payload, placeIds: [] } },
+      { ...example, payload: { ...payload, pinnedIds: ['p047'] } },
+      { ...example, payload: { ...payload, droppedIds: ['p001'] } },
+      { ...example, payload: { ...payload, droppedIds: ['P047'] } },
+      { ...example, text: '' },
+    ]) {
+      expect(StoredMessage.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(
+      AgentSelection.safeParse({ placeIds: ['p001'], pinnedIds: [], droppedIds: [] }).success,
+    ).toBe(true);
+    const thirteen = Array.from({ length: 13 }, (_, i) => `p${String(100 + i)}`);
+    expect(
+      AgentSelection.safeParse({ placeIds: ['p001'], pinnedIds: [], droppedIds: thirteen }).success,
+    ).toBe(false);
+  });
+
+  it('a conversation ending in a selection keeps it', () => {
+    const conversation = Conversation.parse({
+      id: '5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77',
+      title: 'Mai đi',
+      messages: [selectionExample()],
+    });
+    expect(conversation.messages.map((m) => m.kind)).toEqual(['selection']);
   });
 });

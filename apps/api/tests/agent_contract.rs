@@ -23,9 +23,9 @@ use atp_api::{
             ChatModel, GatewayModel, MAX_ANSWER_BYTES, Message, ModelError, ModelFuture, Reply,
             ToolCall, ToolChoice, Usage, parse_reply, read_capped, request_body, request_body_with,
         },
-        model::{MenuItem, Place, TravelTime},
+        model::{MenuItem, Place, TravelTime, selection_text},
         run::NEUTRAL_REASON,
-        store::InMemoryPlaceStore,
+        store::{InMemoryPlaceStore, PlaceQuery, PlaceStore, StoreError, StoreFuture},
     },
     auth::{AUDIENCE, JwtVerifier},
     build_app,
@@ -103,12 +103,25 @@ fn config() -> Config {
     }
 }
 
-/// Places from the data set, a working in-memory history, no model.
+/// LINH's conversation in every `base_state`, so a 4.2 body can name one (`conversationId` is
+/// required) without a suggest turn first.
+const CONVERSATION: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e0f);
+
+/// A history store in `mode` that already holds LINH's `CONVERSATION`.
+fn seeded_history(mode: Mode) -> Arc<InMemoryConversationStore> {
+    Arc::new(InMemoryConversationStore::new(mode).with_conversation(
+        LINH,
+        CONVERSATION,
+        "Mai đi bảo tàng",
+    ))
+}
+
+/// Places from the data set, a working in-memory history holding `CONVERSATION`, no model.
 fn base_state() -> AppState {
     AppState::new(Db::disabled())
         .with_places(Arc::new(store()))
         .with_auth(JwtVerifier::new(Some(SECRET)))
-        .with_conversations(Arc::new(InMemoryConversationStore::new(Mode::Working)))
+        .with_conversations(seeded_history(Mode::Working))
 }
 
 fn app_with(model: &Arc<Scripted>) -> Router {
@@ -265,8 +278,13 @@ fn ask(text: &str) -> Value {
     json!({ "messages": [{ "role": "user", "text": text }] })
 }
 
+/// A 4.2 body into `CONVERSATION`, the conversation `base_state` gives LINH.
+fn schedule_body<S: serde::Serialize>(request: &Value, ids: &[S]) -> Value {
+    json!({ "request": request, "placeIds": ids, "conversationId": CONVERSATION.to_string() })
+}
+
 fn plan_body(day: &str, ids: &[&str]) -> Value {
-    json!({ "request": trip(day), "placeIds": ids })
+    schedule_body(&trip(day), ids)
 }
 
 // ---------- a turn of /agent/suggest (section 4.1) ----------
@@ -348,6 +366,29 @@ async fn turn(app: &Router, body: Value) -> Turn {
     turn_as(app, LINH, body).await
 }
 
+// ---------- a turn of /agent/schedule (section 4.2) ----------
+
+/// Posts a 4.2 body as LINH: the `202` (section 4.2) and the agent message that ended the turn.
+async fn schedule_turn(app: &Router, body: Value) -> Turn {
+    let res = post(app, "/agent/schedule", body).await;
+    let (id, message_id) = accepted(&res);
+    let reply = reply_after(app, LINH, &id, message_id).await;
+    Turn {
+        accepted: res.json,
+        reply,
+    }
+}
+
+/// The ScheduleReply of a turn that ended with a `schedule` message (sections 4.2, 4.7).
+async fn scheduled(app: &Router, body: Value) -> Value {
+    let reply = schedule_turn(app, body).await.reply;
+    assert_eq!(reply["role"], "assistant", "{reply}");
+    assert_eq!(reply["kind"], "schedule", "{reply}");
+    assert_eq!(reply["text"], reply["payload"]["text"], "{reply}");
+    assert_eq!(reply["contextTokens"], Value::Null, "{reply}");
+    reply["payload"].clone()
+}
+
 /// A `question` message with this text, no Question and no usage.
 fn assert_question(m: &Value, text: &str) {
     assert_eq!(m["role"], "assistant", "{m}");
@@ -426,8 +467,19 @@ fn contract_table() -> &'static Vec<Row> {
 
 /// The ```json blocks of the contract.
 fn examples() -> Vec<Value> {
-    contract()
-        .split("```json")
+    examples_in(contract())
+}
+
+/// The ```json blocks of the contract between the headings `from` and `to`.
+fn examples_between(from: &str, to: &str) -> Vec<Value> {
+    let doc = contract();
+    let start = doc.find(from).unwrap_or_else(|| panic!("{from}"));
+    let end = doc.find(to).unwrap_or_else(|| panic!("{to}"));
+    examples_in(&doc[start..end])
+}
+
+fn examples_in(text: &str) -> Vec<Value> {
+    text.split("```json")
         .skip(1)
         .filter_map(|chunk| chunk.split("```").next())
         .map(|block| serde_json::from_str(block).expect("a json example parses"))
@@ -628,7 +680,7 @@ async fn s2_5_400_validation_for_13_place_ids_and_duplicates() {
     let res = post(
         &app,
         "/agent/schedule",
-        json!({ "request": trip("2026-12-05"), "placeIds": ids }),
+        schedule_body(&trip("2026-12-05"), &ids),
     )
     .await;
     assert_problem(&res, ProblemType::Validation);
@@ -663,7 +715,8 @@ async fn s2_5_400_validation_for_every_broken_trip_field() {
             "/request/end",
             "/request/people",
             "/request/budgetPerPersonVnd",
-            "/request/interests/0"
+            "/request/interests/0",
+            "/conversationId"
         ]
     );
 
@@ -677,12 +730,7 @@ async fn s2_5_400_validation_for_every_broken_trip_field() {
     ] {
         let mut request = trip("2026-12-05");
         request[field] = value;
-        let res = post(
-            &app,
-            "/agent/schedule",
-            json!({ "request": request, "placeIds": ["p001"] }),
-        )
-        .await;
+        let res = post(&app, "/agent/schedule", schedule_body(&request, &["p001"])).await;
         assert_problem(&res, ProblemType::Validation);
         assert_eq!(pointers(&res), vec![format!("/request/{field}")]);
     }
@@ -928,25 +976,18 @@ async fn s3_reason_and_interests_are_bounded_in_utf16_units_like_the_browser() {
     let app = app_with(&Scripted::new(vec![]));
     let mut request = trip("2026-12-05");
     request["interests"] = json!(["😀".repeat(21)]);
-    let res = post(
-        &app,
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001"] }),
-    )
-    .await;
+    let res = post(&app, "/agent/schedule", schedule_body(&request, &["p001"])).await;
     assert_problem(&res, ProblemType::Validation);
     assert_eq!(pointers(&res), vec!["/request/interests/0"]);
 
     let model = Scripted::new(vec![says(example_answer())]);
     let mut request = trip("2026-12-05");
     request["interests"] = json!(["😀".repeat(20)]);
-    let res = post(
+    scheduled(
         &app_with(&model),
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001", "p091", "p126"] }),
+        schedule_body(&request, &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
 }
 
 #[tokio::test]
@@ -1012,18 +1053,16 @@ fn example_answer() -> Value {
 #[tokio::test]
 async fn s4_2_valid_plan_is_the_section_3_example_and_complete() {
     let model = Scripted::new(vec![says(example_answer())]);
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     let example = examples()
         .into_iter()
         .find(|e| e.get("stops").is_some() && e.get("complete").is_some())
         .expect("the ScheduleReply example of section 3");
-    assert_eq!(res.json, example);
+    assert_eq!(plan, example);
     assert_eq!(model.calls(), 1);
 }
 
@@ -1038,23 +1077,17 @@ async fn s4_5_model_prices_are_ignored_and_server_prices_used() {
         }],
         "cost": { "perPersonVnd": 1, "totalVnd": 4 }
     }))]);
-    let res = post(
-        &app_with(&model),
-        "/agent/schedule",
-        plan_body("2026-12-05", &["p001"]),
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    let stop = &res.json["stops"][0];
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
+    let stop = &plan["stops"][0];
     assert_eq!(stop["name"], "Bảo tàng Chứng tích Chiến tranh");
     assert_eq!(stop["items"][0]["name"], "Vé thông thường (người lớn)");
     assert_eq!(stop["items"][0]["unitPriceVnd"], 60000);
     assert_eq!(stop["costPerPersonVnd"], 120000);
     assert_eq!(
-        res.json["cost"],
+        plan["cost"],
         json!({ "perPersonVnd": 120000, "people": 4, "totalVnd": 480000, "budgetPerPersonVnd": 500000 })
     );
-    assert!(!res.json["text"].as_str().unwrap().contains("1đ"));
+    assert!(!plan["text"].as_str().unwrap().contains("1đ"));
 }
 
 #[tokio::test]
@@ -1067,24 +1100,22 @@ async fn s4_5_unknown_places_and_items_are_dropped_and_reported() {
             { "placeId": "p091", "start": "11:00", "end": "11:30", "items": [] }
         ]}))),
     );
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    let rules: Vec<&str> = res.json["violations"]
+    let rules: Vec<&str> = plan["violations"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v["rule"].as_str().unwrap())
         .collect();
     assert_eq!(rules, vec!["unknown-item", "unknown-place"]);
-    assert_eq!(res.json["violations"][0]["placeId"], "p001");
-    assert_eq!(res.json["stops"].as_array().unwrap().len(), 1);
-    assert_eq!(res.json["stops"][0]["items"].as_array().unwrap().len(), 1);
-    assert_eq!(res.json["complete"], false);
+    assert_eq!(plan["violations"][0]["placeId"], "p001");
+    assert_eq!(plan["stops"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["stops"][0]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["complete"], false);
 }
 
 #[tokio::test]
@@ -1097,16 +1128,14 @@ async fn s4_5_closed_place_gets_repaired_once() {
         { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
     ]});
     let model = Scripted::new(vec![says(closed), says(fixed)]);
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
         plan_body("2026-12-07", &["p001", "p002"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert_eq!(res.json["complete"], true);
-    assert_eq!(res.json["violations"], json!([]));
-    assert_eq!(res.json["stops"][0]["placeId"], "p001");
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["violations"], json!([]));
+    assert_eq!(plan["stops"][0]["placeId"], "p001");
     assert_eq!(model.calls(), 2);
     let Some(Message::User(feedback)) = model.request(1).last().cloned() else {
         panic!("the repair round did not tell the model what was wrong");
@@ -1120,24 +1149,18 @@ async fn s4_4_still_violating_after_two_rounds_returns_complete_false() {
         { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
     ]}));
     let model = Scripted::with_fallback(vec![], Some(closed));
-    let res = post(
-        &app_with(&model),
-        "/agent/schedule",
-        plan_body("2026-12-07", &["p002"]),
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-07", &["p002"])).await;
     assert_eq!(model.calls(), 3, "the first answer and 2 repair rounds");
-    assert_eq!(res.json["complete"], false);
+    assert_eq!(plan["complete"], false);
     assert_eq!(
-        res.json["violations"],
+        plan["violations"],
         json!([{
             "rule": "outside-opening-hours",
-            "message": res.json["violations"][0]["message"],
+            "message": plan["violations"][0]["message"],
             "placeId": "p002"
         }])
     );
-    assert_eq!(res.json["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["warnings"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1152,13 +1175,11 @@ async fn s4_4_stops_after_12_tool_calls_with_the_best_draft() {
             json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
         )),
     );
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001", "p091", "p126"] }),
+        schedule_body(&request, &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     // 12 turns that each call a tool, then one last turn with no tool offered; its answer is
     // one more tool call, which is not run, so the best draft is returned.
     assert_eq!(model.calls(), 13);
@@ -1170,8 +1191,8 @@ async fn s4_4_stops_after_12_tool_calls_with_the_best_draft() {
     assert_eq!(tool_results, 12, "no 13th tool result");
     assert_eq!(model.choice(11), ToolChoice::Auto);
     assert_eq!(model.choice(12), ToolChoice::None);
-    assert_eq!(res.json["complete"], false);
-    let over = res.json["violations"].as_array().unwrap().last().unwrap();
+    assert_eq!(plan["complete"], false);
+    let over = plan["violations"].as_array().unwrap().last().unwrap();
     assert_eq!(
         (
             over["rule"].clone(),
@@ -1181,7 +1202,7 @@ async fn s4_4_stops_after_12_tool_calls_with_the_best_draft() {
         (json!("over-budget"), json!(166000), json!(10000))
     );
     assert!(over.get("placeId").is_none(), "absent, not null");
-    assert!(res.json["warnings"][0].as_str().unwrap().contains("12"));
+    assert!(plan["warnings"][0].as_str().unwrap().contains("12"));
 }
 
 #[tokio::test]
@@ -1196,22 +1217,20 @@ async fn s4_4_schedule_answers_after_the_12th_tool_call() {
         .collect();
     steps.push(says(example_answer()));
     let model = Scripted::new(steps);
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert_eq!(res.json["complete"], true);
-    assert_eq!(res.json["stops"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["stops"].as_array().unwrap().len(), 3);
     assert_eq!(model.calls(), 13);
     assert_eq!(model.choice(12), ToolChoice::None);
     let Some(Message::User(reminder)) = model.request(12).last().cloned() else {
         panic!("the last turn did not remind the model to answer");
     };
     assert!(reminder.contains("12"));
-    assert!(res.json["warnings"][0].as_str().unwrap().contains("12"));
+    assert!(plan["warnings"][0].as_str().unwrap().contains("12"));
 }
 
 #[tokio::test]
@@ -1283,21 +1302,19 @@ async fn s4_4_the_best_draft_has_stops_and_a_final_answer_wins_over_a_probe() {
         vec![calls("validate_plan", json!({ "stops": [] }))],
         Some(say(example_answer())),
     );
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001", "p091", "p126"] }),
+        schedule_body(&request, &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(
         model.calls(),
         4,
         "the probe, the first answer and 2 repair rounds"
     );
-    assert_eq!(res.json["complete"], false);
-    assert_eq!(res.json["stops"].as_array().unwrap().len(), 3);
-    let warnings = res.json["warnings"].as_array().unwrap();
+    assert_eq!(plan["complete"], false);
+    assert_eq!(plan["stops"].as_array().unwrap().len(), 3);
+    let warnings = plan["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].as_str().unwrap().contains("vẫn còn vi phạm"));
 
@@ -1310,26 +1327,19 @@ async fn s4_4_the_best_draft_has_stops_and_a_final_answer_wins_over_a_probe() {
         vec![calls("validate_plan", probe)],
         Some(say(example_answer())),
     );
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001", "p091", "p126"] }),
+        schedule_body(&request, &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert_eq!(res.json["complete"], true);
-    assert_eq!(res.json["stops"].as_array().unwrap().len(), 1);
-    assert_eq!(res.json["warnings"], json!([]));
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["stops"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["warnings"], json!([]));
 
     // Only empty drafts: no schedule at all.
     let model = Scripted::with_fallback(vec![], Some(say(json!({ "stops": [] }))));
-    let res = post(
-        &app_with(&model),
-        "/agent/schedule",
-        plan_body("2026-12-05", &["p001"]),
-    )
-    .await;
-    assert_problem(&res, ProblemType::AgentFailed);
+    let t = schedule_turn(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
+    assert_error_message(&t.reply, ProblemType::AgentFailed);
 }
 
 #[tokio::test]
@@ -1343,17 +1353,11 @@ async fn s3_a_repeated_item_is_one_line_with_the_quantities_summed_up_to_20() {
     }]}))]);
     let mut request = trip("2026-12-05");
     request["budgetPerPersonVnd"] = json!(2_000_000);
-    let res = post(
-        &app_with(&model),
-        "/agent/schedule",
-        json!({ "request": request, "placeIds": ["p001"] }),
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    let items = res.json["stops"][0]["items"].as_array().unwrap();
+    let plan = scheduled(&app_with(&model), schedule_body(&request, &["p001"])).await;
+    let items = plan["stops"][0]["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["quantity"], 20);
-    assert_eq!(res.json["stops"][0]["costPerPersonVnd"], 1_200_000);
+    assert_eq!(plan["stops"][0]["costPerPersonVnd"], 1_200_000);
 }
 
 #[tokio::test]
@@ -1362,31 +1366,28 @@ async fn s4_4_deadline_returns_the_best_draft() {
     let state = base_state()
         .with_model(model.clone())
         .with_agent_deadline(Duration::from_millis(300));
-    let res = post(
+    let plan = scheduled(
         &build_app(&config(), state),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert_eq!(res.json["complete"], true);
-    assert_eq!(res.json["stops"].as_array().unwrap().len(), 3);
-    assert_eq!(res.json["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["stops"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["warnings"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn s4_4_deadline_without_a_draft_is_502() {
+async fn s4_4_deadline_without_a_draft_ends_with_agent_failed() {
     let model = Scripted::new(vec![Step::Hang]);
     let state = base_state()
         .with_model(model.clone())
         .with_agent_deadline(Duration::from_millis(200));
-    let res = post(
+    let t = schedule_turn(
         &build_app(&config(), state),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001"]),
     )
     .await;
-    assert_problem(&res, ProblemType::AgentFailed);
+    assert_error_message(&t.reply, ProblemType::AgentFailed);
 }
 
 // ---------- the gateway's wire format ----------
@@ -2268,7 +2269,7 @@ fn app_context(model: &Arc<Scripted>, planner: bool, limit: u64) -> Router {
 /// The three agent messages of section 4.1, as 4.7 shows them (not the snake_case Realtime row
 /// of 4.8).
 fn reply_examples() -> Vec<Value> {
-    examples()
+    examples_between("### 4.1", "### 4.2")
         .into_iter()
         .filter(|e| {
             e.get("role") == Some(&json!("assistant")) && e.get("conversation_id").is_none()
@@ -2376,14 +2377,12 @@ async fn s4_1_the_question_kind_carries_context_too() {
 #[tokio::test]
 async fn s4_1_schedule_has_no_context() {
     let model = Scripted::new(vec![with_usage(says(example_answer()), 5000, 300)]);
-    let res = post(
+    let plan = scheduled(
         &app_with(&model),
-        "/agent/schedule",
         plan_body("2026-12-05", &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert!(res.json.get("context").is_none(), "{}", res.json);
+    assert!(plan.get("context").is_none(), "{}", plan);
 }
 
 // ---------- chat history: 4.1, 4.2 saving; 4.6, 4.7 reading ----------
@@ -2792,38 +2791,59 @@ async fn s4_2_schedule_saved_into_the_conversation() {
     let model = Scripted::new(vec![question("Ngày nào?"), says(example_answer())]);
     let app = app_history(&model, &history(Mode::Working));
     let id = start_conversation(&app, LINH, "Mai đi bảo tàng").await;
-    let res = post(
+    let t = schedule_turn(
         &app,
-        "/agent/schedule",
         with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
-    assert!(res.json.get("conversationId").is_none(), "{}", res.json);
+    assert_eq!(t.accepted["conversationId"], id.as_str());
 
     let read = get_as(&app, LINH, &format!("/agent/conversations/{id}")).await;
     let messages = read.json["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
-    let last = &messages[2];
+    let kinds: Vec<&str> = messages
+        .iter()
+        .map(|m| m["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["text", "question", "selection", "schedule"]);
+    assert_eq!(messages[2]["id"], t.accepted["messageId"]);
+    let last = &messages[3];
+    assert_eq!(last, &t.reply);
     assert_eq!(last["role"], "assistant");
-    assert_eq!(last["kind"], "schedule");
-    assert_eq!(last["text"], res.json["text"]);
-    assert_eq!(last["payload"], res.json);
+    assert_eq!(last["text"], last["payload"]["text"]);
+    let example = examples()
+        .into_iter()
+        .find(|e| e.get("stops").is_some() && e.get("complete").is_some())
+        .expect("the ScheduleReply example of section 3");
+    assert_eq!(last["payload"], example);
 }
 
 #[tokio::test]
-async fn s4_2_without_a_conversation_id_nothing_is_saved() {
-    let model = Scripted::new(vec![says(example_answer())]);
+async fn s2_5_400_without_a_conversation_id() {
+    let model = Scripted::new(vec![]);
     let app = app_history(&model, &history(Mode::Working));
+    for missing in [Value::Null, json!("absent")] {
+        let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+        if missing.is_null() {
+            body["conversationId"] = Value::Null;
+        } else {
+            body.as_object_mut().unwrap().remove("conversationId");
+        }
+        let res = post(&app, "/agent/schedule", body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), vec!["/conversationId"]);
+    }
+    // Every broken field is listed, the missing conversation with the rest.
     let res = post(
         &app,
         "/agent/schedule",
-        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+        json!({ "request": trip("2026-12-05"), "placeIds": [] }),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), vec!["/placeIds", "/conversationId"]);
     let list = get_as(&app, LINH, "/agent/conversations").await;
     assert_eq!(list.json, json!({ "conversations": [] }));
+    assert_eq!(model.calls(), 0);
 }
 
 #[tokio::test]
@@ -2905,13 +2925,11 @@ async fn s4_7_reads_messages_in_order() {
     });
     let t = turn(&app, body).await;
     assert_eq!(t.reply["kind"], "question");
-    let res = post(
+    scheduled(
         &app,
-        "/agent/schedule",
         with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK);
 
     let res = get_as(&app, LINH, &format!("/agent/conversations/{id}")).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
@@ -2928,6 +2946,7 @@ async fn s4_7_reads_messages_in_order() {
             ("assistant", "question"),
             ("user", "answers"),
             ("assistant", "question"),
+            ("user", "selection"),
             ("assistant", "schedule"),
         ]
     );
@@ -2962,13 +2981,11 @@ async fn s4_7_context_tokens_of_a_reply_and_null_elsewhere() {
     ]);
     let app = app_history(&model, &history(Mode::Working));
     let id = start_conversation(&app, LINH, "Mai đi").await;
-    let res = post(
+    scheduled(
         &app,
-        "/agent/schedule",
         with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
     )
     .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     let read = get_as(&app, LINH, &format!("/agent/conversations/{id}")).await;
     let tokens: Vec<&Value> = read.json["messages"]
         .as_array()
@@ -2976,8 +2993,11 @@ async fn s4_7_context_tokens_of_a_reply_and_null_elsewhere() {
         .iter()
         .map(|m| &m["contextTokens"])
         .collect();
-    // The user's message and the schedule carry none; the suggest reply its `context.tokens`.
-    assert_eq!(tokens, [&Value::Null, &json!(2048), &Value::Null]);
+    // The user's messages and the schedule carry none; the suggest reply its `context.tokens`.
+    assert_eq!(
+        tokens,
+        [&Value::Null, &json!(2048), &Value::Null, &Value::Null]
+    );
 }
 
 #[tokio::test]
@@ -3140,4 +3160,320 @@ fn s4_1_the_turn_limit_is_the_contracts_120_seconds() {
     assert!(doc[start..end].contains("**120 giây**"));
     let state = AppState::new(Db::disabled());
     assert_eq!(state.agent_turn_timeout, Duration::from_secs(120));
+}
+
+// ---------- 4.2 the selection and the background schedule turn ----------
+
+/// A place store that finds the places but cannot load their menus (section 2, step 8).
+struct NoMenus(InMemoryPlaceStore);
+
+impl PlaceStore for NoMenus {
+    fn places(&self, ids: &[String]) -> StoreFuture<'_, Vec<Place>> {
+        self.0.places(ids)
+    }
+    fn search(&self, query: PlaceQuery) -> StoreFuture<'_, Vec<Place>> {
+        self.0.search(query)
+    }
+    fn menus(&self, _place_ids: &[String]) -> StoreFuture<'_, Vec<MenuItem>> {
+        Box::pin(std::future::ready(Err(StoreError::Unavailable)))
+    }
+    fn travel_times(&self, place_ids: &[String]) -> StoreFuture<'_, Vec<TravelTime>> {
+        self.0.travel_times(place_ids)
+    }
+}
+
+#[tokio::test]
+async fn s2_5_400_validation_for_pinned_and_dropped_ids() {
+    let app = app_with(&Scripted::new(vec![]));
+    let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+    body["pinnedIds"] = json!(["p091", "p047", "p091", 7]);
+    body["droppedIds"] = json!(["p047", "p001", "p047", "P060", "p0600"]);
+    let res = post(&app, "/agent/schedule", body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(
+        pointers(&res),
+        vec![
+            "/pinnedIds/1",
+            "/pinnedIds/2",
+            "/pinnedIds/3",
+            "/droppedIds/1",
+            "/droppedIds/2",
+            "/droppedIds/3",
+            "/droppedIds/4"
+        ]
+    );
+
+    let thirteen: Vec<String> = (100..113).map(|i| format!("p{i}")).collect();
+    for (field, value) in [
+        ("pinnedIds", json!("p091")),
+        ("droppedIds", json!({ "p047": true })),
+        ("droppedIds", json!(thirteen)),
+    ] {
+        let mut body = plan_body("2026-12-05", &["p001"]);
+        body[field] = value;
+        let res = post(&app, "/agent/schedule", body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), vec![format!("/{field}")]);
+    }
+}
+
+#[tokio::test]
+async fn s2_6_dropped_ids_are_not_looked_up() {
+    // p999 is no place: as a dropped id it is only checked for its shape (section 4.2).
+    let model = Scripted::new(vec![says(example_answer())]);
+    let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+    body["droppedIds"] = json!(["p999"]);
+    let plan = scheduled(&app_with(&model), body).await;
+    assert_eq!(plan["complete"], true);
+}
+
+#[tokio::test]
+async fn s2_6b_404_for_someone_elses_conversation_before_the_model() {
+    let model = Scripted::new(vec![]);
+    let theirs = Uuid::from_u128(0x7e7e_7e7e_7e7e_4e7e_8e7e_7e7e_7e7e_7e7e);
+    let store = Arc::new(
+        InMemoryConversationStore::new(Mode::Working).with_conversation(
+            AN,
+            theirs,
+            "Của người khác",
+        ),
+    );
+    let app = app_history(&model, &store);
+    let mut body = plan_body("2026-12-05", &["p001"]);
+    body["conversationId"] = json!(theirs.to_string());
+    let res = post(&app, "/agent/schedule", body).await;
+    assert_problem(&res, ProblemType::ConversationNotFound);
+    let unknown = post(
+        &app,
+        "/agent/schedule",
+        with_conversation(plan_body("2026-12-05", &["p001"]), UNKNOWN_ID),
+    )
+    .await;
+    assert_eq!(res.json, unknown.json);
+    tokio::task::yield_now().await;
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s2_8_503_when_the_menus_cannot_be_loaded() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let history = seeded_history(Mode::Working);
+    let state = base_state()
+        .with_places(Arc::new(NoMenus(store())))
+        .with_conversations(history.clone())
+        .with_model(model.clone());
+    let res = post(
+        &build_app(&config(), state),
+        "/agent/schedule",
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+    // Step 8 failed before the selection was saved: nothing in the conversation, no model call.
+    let app = app_history(&model, &history);
+    assert!(
+        messages_of(&app, LINH, &CONVERSATION.to_string())
+            .await
+            .is_empty()
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s2_8_a_selection_that_cannot_be_saved_never_runs_the_model() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let app = app_history(&model, &seeded_history(Mode::FailingWrites));
+    assert_problem(
+        &post(&app, "/agent/schedule", plan_body("2026-12-05", &["p001"])).await,
+        ProblemType::Internal,
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s4_2_202_saves_the_selection_then_the_schedule() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted::new(vec![Step::Gated(gate.clone(), say(example_answer()))]);
+    let app = app_with(&model);
+    let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+    body["pinnedIds"] = json!(["p091"]);
+    body["droppedIds"] = json!(["p047", "p060"]);
+    let res = post(&app, "/agent/schedule", body).await;
+    let (id, message_id) = accepted(&res);
+    assert_eq!(id, CONVERSATION.to_string());
+    assert_eq!(res.json["contextLimit"], 65536);
+
+    // The selection is in the conversation as the `202` returns; the schedule is not.
+    let before = messages_of(&app, LINH, &id).await;
+    assert_eq!(before.len(), 1, "{before:?}");
+    let selection = &before[0];
+    assert_eq!(selection["id"], message_id);
+    assert_eq!(selection["role"], "user");
+    assert_eq!(selection["kind"], "selection");
+    assert_eq!(
+        selection["text"],
+        "Xếp lịch với 3 điểm: Bảo tàng Chứng tích Chiến tranh, Bánh mì Huỳnh Hoa, \
+         Cà phê Vợt Cheo Leo. Ghim 1 điểm. Bỏ 2 điểm."
+    );
+    assert_eq!(
+        selection["payload"],
+        json!({
+            "placeIds": ["p001", "p091", "p126"],
+            "pinnedIds": ["p091"],
+            "droppedIds": ["p047", "p060"]
+        })
+    );
+    assert_eq!(selection["contextTokens"], Value::Null);
+
+    gate.notify_one();
+    let reply = reply_after(&app, LINH, &id, message_id).await;
+    assert_eq!(reply["kind"], "schedule");
+    assert!(reply["id"].as_i64().unwrap() > message_id);
+    assert_eq!(reply["payload"]["complete"], true);
+    assert_eq!(messages_of(&app, LINH, &id).await.len(), 2);
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn s4_7_the_selection_lists_default_to_empty() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let app = app_with(&model);
+    let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+    body["pinnedIds"] = Value::Null;
+    let t = schedule_turn(&app, body).await;
+    let messages = messages_of(&app, LINH, &CONVERSATION.to_string()).await;
+    let selection = &messages[0];
+    assert_eq!(selection["id"], t.accepted["messageId"]);
+    assert_eq!(
+        selection["payload"],
+        json!({ "placeIds": ["p001", "p091", "p126"], "pinnedIds": [], "droppedIds": [] })
+    );
+    assert_eq!(
+        selection["text"],
+        "Xếp lịch với 3 điểm: Bảo tàng Chứng tích Chiến tranh, Bánh mì Huỳnh Hoa, \
+         Cà phê Vợt Cheo Leo."
+    );
+}
+
+#[tokio::test]
+async fn s4_2_agent_failed_ends_the_turn_with_an_error_message() {
+    let model = Scripted::with_fallback(vec![], Some(say(json!({ "stops": [] }))));
+    let t = schedule_turn(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
+    assert_error_message(&t.reply, ProblemType::AgentFailed);
+}
+
+#[tokio::test]
+async fn s4_2_a_gateway_error_ends_the_turn_with_agent_unavailable() {
+    let model = Scripted::new(vec![Step::Fail(ModelError::Unavailable(
+        "gateway answered 503".into(),
+    ))]);
+    let t = schedule_turn(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
+    assert_error_message(&t.reply, ProblemType::AgentUnavailable);
+    assert!(!t.reply["text"].as_str().unwrap().contains("503"));
+}
+
+#[tokio::test]
+async fn s4_2_past_120_seconds_the_turn_ends_with_agent_failed() {
+    // The agent's own 90 s stay; only the turn's limit is short, so the turn limit decides.
+    let model = Scripted::new(vec![Step::Hang]);
+    let app = build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_agent_turn_timeout(Duration::from_millis(50)),
+    );
+    let t = schedule_turn(&app, plan_body("2026-12-05", &["p001"])).await;
+    assert_error_message(&t.reply, ProblemType::AgentFailed);
+    let all = messages_of(&app, LINH, &CONVERSATION.to_string()).await;
+    let kinds: Vec<&str> = all.iter().map(|m| m["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["selection", "error"]);
+}
+
+#[test]
+fn s4_2_the_turn_limit_is_the_contracts_120_seconds() {
+    let doc = contract();
+    let start = doc.find("### 4.2").expect("section 4.2");
+    let end = doc.find("### 4.3").expect("section 4.3");
+    assert!(doc[start..end].contains("**120 giây**"));
+}
+
+/// The names of these places in the data set (`data/places.json`), in this order.
+fn names_of(ids: &[Value]) -> Vec<String> {
+    let places: Vec<Place> = serde_json::from_str(&data_file("places.json")).unwrap();
+    ids.iter()
+        .map(|id| {
+            let id = id.as_str().unwrap();
+            places
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap_or_else(|| panic!("{id} is in the data set"))
+                .name
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn s4_7_selection_text_is_the_contract_example() {
+    let example = examples()
+        .into_iter()
+        .find(|e| e.get("kind") == Some(&json!("selection")))
+        .expect("the selection example of section 4.7");
+    assert_eq!(example["role"], "user");
+    let payload = &example["payload"];
+    let names = names_of(payload["placeIds"].as_array().unwrap());
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let text = selection_text(
+        &names,
+        payload["pinnedIds"].as_array().unwrap().len(),
+        payload["droppedIds"].as_array().unwrap().len(),
+    );
+    assert_eq!(text, example["text"].as_str().unwrap());
+}
+
+#[test]
+fn s4_7_selection_text_without_pins_or_drops() {
+    assert_eq!(selection_text(&["A"], 0, 0), "Xếp lịch với 1 điểm: A.");
+    assert_eq!(
+        selection_text(&["A", "B"], 2, 0),
+        "Xếp lịch với 2 điểm: A, B. Ghim 2 điểm."
+    );
+    assert_eq!(
+        selection_text(&["A", "B"], 0, 12),
+        "Xếp lịch với 2 điểm: A, B. Bỏ 12 điểm."
+    );
+}
+
+#[test]
+fn s4_7_selection_text_names_five_places_then_counts() {
+    let names = ["A", "B", "C", "D", "E"];
+    assert_eq!(
+        selection_text(&names, 0, 0),
+        "Xếp lịch với 5 điểm: A, B, C, D, E."
+    );
+    let twelve: Vec<String> = (1..=12).map(|i| format!("N{i}")).collect();
+    let twelve: Vec<&str> = twelve.iter().map(String::as_str).collect();
+    assert_eq!(
+        selection_text(&twelve, 12, 12),
+        "Xếp lịch với 12 điểm: N1, N2, N3, N4, N5 và 7 điểm khác. Ghim 12 điểm. Bỏ 12 điểm."
+    );
+}
+
+#[test]
+fn s4_7_selection_text_cuts_each_name_to_60_characters() {
+    let long = "ệ".repeat(100);
+    let names = [long.as_str(); 12];
+    let text = selection_text(&names, 12, 12);
+    let cut = "ệ".repeat(60);
+    assert_eq!(
+        text,
+        format!(
+            "Xếp lịch với 12 điểm: {cut}, {cut}, {cut}, {cut}, {cut} và 7 điểm khác. \
+             Ghim 12 điểm. Bỏ 12 điểm."
+        )
+    );
+    // Section 4.1: a user message is at most 2000 characters, whatever the user chose.
+    assert!(text.chars().count() <= 2000);
 }
