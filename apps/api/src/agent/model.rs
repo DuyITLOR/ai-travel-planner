@@ -1,5 +1,5 @@
-//! Shapes of docs/contract/agent.md section 3, the request rules of sections 4.1 and 4.2, and
-//! the views of sections 4.1 (`202`), 4.6 and 4.7.
+//! Shapes of docs/contract/agent.md section 3, the request rules of sections 4.1 and 4.2, the
+//! views of sections 4.1 and 4.2 (`202`), 4.6 and 4.7, and the `selection` text of section 4.7.
 //! The Zod mirror is `packages/shared/src/agent.ts`.
 
 use std::collections::{HashMap, HashSet};
@@ -22,8 +22,11 @@ pub const MESSAGES_MAX: usize = 20;
 pub const MESSAGE_LEN_MAX: usize = 2000;
 /// Section 4.1 `answers`: 1 to 4 pairs, each string 1 to 2000 characters.
 pub const ANSWERS_MAX: usize = 4;
-/// Section 4.2: 1 to 12 place ids.
+/// Section 4.2: 1 to 12 place ids; `pinnedIds` and `droppedIds` hold at most as many.
 pub const PLACE_IDS_MAX: usize = 12;
+/// Section 4.7 `selection` text: at most 5 names, each cut to 60 characters.
+pub const SELECTION_NAMES_MAX: usize = 5;
+pub const SELECTION_NAME_LEN_MAX: usize = 60;
 /// Section 3: at most 12 candidates, a reason of at most 300 characters (UTF-16 code units).
 pub const CANDIDATES_MAX: usize = 12;
 pub const REASON_LEN_MAX: usize = 300;
@@ -300,12 +303,14 @@ pub struct SuggestBody {
     pub answers: Option<Vec<AnswerPair>>,
 }
 
-/// Section 4.2 body, after its rules passed.
+/// Section 4.2 body, after its rules passed. `pinned_ids` and `dropped_ids` are `[]` when absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleBody {
     pub request: TripRequest,
     pub place_ids: Vec<String>,
-    pub conversation_id: Option<Uuid>,
+    pub pinned_ids: Vec<String>,
+    pub dropped_ids: Vec<String>,
+    pub conversation_id: Uuid,
 }
 
 /// A conversation id: the hyphenated 36-character uuid form only (contract sections 4.1, 4.7).
@@ -317,7 +322,7 @@ pub fn parse_conversation_id(s: &str) -> Option<Uuid> {
     Uuid::parse_str(s).ok()
 }
 
-/// The optional `conversationId` of sections 4.1 and 4.2; `null` counts as absent.
+/// The `conversationId` of sections 4.1 and 4.2; `null` counts as absent (which 4.2 reports).
 fn conversation_id_field(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<Uuid> {
     match obj.get("conversationId") {
         None | Some(Value::Null) => None,
@@ -444,7 +449,45 @@ pub fn is_place_id(s: &str) -> bool {
     b.len() == 4 && b.first() == Some(&b'p') && b.iter().skip(1).all(u8::is_ascii_digit)
 }
 
-/// Section 4.2 body.
+/// An optional list of place ids of section 4.2 (`pinnedIds`, `droppedIds`); `null` counts as
+/// absent. `allowed` says whether an id may appear, with the detail when it may not.
+fn id_list_field(
+    obj: &Map<String, Value>,
+    name: &str,
+    allowed: impl Fn(&str) -> Result<(), &'static str>,
+    errors: &mut Vec<Value>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    match obj.get(name) {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list)) if list.len() <= PLACE_IDS_MAX => {
+            let mut seen = HashSet::new();
+            for (i, v) in list.iter().enumerate() {
+                let pointer = format!("/{name}/{i}");
+                match v.as_str().map(|id| (id, allowed(id))) {
+                    Some((id, Ok(()))) => {
+                        if seen.insert(id) {
+                            out.push(id.to_string());
+                        } else {
+                            errors.push(field_error(&pointer, "is a duplicate"));
+                        }
+                    }
+                    Some((_, Err(detail))) => errors.push(field_error(&pointer, detail)),
+                    None => {
+                        errors.push(field_error(&pointer, "must be a place id such as \"p001\""))
+                    }
+                }
+            }
+        }
+        Some(_) => errors.push(field_error(
+            &format!("/{name}"),
+            "must be an array of at most 12 place ids",
+        )),
+    }
+    out
+}
+
+/// Section 4.2 body. `droppedIds` is checked for its shape only: step 6 reads `placeIds` alone.
 pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec<Value>> {
     let mut errors = Vec::new();
     let request = parse_trip_request(obj.get("request"), "/request")
@@ -452,6 +495,7 @@ pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec
         .ok();
 
     let mut ids = Vec::new();
+    let errors_before_place_ids = errors.len();
     match obj.get("placeIds").and_then(Value::as_array) {
         Some(list) if (1..=PLACE_IDS_MAX).contains(&list.len()) => {
             let mut seen = HashSet::new();
@@ -477,16 +521,92 @@ pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec
         )),
     }
 
-    let conversation_id = conversation_id_field(obj, &mut errors);
+    // Membership in placeIds is only judged against a valid placeIds; otherwise every pinned id
+    // would also be reported, for a mistake that is only in /placeIds.
+    let place_ids_valid = errors.len() == errors_before_place_ids;
+    let kept = |id: &str| ids.iter().any(|k| k == id);
+    let pinned_ids = id_list_field(
+        obj,
+        "pinnedIds",
+        |id| {
+            if !place_ids_valid || kept(id) {
+                Ok(())
+            } else {
+                Err("must be one of placeIds")
+            }
+        },
+        &mut errors,
+    );
+    let dropped_ids = id_list_field(
+        obj,
+        "droppedIds",
+        |id| {
+            if !is_place_id(id) {
+                Err("must be a place id such as \"p001\"")
+            } else if kept(id) {
+                Err("must not be one of placeIds")
+            } else {
+                Ok(())
+            }
+        },
+        &mut errors,
+    );
 
-    match request {
-        Some(request) if errors.is_empty() => Ok(ScheduleBody {
+    let present = !matches!(obj.get("conversationId"), None | Some(Value::Null));
+    let conversation_id = conversation_id_field(obj, &mut errors);
+    if !present {
+        errors.push(field_error(
+            "/conversationId",
+            "is required: the id of one of your conversations",
+        ));
+    }
+
+    match (request, conversation_id) {
+        (Some(request), Some(conversation_id)) if errors.is_empty() => Ok(ScheduleBody {
             request,
             place_ids: ids,
+            pinned_ids,
+            dropped_ids,
             conversation_id,
         }),
         _ => Err(errors),
     }
+}
+
+/// Section 4.7: the server-written `text` of a `selection` message. `names` are the kept
+/// places' names in `placeIds` order; pinned and dropped places are only counted, so the text
+/// stays short whatever the user chose.
+pub fn selection_text(names: &[&str], pinned: usize, dropped: usize) -> String {
+    let shown: Vec<String> = names
+        .iter()
+        .take(SELECTION_NAMES_MAX)
+        .map(|n| n.chars().take(SELECTION_NAME_LEN_MAX).collect())
+        .collect();
+    let mut text = format!("Xếp lịch với {} điểm: {}", names.len(), shown.join(", "));
+    if let Some(more) = names
+        .len()
+        .checked_sub(SELECTION_NAMES_MAX)
+        .filter(|n| *n > 0)
+    {
+        text.push_str(&format!(" và {more} điểm khác"));
+    }
+    text.push('.');
+    if pinned > 0 {
+        text.push_str(&format!(" Ghim {pinned} điểm."));
+    }
+    if dropped > 0 {
+        text.push_str(&format!(" Bỏ {dropped} điểm."));
+    }
+    text
+}
+
+/// Section 4.7 `payload` of a `selection` message: the three lists of the 4.2 request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionPayload<'a> {
+    pub place_ids: &'a [String],
+    pub pinned_ids: &'a [String],
+    pub dropped_ids: &'a [String],
 }
 
 // ---------- place data ----------
@@ -654,8 +774,8 @@ pub enum SuggestReply {
 /// 2^53 − 1: the largest integer a JavaScript client reads exactly.
 pub const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
 
-/// The `202` of section 4.1: the turn's conversation, the id of the user's message just saved,
-/// and the model's context window.
+/// The `202` of sections 4.1 and 4.2: the turn's conversation, the id of the user's message
+/// just saved (`text`, `answers` or `selection`), and the model's context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestAcceptedView {

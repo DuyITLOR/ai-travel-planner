@@ -93,11 +93,17 @@ const MessageId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 /** Section 4.1, 4.7 `contextTokens`: the largest context a model call of the turn used. */
 const ContextTokens = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
-/** Section 4.1: the `202` of `POST /agent/suggest`; the reply arrives later (4.8). */
+/**
+ * Sections 4.1 and 4.2: the `202` of `POST /agent/suggest` and of `POST /agent/schedule`; the
+ * reply arrives later (4.8).
+ */
 export const SuggestAccepted = z
   .object({
     conversationId: ConversationId,
-    /** The `id` of the user's message just saved: the reply is the first agent message after it. */
+    /**
+     * The `id` of the user's message just saved (`text`, `answers` or `selection`): the reply is
+     * the first agent message after it.
+     */
     messageId: MessageId,
     contextLimit: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   })
@@ -175,6 +181,27 @@ export const AgentAnswer = z
   .passthrough();
 export type AgentAnswer = z.infer<typeof AgentAnswer>;
 
+/**
+ * Section 4.2 `placeIds`, `pinnedIds`, `droppedIds`, and the 4.7 `payload` of a `selection`
+ * message: what the user kept (in card order), pinned (among those kept) and dropped.
+ */
+export const AgentSelection = z
+  .object({
+    placeIds: z.array(PlaceId).min(1).max(AGENT_PLACE_IDS_MAX),
+    pinnedIds: z.array(PlaceId).max(AGENT_PLACE_IDS_MAX),
+    droppedIds: z.array(PlaceId).max(AGENT_PLACE_IDS_MAX),
+  })
+  .passthrough()
+  .refine((s) => s.pinnedIds.every((id) => s.placeIds.includes(id)), {
+    path: ['pinnedIds'],
+    message: 'every pinned place is one of placeIds',
+  })
+  .refine((s) => !s.droppedIds.some((id) => s.placeIds.includes(id)), {
+    path: ['droppedIds'],
+    message: 'no dropped place is one of placeIds',
+  });
+export type AgentSelection = z.infer<typeof AgentSelection>;
+
 /** Section 4.6: one conversation in the list. `updatedAt` is UTC (RFC 3339). */
 export const ConversationSummary = z
   .object({
@@ -222,6 +249,7 @@ const storedMessage = <R extends 'user' | 'assistant', K extends string, P exten
 export const STORED_MESSAGE_KINDS = [
   'text',
   'answers',
+  'selection',
   'question',
   'candidates',
   'schedule',
@@ -232,6 +260,8 @@ export const STORED_MESSAGE_KINDS = [
 export const StoredMessage = z.discriminatedUnion('kind', [
   storedMessage('user', 'text', z.null()),
   storedMessage('user', 'answers', z.array(AgentAnswer).min(1).max(AGENT_ANSWERS_MAX)),
+  /** Section 4.2: the user pressed Xếp lịch; never sent to the model. */
+  storedMessage('user', 'selection', AgentSelection),
   storedMessage(
     'assistant',
     'question',
@@ -249,7 +279,7 @@ export const StoredMessage = z.discriminatedUnion('kind', [
       .passthrough(),
   ),
   storedMessage('assistant', 'schedule', ScheduleReply),
-  /** Section 4.1: the background turn gave no answer; handled like a problem of this type. */
+  /** Sections 4.1, 4.2: the background turn gave no answer; handled like a problem of this type. */
   storedMessage(
     'assistant',
     'error',
