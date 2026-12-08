@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
+import { placeImageUrl, publishableImages } from '@/lib/places/images';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
-import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import { ExploreResults, type ExploreRow } from './ExploreResults';
 import { SearchBox, type SearchPlace } from './SearchBox';
@@ -39,6 +40,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   const fitKey = JSON.stringify({ ...filters, q: '' });
   const rows: ExploreRow[] = results.map((p) => {
     const status = openStatus(p.opening_hours, now);
+    const cover = publishableImages(p.images)[0];
     return {
       id: p.id,
       name: p.name,
@@ -52,6 +54,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
       open: status.open,
       openLabel: openLabel(status),
       priceLabel: priceLabel(p),
+      photo: cover ? placeImageUrl(SUPABASE_URL, cover) : null,
     };
   });
 
