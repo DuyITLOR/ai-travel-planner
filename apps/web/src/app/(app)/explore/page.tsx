@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
+import { placeImageUrl } from '@/lib/places/images';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
-import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import { ExploreResults, type ExploreRow } from './ExploreResults';
 import { SearchBox, type SearchPlace } from './SearchBox';
@@ -52,6 +53,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
       open: status.open,
       openLabel: openLabel(status),
       priceLabel: priceLabel(p),
+      coverUrl: placeImageUrl(SUPABASE_URL, p.cover),
     };
   });
 

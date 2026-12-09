@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { fullVnd } from '@/lib/places/filter';
 import { dayLabel, openLabel, openStatus, saigonNow, slotsLabel } from '@/lib/places/hours';
+import { placeImageUrl } from '@/lib/places/images';
 import { getPlace, nearbyPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/places/types';
-import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
 import { CategoryIcon } from '../../CategoryIcon';
@@ -46,7 +47,11 @@ export default async function PlacePage({ params }: { params: Params }) {
   const status = openStatus(place.opening_hours, now);
   const checked = new Date(`${place.checked_at}T00:00:00`).toLocaleDateString('vi-VN');
   const osm = `https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=17/${place.lat}/${place.lon}`;
-  const credit = place.images[0];
+  const photos = place.images.flatMap((im) => {
+    const url = placeImageUrl(SUPABASE_URL, im.file);
+    // Giấy phép "chưa rõ…" không phải tên giấy phép: chỉ ghi nguồn, không in chuỗi đó lên ảnh.
+    return url ? [{ ...im, url, openLicense: !im.license.startsWith('chưa rõ') }] : [];
+  });
 
   return (
     <main className={`${styles.main} ${styles.narrow}`}>
@@ -60,15 +65,34 @@ export default async function PlacePage({ params }: { params: Params }) {
         <span style={{ color: 'var(--ink)' }}>{place.name}</span>
       </nav>
 
-      <div className={styles.hero}>
-        <CategoryIcon category={place.category} size={44} />
-        {place.category_vi}
-        <span className={styles.small}>
-          {credit
-            ? `Ảnh đang được bổ sung (${place.images.length} ảnh giấy phép mở)`
-            : 'Chưa có ảnh'}
-        </span>
-      </div>
+      {photos.length > 0 ? (
+        <div className={styles.gallery} data-count={photos.length}>
+          {photos.map((p, i) => (
+            <figure key={p.url} className={styles.galleryItem}>
+              {/* Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>. */}
+              <img
+                src={p.url}
+                alt={i === 0 ? `Ảnh ${place.name}` : `Ảnh ${i + 1} của ${place.name}`}
+                loading={i === 0 ? 'eager' : 'lazy'}
+                decoding="async"
+                className={styles.galleryImg}
+              />
+              <figcaption className={styles.galleryCredit}>
+                <a href={p.page} target="_blank" rel="noopener noreferrer">
+                  Ảnh: {p.author}
+                </a>
+                {p.openLicense && <> · {p.license}</>}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.hero}>
+          <CategoryIcon category={place.category} size={44} />
+          {place.category_vi}
+          <span className={styles.small}>Chưa có ảnh</span>
+        </div>
+      )}
 
       <div className={styles.detail}>
         <div className={styles.detailMain}>
