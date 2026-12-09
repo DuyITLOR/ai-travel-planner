@@ -170,7 +170,7 @@ async fn trip_with_an(app: &Router) -> Value {
     res.json
 }
 
-fn member<'a>(trip: &'a Value, user: Uuid) -> Option<&'a Value> {
+fn member(trip: &Value, user: Uuid) -> Option<&Value> {
     trip["members"]
         .as_array()
         .unwrap()

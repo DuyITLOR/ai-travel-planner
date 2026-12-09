@@ -3,6 +3,7 @@ mod health;
 mod plans;
 mod posts;
 mod travel_profile;
+mod trips;
 mod weather;
 
 use axum::{
@@ -84,6 +85,32 @@ pub fn router() -> Router<AppState> {
         .route(
             "/agent/conversations/{id}",
             get(agent::conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Nhóm đi chơi: docs/contract/trips.md. `/trips/join` là đoạn cố định nên thắng
+        // `/trips/{trip_id}`.
+        .route(
+            "/trips",
+            get(trips::list)
+                .post(trips::create)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, POST")),
+        )
+        .route(
+            "/trips/join",
+            post(trips::join).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/trips/{trip_id}",
+            get(trips::read)
+                .patch(trips::update)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, PATCH")),
+        )
+        .route(
+            "/trips/{trip_id}/members/{user_id}/cap",
+            put(trips::set_cap).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
+            "/trips/{trip_id}/invite",
+            post(trips::new_invite).fallback(|| posts::method_not_allowed("POST")),
         )
         // Thời tiết: docs/contract/weather.md.
         .route(

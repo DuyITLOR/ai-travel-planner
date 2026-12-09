@@ -7,6 +7,7 @@ pub mod posts;
 pub mod problem;
 mod routes;
 pub mod travel_profile;
+pub mod trips;
 pub mod weather;
 
 use std::{
@@ -37,6 +38,7 @@ use crate::{
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
+    trips::{pg::PgTripStore, store::TripStore},
     weather::{
         CachedWeather, Clock,
         source::{OpenMeteoSource, WeatherSource},
@@ -52,6 +54,8 @@ pub struct AppState {
     pub plans: Arc<dyn PlanStore>,
     pub posts: Arc<dyn PostStore>,
     pub travel_profiles: Arc<dyn TravelProfileStore>,
+    /// Groups: docs/contract/trips.md.
+    pub trips: Arc<dyn TripStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -83,6 +87,7 @@ impl AppState {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
             travel_profiles: Arc::new(PgTravelProfileStore::new(db.clone())),
+            trips: Arc::new(PgTripStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
@@ -113,6 +118,11 @@ impl AppState {
 
     pub fn with_travel_profiles(mut self, travel_profiles: Arc<dyn TravelProfileStore>) -> Self {
         self.travel_profiles = travel_profiles;
+        self
+    }
+
+    pub fn with_trips(mut self, trips: Arc<dyn TripStore>) -> Self {
+        self.trips = trips;
         self
     }
 
