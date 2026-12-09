@@ -10,10 +10,10 @@ import { TagIcon } from '@/components/icons/TagIcon';
 import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
 import { lora } from '@/lib/fonts';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
-import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
+import { dayLabel, formatClock, openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { placeImageUrl } from '@/lib/places/images';
 import { listPlaces } from '@/lib/places/queries';
-import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
+import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import { ExploreResults, type ExploreRow } from './ExploreResults';
@@ -44,12 +44,19 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   const results = filterPlaces(all, { ...filters, q: '' }, now);
   const districts = districtOptions(all.map((p) => p.district));
   const hasFilters =
-    filters.q || filters.category || filters.district || filters.priceLevel || filters.openNow;
+    filters.q ||
+    filters.category ||
+    filters.district ||
+    filters.priceLevel ||
+    filters.openNow ||
+    filters.openAt;
+  // Nhãn mở/đóng của mỗi điểm tính tại giờ đã chọn ("Mở lúc"), không thì lúc này.
+  const at = filters.openAt ?? now;
   const view = params.view === 'map' ? 'map' : 'list';
   // Khung bản đồ chỉ khớp lại khi bộ lọc đổi; ExploreResults ghép thêm từ khoá.
   const fitKey = JSON.stringify({ ...filters, q: '' });
   const rows: ExploreRow[] = results.map((p) => {
-    const status = openStatus(p.opening_hours, now);
+    const status = openStatus(p.opening_hours, at);
     return {
       id: p.id,
       name: p.name,
@@ -108,6 +115,40 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
           <input type="checkbox" name="open" value="1" defaultChecked={filters.openNow} />
           Đang mở
         </label>
+
+        <fieldset className={styles.openAt}>
+          <legend className={styles.sr}>Mở cửa lúc</legend>
+          <label htmlFor="explore-day" className={styles.openAtLabel}>
+            Mở lúc
+          </label>
+          <span className={styles.selectWrap}>
+            <select
+              id="explore-day"
+              name="day"
+              defaultValue={filters.openAt?.day ?? ''}
+              className={`${styles.select} ${styles.selectPlain}`}
+            >
+              <option value="">Thứ…</option>
+              {DAYS.map((d) => (
+                <option key={d} value={d}>
+                  {dayLabel(d)}
+                </option>
+              ))}
+            </select>
+            <ChevronDownIcon size={18} className={styles.selectChevron} />
+          </span>
+          <label htmlFor="explore-at" className={styles.sr}>
+            Giờ
+          </label>
+          <input
+            id="explore-at"
+            type="time"
+            name="at"
+            step={60}
+            defaultValue={filters.openAt ? formatClock(filters.openAt.minutes) : ''}
+            className={styles.timeInput}
+          />
+        </fieldset>
 
         <label htmlFor="explore-category" className={styles.sr}>
           Loại
@@ -192,7 +233,13 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
         <ExploreResults
           rows={rows}
           fitKey={fitKey}
-          scopeNote={filters.openNow ? 'đang mở lúc này' : `trên tổng ${all.length}`}
+          scopeNote={
+            filters.openAt
+              ? `mở lúc ${formatClock(filters.openAt.minutes)} ${dayLabel(filters.openAt.day)}`
+              : filters.openNow
+                ? 'đang mở lúc này'
+                : `trên tổng ${all.length}`
+          }
         />
       </div>
     </main>
