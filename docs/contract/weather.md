@@ -1,0 +1,102 @@
+# Thời tiết (`/weather`) — contract, version 1
+
+Dự báo theo ngày và ngày lễ ở TP.HCM (F6, proposal mục 3 và CP3). Web hiện dự báo ở trang Khám phá; Agent
+(F5) đọc cùng dữ liệu về sau để né điểm ngoài trời khi mưa. api lấy dự báo từ
+[Open-Meteo](https://open-meteo.com/) và ngày lễ Việt Nam từ [Nager.Date](https://date.nager.at/); web không
+gọi thẳng hai nguồn này. Dữ liệu Open-Meteo theo giấy phép CC BY 4.0: nơi hiện dự báo phải ghi nguồn.
+Test: `apps/api/tests/weather_contract.rs` đọc bảng lỗi ở mục 2 của file này.
+
+## 1. Quy ước
+
+- JSON UTF-8, tên trường `camelCase`. Client bỏ qua trường lạ.
+- `day` là `YYYY-MM-DD` theo giờ Asia/Ho_Chi_Minh (UTC+07:00).
+- Không cần đăng nhập: dữ liệu công khai, không gắn với người dùng nào. Header `Authorization` bị bỏ qua.
+- Một vị trí cố định: trung tâm TP.HCM. Mọi điểm của dự án đều trong thành phố.
+- Số đo (`precipitationMm`, `tempMaxC`, `tempMinC`) là số thực như nguồn trả về; không phải tiền.
+- api giữ bản tốt gần nhất **1 giờ** rồi mới hỏi lại nguồn. Nguồn lỗi thì trả bản tốt gần nhất, dù cũ hơn 1 giờ.
+
+## 2. Lỗi
+
+Lỗi là RFC 9457 problem details, `Content-Type: application/problem+json`, gồm `type`
+(`https://atp.example/problems/<slug>`), `title` (đúng như bảng), `status`, `detail` (một câu về lần lỗi này,
+không bao giờ chứa URL hay nội dung thô của nguồn). Không có thành viên thêm.
+
+| Slug                  | Status | Title               | When                                                                                                                          |
+| --------------------- | ------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `method-not-allowed`  | 405    | Method not allowed  | method khác `GET`, `HEAD`. Kèm header `Allow: GET, HEAD`                                                                       |
+| `internal`            | 500    | Internal error      | mọi lỗi khác của server. `detail` là một câu cố định                                                                          |
+| `weather-unavailable` | 503    | Weather unavailable | Open-Meteo lỗi, quá 5 giây, trả JSON sai hoặc ít hơn 14 ngày, **và** api chưa có bản tốt nào để trả                            |
+
+Nager.Date lỗi **không** là lỗi: dự báo vẫn trả, với `holidaysAvailable: false` (mục 3).
+
+Client rẽ nhánh theo `type`. Gặp `type` lạ thì xử theo `status` (4xx: hiện `detail`; 5xx: như `internal`).
+
+## 3. Tài nguyên: Weather
+
+```json
+{
+  "location": {
+    "name": "TP. Hồ Chí Minh",
+    "lat": 10.7769,
+    "lon": 106.7009,
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "holidaysAvailable": true,
+  "days": [
+    {
+      "day": "2026-12-31",
+      "weatherCode": 61,
+      "summary": "Mưa nhẹ",
+      "rainProbabilityMax": 70,
+      "precipitationMm": 4.2,
+      "tempMaxC": 31.5,
+      "tempMinC": 24.1,
+      "rainy": true,
+      "holiday": null
+    },
+    {
+      "day": "2027-01-01",
+      "weatherCode": 2,
+      "summary": "Có mây",
+      "rainProbabilityMax": 10,
+      "precipitationMm": 0,
+      "tempMaxC": 32,
+      "tempMinC": 23.8,
+      "rainy": false,
+      "holiday": { "name": "Tết Dương lịch", "nameEn": "New Year's Day" }
+    }
+  ]
+}
+```
+
+(Ví dụ chỉ ghi 2 ngày; response thật luôn có đúng 14.)
+
+| Trường                     | Luật                                                                                                                                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `location`                 | cố định như ví dụ                                                                                                                                     |
+| `holidaysAvailable`        | `false` khi không lấy được ngày lễ; khi đó mọi `holiday` là `null`                                                                                    |
+| `days`                     | **đúng 14** phần tử, ngày liên tiếp, phần tử đầu là hôm nay theo giờ Asia/Ho_Chi_Minh                                                                  |
+| `days[].weatherCode`       | mã thời tiết WMO (số nguyên) như Open-Meteo trả. Có thể có mã mới: client không coi là lỗi                                                            |
+| `days[].summary`           | mô tả tiếng Việt của `weatherCode`, do server đặt. Mã server không biết thì là `"Không rõ"`                                                            |
+| `days[].rainProbabilityMax`| số nguyên 0–100: xác suất mưa cao nhất trong ngày (%). Nguồn không có số thì `0`                                                                        |
+| `days[].precipitationMm`   | tổng lượng mưa trong ngày (mm), ≥ 0. Nguồn không có số thì `0`                                                                                         |
+| `days[].tempMaxC`, `tempMinC` | nhiệt độ cao nhất, thấp nhất trong ngày (°C), hoặc `null` khi nguồn không có                                                                        |
+| `days[].rainy`             | `true` khi `rainProbabilityMax` ≥ **60**. Cùng ngưỡng với luật mưa dự kiến của `save-plan.md`                                                          |
+| `days[].holiday`           | ngày lễ toàn quốc rơi vào ngày đó (`name`: tên tiếng Việt, là `localName` của Nager.Date; `nameEn`: tên tiếng Anh, là `name` của Nager.Date), hoặc `null`. Nhiều ngày lễ trùng một ngày: lấy cái đầu |
+
+## 4. Endpoint
+
+### 4.1 `GET /weather` — dự báo 14 ngày tới
+
+Không có tham số. Thứ tự kiểm tra:
+
+0. Method là `GET` hoặc `HEAD`, không thì `405` kèm `Allow: GET, HEAD`.
+1. Có bản tốt chưa quá 1 giờ thì trả nó. Không thì hỏi nguồn; nguồn trả được thì lưu và trả bản mới.
+2. Nguồn lỗi mà có bản tốt cũ thì trả bản cũ (`200`). Không có thì `503 weather-unavailable`.
+
+`200`: Weather. `HEAD` trả cùng status và header, không có body.
+
+## 5. Thay đổi
+
+Bản sau có thể **thêm** trường vào Weather hay vào mỗi ngày, thêm mô tả cho mã WMO, hay thêm `type` lỗi. Client
+bỏ qua trường lạ và xử lý `type` lạ theo `status`.
