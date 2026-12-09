@@ -4,7 +4,7 @@ import type { Nearby, PlaceDetail, PlaceSummary } from './types';
 // Bảng chỉ đọc (RLS cho phép SELECT), gọi bằng anon key qua client server-side.
 
 const SUMMARY_COLUMNS =
-  'id, name, name_en, category, district, lat, lon, indoor_outdoor, ticket_price_vnd, price_level, opening_hours, menu_items(price_vnd)';
+  'id, name, name_en, category, district, lat, lon, indoor_outdoor, ticket_price_vnd, price_level, opening_hours, cover:images->0->>file, menu_items(price_vnd)';
 
 export async function listPlaces(): Promise<PlaceSummary[]> {
   const supabase = await supabaseServer();

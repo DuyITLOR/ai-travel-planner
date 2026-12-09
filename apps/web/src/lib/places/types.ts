@@ -57,6 +57,8 @@ export type PlaceSummary = {
   price_level: number;
   opening_hours: OpeningHours;
   menu_items: { price_vnd: number }[];
+  /** `images[0].file` (ảnh bìa), null khi địa điểm chưa có ảnh. */
+  cover?: string | null;
 };
 
 export type MenuItem = {
