@@ -57,19 +57,9 @@ export type PlaceSummary = {
   price_level: number;
   opening_hours: OpeningHours;
   menu_items: { price_vnd: number }[];
+  /** `images[0].file` (ảnh bìa), null khi địa điểm chưa có ảnh. */
+  cover?: string | null;
 };
-
-/** Một ảnh của địa điểm kèm credit (cột `images` của bảng `places`). */
-export type PlaceImage = {
-  file: string;
-  author: string;
-  license: string;
-  license_url: string;
-  page: string;
-};
-
-/** Một dòng của listPlaces: kèm danh sách ảnh để lấy ảnh đại diện. */
-export type PlaceListItem = PlaceSummary & { images: Pick<PlaceImage, 'file' | 'license'>[] };
 
 export type MenuItem = {
   item_id: string;
@@ -86,7 +76,7 @@ export type PlaceDetail = Omit<PlaceSummary, 'menu_items'> & {
   typical_duration_min: number;
   opening_hours_note: string | null;
   interests: string[];
-  images: PlaceImage[];
+  images: { file: string; author: string; license: string; license_url: string; page: string }[];
   sources: { url: string; covers: string[] }[];
   checked_at: string;
   verification: { status: string; confidence: 'high' | 'medium' | 'low'; human_checked: boolean };

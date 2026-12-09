@@ -3,9 +3,9 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { fullVnd } from '@/lib/places/filter';
 import { dayLabel, openLabel, openStatus, saigonNow, slotsLabel } from '@/lib/places/hours';
+import { placeImageUrl } from '@/lib/places/images';
 import { getPlace, nearbyPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/places/types';
-import { placeImageUrl, publishableImages } from '@/lib/places/images';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
@@ -47,11 +47,11 @@ export default async function PlacePage({ params }: { params: Params }) {
   const status = openStatus(place.opening_hours, now);
   const checked = new Date(`${place.checked_at}T00:00:00`).toLocaleDateString('vi-VN');
   const osm = `https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=17/${place.lat}/${place.lon}`;
-  // Tối đa 4 ảnh: ảnh đầu lớn, các ảnh sau nhỏ bên cạnh.
-  const photos = publishableImages(place.images)
-    .slice(0, 4)
-    .map((image) => ({ image, url: placeImageUrl(SUPABASE_URL, image) }))
-    .filter((p): p is { image: (typeof place.images)[number]; url: string } => p.url !== null);
+  const photos = place.images.flatMap((im) => {
+    const url = placeImageUrl(SUPABASE_URL, im.file);
+    // Giấy phép "chưa rõ…" không phải tên giấy phép: chỉ ghi nguồn, không in chuỗi đó lên ảnh.
+    return url ? [{ ...im, url, openLicense: !im.license.startsWith('chưa rõ') }] : [];
+  });
 
   return (
     <main className={`${styles.main} ${styles.narrow}`}>
@@ -66,40 +66,26 @@ export default async function PlacePage({ params }: { params: Params }) {
       </nav>
 
       {photos.length > 0 ? (
-        <figure className={styles.gallery}>
-          <div className={styles.galleryGrid} data-count={photos.length}>
-            {photos.map(({ image, url }, i) => (
-              <a key={image.file} href={url} target="_blank" rel="noopener noreferrer">
-                {/* Ảnh từ bucket public của Supabase; kích thước không biết trước nên dùng <img>. */}
-                <img
-                  src={url}
-                  alt={`Ảnh ${i + 1}/${photos.length} của ${place.name}`}
-                  loading={i === 0 ? 'eager' : 'lazy'}
-                />
-              </a>
-            ))}
-          </div>
-          <figcaption className={styles.small}>
-            Ảnh:{' '}
-            {photos.map(({ image }, i) => (
-              <span key={image.file}>
-                {i > 0 && ' · '}
-                <a href={image.page} target="_blank" rel="noopener noreferrer">
-                  {image.author}
-                </a>{' '}
-                (
-                {image.license_url ? (
-                  <a href={image.license_url} target="_blank" rel="noopener noreferrer license">
-                    {image.license}
-                  </a>
-                ) : (
-                  image.license
-                )}
-                )
-              </span>
-            ))}
-          </figcaption>
-        </figure>
+        <div className={styles.gallery} data-count={photos.length}>
+          {photos.map((p, i) => (
+            <figure key={p.url} className={styles.galleryItem}>
+              {/* Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>. */}
+              <img
+                src={p.url}
+                alt={i === 0 ? `Ảnh ${place.name}` : `Ảnh ${i + 1} của ${place.name}`}
+                loading={i === 0 ? 'eager' : 'lazy'}
+                decoding="async"
+                className={styles.galleryImg}
+              />
+              <figcaption className={styles.galleryCredit}>
+                <a href={p.page} target="_blank" rel="noopener noreferrer">
+                  Ảnh: {p.author}
+                </a>
+                {p.openLicense && <> · {p.license}</>}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
       ) : (
         <div className={styles.hero}>
           <CategoryIcon category={place.category} size={44} />

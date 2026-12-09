@@ -1,5 +1,4 @@
 import { POST_IMAGES_MAX } from '@atp/shared';
-import { publicUrl } from '@/lib/supabase/storage';
 
 /** Khớp cấu hình bucket `post-images` trong migration create_posts. */
 export const POST_IMAGE_BUCKET = 'post-images';
@@ -50,6 +49,11 @@ export function isOwnImagePath(userId: string, path: string): boolean {
 export function ownImagePaths(userId: string, paths: string[]): string[] | null {
   if (paths.length > POST_IMAGES_MAX || new Set(paths).size !== paths.length) return null;
   return paths.every((p) => isOwnImagePath(userId, p)) ? paths : null;
+}
+
+function publicUrl(supabaseUrl: string, bucket: string, path: string): string {
+  const encoded = path.split('/').map(encodeURIComponent).join('/');
+  return `${supabaseUrl}/storage/v1/object/public/${bucket}/${encoded}`;
 }
 
 /** URL công khai của ảnh bài đăng trong bucket public. */

@@ -1,16 +1,16 @@
 import { supabaseServer } from '@/lib/supabase/server';
-import type { Nearby, PlaceDetail, PlaceListItem } from './types';
+import type { Nearby, PlaceDetail, PlaceSummary } from './types';
 
 // Bảng chỉ đọc (RLS cho phép SELECT), gọi bằng anon key qua client server-side.
 
 const SUMMARY_COLUMNS =
-  'id, name, name_en, category, district, lat, lon, indoor_outdoor, ticket_price_vnd, price_level, opening_hours, menu_items(price_vnd), images';
+  'id, name, name_en, category, district, lat, lon, indoor_outdoor, ticket_price_vnd, price_level, opening_hours, cover:images->0->>file, menu_items(price_vnd)';
 
-export async function listPlaces(): Promise<PlaceListItem[]> {
+export async function listPlaces(): Promise<PlaceSummary[]> {
   const supabase = await supabaseServer();
   const { data, error } = await supabase.from('places').select(SUMMARY_COLUMNS).order('id');
   if (error) throw new Error(`Không đọc được danh sách địa điểm: ${error.message}`);
-  return data as unknown as PlaceListItem[];
+  return data as unknown as PlaceSummary[];
 }
 
 export async function getPlace(id: string): Promise<PlaceDetail | null> {

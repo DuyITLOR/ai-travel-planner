@@ -36,11 +36,11 @@ export function fold(text: string): string {
     .toLowerCase();
 }
 
-export function filterPlaces<P extends PlaceSummary>(
-  places: P[],
+export function filterPlaces(
+  places: PlaceSummary[],
   f: PlaceFilters,
   now: LocalTime,
-): P[] {
+): PlaceSummary[] {
   const words = fold(f.q).split(/\s+/).filter(Boolean);
   return places.filter((p) => {
     if (f.category && p.category !== f.category) return false;
