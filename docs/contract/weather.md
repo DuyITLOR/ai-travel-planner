@@ -13,7 +13,9 @@ Test: `apps/api/tests/weather_contract.rs` đọc bảng lỗi ở mục 2 của
 - Không cần đăng nhập: dữ liệu công khai, không gắn với người dùng nào. Header `Authorization` bị bỏ qua.
 - Một vị trí cố định: trung tâm TP.HCM. Mọi điểm của dự án đều trong thành phố.
 - Số đo (`precipitationMm`, `tempMaxC`, `tempMinC`) là số thực như nguồn trả về; không phải tiền.
-- api giữ bản tốt gần nhất **1 giờ** rồi mới hỏi lại nguồn. Nguồn lỗi thì trả bản tốt gần nhất, dù cũ hơn 1 giờ.
+- api lấy dự báo **16 ngày** từ nguồn và giữ bản tốt gần nhất **1 giờ**; response luôn là 14 ngày cắt từ hôm nay
+  (giờ Asia/Ho_Chi_Minh), nên một bản lấy trước nửa đêm vẫn đúng sau nửa đêm. Nguồn lỗi thì dùng bản tốt gần
+  nhất, dù cũ hơn 1 giờ, **chỉ khi** nó còn đủ 14 ngày tính từ hôm nay.
 
 ## 2. Lỗi
 
@@ -25,7 +27,7 @@ không bao giờ chứa URL hay nội dung thô của nguồn). Không có thàn
 | --------------------- | ------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `method-not-allowed`  | 405    | Method not allowed  | method khác `GET`, `HEAD`. Kèm header `Allow: GET, HEAD`                                                                       |
 | `internal`            | 500    | Internal error      | mọi lỗi khác của server. `detail` là một câu cố định                                                                          |
-| `weather-unavailable` | 503    | Weather unavailable | Open-Meteo lỗi, quá 5 giây, trả JSON sai hoặc ít hơn 14 ngày, **và** api chưa có bản tốt nào để trả                            |
+| `weather-unavailable` | 503    | Weather unavailable | Open-Meteo lỗi, quá 5 giây, trả JSON sai hoặc không đủ 14 ngày từ hôm nay, **và** api không có bản tốt nào còn đủ 14 ngày từ hôm nay                            |
 
 Nager.Date lỗi **không** là lỗi: dự báo vẫn trả, với `holidaysAvailable: false` (mục 3).
 
@@ -91,8 +93,13 @@ Client rẽ nhánh theo `type`. Gặp `type` lạ thì xử theo `status` (4xx: 
 Không có tham số. Thứ tự kiểm tra:
 
 0. Method là `GET` hoặc `HEAD`, không thì `405` kèm `Allow: GET, HEAD`.
-1. Có bản tốt chưa quá 1 giờ thì trả nó. Không thì hỏi nguồn; nguồn trả được thì lưu và trả bản mới.
-2. Nguồn lỗi mà có bản tốt cũ thì trả bản cũ (`200`). Không có thì `503 weather-unavailable`.
+1. Có bản tốt chưa quá 1 giờ và còn đủ 14 ngày từ hôm nay thì trả 14 ngày đó. Không thì hỏi nguồn; nguồn trả
+   được thì lưu và trả bản mới.
+2. Nguồn lỗi mà có bản tốt cũ còn đủ 14 ngày từ hôm nay thì trả 14 ngày đó (`200`). Không có thì
+   `503 weather-unavailable`.
+
+Nager.Date lỗi lúc làm mới thì dùng lại ngày lễ của lần lấy được gần nhất (nếu có) và `holidaysAvailable`
+vẫn là `true`; chưa từng lấy được thì `false` như mục 3.
 
 `200`: Weather. `HEAD` trả cùng status và header, không có body.
 
