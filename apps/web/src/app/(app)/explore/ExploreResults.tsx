@@ -3,6 +3,10 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { ClockIcon } from '@/components/icons/ClockIcon';
+import { CompassIcon } from '@/components/icons/CompassIcon';
+import { PinIcon } from '@/components/icons/PinIcon';
+import { TicketIcon } from '@/components/icons/TicketIcon';
 import { PlacesMap, type MapPoint } from '@/components/PlacesMap';
 import { inBounds } from '@/lib/places/area';
 import type { Bounds } from '@/lib/places/map';
@@ -133,6 +137,7 @@ export function ExploreResults({
           {query ? `${matched.length} điểm khớp “${query}”` : ''}
         </span>
         <span className={styles.count}>
+          <CompassIcon size={22} className={styles.countIcon} />
           {bounds ? (
             <>
               <strong>{visible.length} điểm trong khu vực này</strong> ·{' '}
@@ -174,19 +179,24 @@ export function ExploreResults({
                       // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
                       <img src={r.photo} alt="" loading="lazy" className={styles.thumbPhoto} />
                     ) : (
-                      <CategoryIcon category={r.category} size={28} />
+                      <CategoryIcon category={r.category} size={36} />
                     )}
                   </span>
                   <span className={styles.cardBody}>
                     <span className={styles.cardName}>{r.name}</span>
                     <span className={styles.cardMeta}>
+                      <PinIcon size={16} className={styles.cardMetaIcon} />
                       {r.categoryLabel} · {r.district} · {r.setting}
                     </span>
                     <span className={styles.row}>
                       <span className={`${styles.badge} ${r.open ? '' : styles.badgeClosed}`}>
+                        <ClockIcon size={16} />
                         {r.openLabel}
                       </span>
-                      <span className={styles.price}>{r.priceLabel}</span>
+                      <span className={styles.price}>
+                        <TicketIcon size={16} />
+                        {r.priceLabel}
+                      </span>
                     </span>
                   </span>
                 </Link>

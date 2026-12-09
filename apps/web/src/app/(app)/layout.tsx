@@ -1,5 +1,9 @@
+import Image from 'next/image';
 import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
+import { CalendarIcon } from '@/components/icons/CalendarIcon';
+import { HomeIcon } from '@/components/icons/HomeIcon';
+import { UsersIcon } from '@/components/icons/UsersIcon';
 import { LogoMark } from '@/components/LogoMark';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
@@ -41,37 +45,48 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className={`${styles.shell} ${beVietnamPro.className}`}>
-      <header className={styles.header}>
+      <aside className={styles.sidebar}>
         <Link href="/" className={styles.brand}>
           <LogoMark className={styles.brandMark} />
           AI Travel Planner
         </Link>
         <nav aria-label="Điều hướng chính" className={styles.nav}>
           <NavLink href="/explore" match={['/places']} className={styles.navLink}>
+            <HomeIcon size={22} />
             Khám phá
           </NavLink>
           <NavLink href="/community" className={styles.navLink}>
+            <UsersIcon size={22} />
             Cộng đồng
           </NavLink>
           <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
+            <CalendarIcon size={22} />
             Lập lịch
           </NavLink>
         </nav>
-        {user ? (
-          <Suspense
-            fallback={
-              <HeaderAccount email={user.email ?? ''} name={accountName(user)} avatarSrc={null} />
-            }
-          >
-            <AccountCard user={user} />
-          </Suspense>
-        ) : (
-          <Link href={SIGN_IN_PATH} className={styles.primaryButton}>
-            Đăng nhập
-          </Link>
-        )}
-      </header>
-      {children}
+        {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}
+        <div className={styles.sideArt} aria-hidden="true">
+          <Image src="/images/sidebar-alley.webp" alt="" fill sizes="256px" />
+        </div>
+      </aside>
+      <div className={styles.content}>
+        <div className={styles.topbar}>
+          {user ? (
+            <Suspense
+              fallback={
+                <HeaderAccount email={user.email ?? ''} name={accountName(user)} avatarSrc={null} />
+              }
+            >
+              <AccountCard user={user} />
+            </Suspense>
+          ) : (
+            <Link href={SIGN_IN_PATH} className={styles.primaryButton}>
+              Đăng nhập
+            </Link>
+          )}
+        </div>
+        {children}
+      </div>
     </div>
   );
 }

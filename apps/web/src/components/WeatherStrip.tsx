@@ -1,6 +1,11 @@
 import type { WeatherDay } from '@atp/shared';
 import appStyles from '@/app/(app)/app.module.css';
 import { getWeather, saigonToday } from '@/lib/weather';
+import { CloudIcon } from './icons/CloudIcon';
+import { PartlyCloudyIcon } from './icons/PartlyCloudyIcon';
+import { RainIcon } from './icons/RainIcon';
+import { StormIcon } from './icons/StormIcon';
+import { SunIcon } from './icons/SunIcon';
 import styles from './weather.module.css';
 
 /** Số ngày hiện trên dải; api trả 14 (docs/contract/weather.md mục 3). */
@@ -17,11 +22,12 @@ const WEEKDAYS = [
   { short: 'T7', full: 'Thứ Bảy' },
 ];
 
-type Sky = 'sun' | 'cloud' | 'rain' | 'storm';
+type Sky = 'sun' | 'partly' | 'cloud' | 'rain' | 'storm';
 
 /** Nhóm mã WMO để chọn hình; nghĩa nằm ở `summary`, hình chỉ để trang trí. */
 function skyOf(code: number): Sky {
-  if (code <= 1) return 'sun';
+  if (code === 0) return 'sun';
+  if (code <= 2) return 'partly';
   if (code >= 95) return 'storm';
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 86)) return 'rain';
   return 'cloud';
@@ -39,25 +45,29 @@ function degrees(c: number | null): string {
 }
 
 function SkyIcon({ sky }: { sky: Sky }) {
-  return (
-    <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      {sky === 'sun' ? (
-        <>
-          <circle cx="12" cy="12" r="4.5" />
-          <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
-        </>
-      ) : (
-        <path d="M7 17h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 17Z" />
-      )}
-      {sky === 'rain' && <path d="M8 20l-1 2M12 20l-1 2M16 20l-1 2" />}
-      {sky === 'storm' && <path d="M12 17l-2 3h3l-2 3" />}
-    </svg>
-  );
+  const props = { size: 36, className: styles.icon };
+  switch (sky) {
+    case 'sun':
+      return <SunIcon {...props} />;
+    case 'partly':
+      return <PartlyCloudyIcon {...props} />;
+    case 'rain':
+      return <RainIcon {...props} />;
+    case 'storm':
+      return <StormIcon {...props} />;
+    case 'cloud':
+      return <CloudIcon {...props} />;
+  }
 }
 
 function Day({ day, isToday }: { day: WeatherDay; isToday: boolean }) {
   const { short, full, date } = dayLabel(day.day);
-  const classes = [styles.day, day.rainy ? styles.rainy : '', day.holiday ? styles.holidayDay : '']
+  const classes = [
+    styles.day,
+    isToday ? styles.today : '',
+    day.rainy ? styles.rainy : '',
+    day.holiday ? styles.holidayDay : '',
+  ]
     .filter(Boolean)
     .join(' ');
   return (
@@ -105,23 +115,22 @@ export async function WeatherStrip() {
   }
   return (
     <section className={styles.strip} aria-labelledby="weather-heading">
-      <div className={styles.head}>
-        <h2 id="weather-heading" className={styles.heading}>
-          Thời tiết 7 ngày tới · {weather.location.name}
-        </h2>
-        <p className={styles.credit}>
-          Dự báo:{' '}
-          <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
-            Open-Meteo
-          </a>{' '}
-          (CC BY 4.0)
-        </p>
-      </div>
+      {/* Banner phía trên đã ghi dòng này cho mắt nhìn; tiêu đề ở đây dành cho trình đọc màn hình. */}
+      <h2 id="weather-heading" className={appStyles.sr}>
+        Thời tiết 7 ngày tới · {weather.location.name}
+      </h2>
       <ol className={styles.days} aria-label="Dự báo theo ngày" tabIndex={0}>
         {days.map((d) => (
           <Day key={d.day} day={d} isToday={d.day === today} />
         ))}
       </ol>
+      <p className={styles.credit}>
+        Dự báo:{' '}
+        <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
+          Open-Meteo
+        </a>{' '}
+        (CC BY 4.0)
+      </p>
       {!weather.holidaysAvailable && (
         <p className={styles.note}>Chưa lấy được danh sách ngày lễ.</p>
       )}

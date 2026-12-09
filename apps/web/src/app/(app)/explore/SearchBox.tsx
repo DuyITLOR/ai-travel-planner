@@ -119,11 +119,12 @@ export function SearchBox({ places }: { places: SearchPlace[] }) {
       </label>
       <svg
         aria-hidden="true"
+        className={styles.searchIcon}
         width="20"
         height="20"
         viewBox="0 0 24 24"
         fill="none"
-        stroke="#475467"
+        stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
