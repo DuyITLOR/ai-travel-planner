@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
+import { DataCredits } from '@/components/DataCredits';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
@@ -86,6 +87,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           )}
         </div>
         {children}
+        <DataCredits />
       </div>
     </div>
   );
