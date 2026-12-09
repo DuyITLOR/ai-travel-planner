@@ -3,7 +3,7 @@
 -- Mọi thứ trong một transaction và rollback ở cuối: không để lại dữ liệu.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(22);
+select plan(24);
 
 -- A tạo trip, B vào bằng link, C là người ngoài, D..J để làm đầy trip thứ hai.
 insert into auth.users (id, email, aud, role, raw_user_meta_data)
@@ -28,6 +28,19 @@ select throws_ok(
             'Giả', 1, repeat('b', 43), now() + interval '7 days')$$,
   '42501', null,
   'A không tạo được trip đứng tên người khác'
+);
+select lives_ok(
+  $$insert into public.trips (id, owner_id, name, budget_vnd)
+    values ('70000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000001',
+            'Mặc định', 1)$$,
+  'không gửi token: database tự sinh'
+);
+select ok(
+  (select invite_token ~ '^[A-Za-z0-9_-]{43}$'
+          and invite_expires_at between now() + interval '7 days' - interval '1 minute'
+                                    and now() + interval '7 days'
+   from public.trips where id = '70000000-0000-4000-8000-000000000003'),
+  'token mặc định 43 ký tự base64url, hạn 7 ngày'
 );
 select is(
   (select count(*)::int from public.trip_members
@@ -97,8 +110,12 @@ select is((select budget_vnd from public.trips), 4000000::bigint, 'B không đ�
 
 select set_config('request.jwt.claims',
   '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
-update public.trips set budget_vnd = 5000000;
-select is((select budget_vnd from public.trips), 5000000::bigint, 'A (người tạo) đổi tổng ngân sách');
+update public.trips set budget_vnd = 5000000 where id = '70000000-0000-4000-8000-000000000001';
+select is(
+  (select budget_vnd from public.trips where id = '70000000-0000-4000-8000-000000000001'),
+  5000000::bigint,
+  'A (người tạo) đổi tổng ngân sách'
+);
 update public.trip_members set cap_vnd = 1
   where user_id = 'a0000000-0000-4000-8000-000000000002';
 select is(
@@ -108,7 +125,8 @@ select is(
 );
 
 -- ---------- link hết hạn ----------
-update public.trips set invite_token = repeat('c', 43), invite_expires_at = now() - interval '1 second';
+update public.trips set invite_token = repeat('c', 43), invite_expires_at = now() - interval '1 second'
+  where id = '70000000-0000-4000-8000-000000000001';
 select set_config('request.jwt.claims',
   '{"sub": "a0000000-0000-4000-8000-000000000003", "role": "authenticated"}', true);
 select throws_ok(

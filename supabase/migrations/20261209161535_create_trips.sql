@@ -7,14 +7,28 @@
 --   - mỗi người chỉ đổi được cap của chính mình;
 --   - vào nhóm chỉ qua private.join_trip (kiểm tra token, hạn, số người).
 
+-- Token mời: 32 byte ngẫu nhiên, base64url không đệm, đúng 43 ký tự (contract mục 3).
+create function private.new_invite_token()
+returns text
+language sql
+volatile
+set search_path = ''
+as $$
+  select translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_');
+$$;
+
+revoke all on function private.new_invite_token() from public;
+grant execute on function private.new_invite_token() to authenticated;
+
 create table public.trips (
   id                uuid primary key default gen_random_uuid(),
   owner_id          uuid not null references public.profiles (id) on delete cascade,
   name              text not null check (char_length(name) between 1 and 80 and name = btrim(name)),
   budget_vnd        bigint not null check (budget_vnd between 0 and 9007199254740991),
-  -- 32 byte ngẫu nhiên, base64url không đệm: đúng 43 ký tự. Unique cũng là index để tìm theo token.
-  invite_token      text not null unique check (invite_token ~ '^[A-Za-z0-9_-]{43}$'),
-  invite_expires_at timestamptz not null,
+  -- Unique cũng là index để tìm theo token. Link mới (4.6): đặt lại hai cột bằng hàm và now().
+  invite_token      text not null unique default private.new_invite_token()
+    check (invite_token ~ '^[A-Za-z0-9_-]{43}$'),
+  invite_expires_at timestamptz not null default now() + interval '7 days',
   created_at        timestamptz not null default now()
 );
 
