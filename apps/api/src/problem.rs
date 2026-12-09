@@ -1,7 +1,8 @@
 //! RFC 9457 problem details. `ProblemType::ALL` is the table of `docs/contract/save-plan.md`,
 //! `ProblemType::POSTS` the table of `docs/contract/posts.md`, `ProblemType::AGENT` the table of
 //! `docs/contract/agent.md` and `ProblemType::TRAVEL_PROFILE` the table of
-//! `docs/contract/travel-profile.md`; the contract tests (`tests/*_contract.rs`) fail if code
+//! `docs/contract/travel-profile.md` and `ProblemType::WEATHER` the table of
+//! `docs/contract/weather.md`; the contract tests (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
 use axum::{
@@ -39,6 +40,7 @@ pub enum ProblemType {
     AgentFailed,
     AgentUnavailable,
     ConversationNotFound,
+    WeatherUnavailable,
 }
 
 impl ProblemType {
@@ -105,6 +107,13 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/weather.md`.
+    pub const WEATHER: [ProblemType; 3] = [
+        Self::MethodNotAllowed,
+        Self::Internal,
+        Self::WeatherUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -130,6 +139,7 @@ impl ProblemType {
             Self::AgentFailed => "agent-failed",
             Self::AgentUnavailable => "agent-unavailable",
             Self::ConversationNotFound => "conversation-not-found",
+            Self::WeatherUnavailable => "weather-unavailable",
         }
     }
 
@@ -155,7 +165,9 @@ impl ProblemType {
             Self::PlanRejected | Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AgentFailed => StatusCode::BAD_GATEWAY,
-            Self::DatabaseUnavailable | Self::AgentUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::DatabaseUnavailable | Self::AgentUnavailable | Self::WeatherUnavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         }
     }
 
@@ -184,6 +196,7 @@ impl ProblemType {
             Self::AgentFailed => "The planning agent gave no usable answer",
             Self::AgentUnavailable => "The planning agent is unavailable",
             Self::ConversationNotFound => "Conversation not found",
+            Self::WeatherUnavailable => "Weather unavailable",
         }
     }
 

@@ -3,6 +3,7 @@ mod health;
 mod plans;
 mod posts;
 mod travel_profile;
+mod weather;
 
 use axum::{
     Router,
@@ -83,5 +84,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/agent/conversations/{id}",
             get(agent::conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Thời tiết: docs/contract/weather.md.
+        .route(
+            "/weather",
+            get(weather::weather).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
 }

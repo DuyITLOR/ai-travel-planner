@@ -1,4 +1,9 @@
-import { AGENT_PROBLEMS, PROBLEM_TYPE_BASE, SAVE_PLAN_PROBLEMS } from '@atp/shared';
+import {
+  AGENT_PROBLEMS,
+  PROBLEM_TYPE_BASE,
+  SAVE_PLAN_PROBLEMS,
+  WEATHER_PROBLEMS,
+} from '@atp/shared';
 
 /** Web chỉ nói chuyện với api của mình; mọi key dịch vụ ngoài nằm ở backend. */
 // `||`, not `??`: an empty value copied from .env.example means "not set".
@@ -14,6 +19,7 @@ export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
 const KNOWN_SLUGS = new Set<string>([
   ...Object.keys(AGENT_PROBLEMS),
   ...Object.keys(SAVE_PLAN_PROBLEMS),
+  ...Object.keys(WEATHER_PROBLEMS),
 ]);
 
 /**

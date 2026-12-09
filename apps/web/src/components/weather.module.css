@@ -1,0 +1,136 @@
+/* Dải thời tiết ở trang Khám phá (artboard WebExplore). Màu lấy từ biến của `.shell` trong
+   app/(app)/app.module.css. */
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.credit,
+.note,
+.unavailable {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.days {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 4px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(104px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+
+.days:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.day {
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.day p {
+  margin: 0;
+}
+
+.rainy {
+  border-color: var(--meter-warning);
+  background: var(--note-bg);
+}
+
+.holidayDay {
+  box-shadow: inset 0 3px 0 var(--brand);
+}
+
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.weekday {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.date {
+  color: var(--ink-muted);
+}
+
+.icon {
+  width: 28px;
+  height: 28px;
+  margin: 2px 0;
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.summary {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.temp {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.tempMin {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.rain {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+.rainyTag {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--note-ink);
+}
+
+.holiday {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--brand-dark);
+}

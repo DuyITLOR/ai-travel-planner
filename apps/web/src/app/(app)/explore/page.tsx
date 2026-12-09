@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
+import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { listPlaces } from '@/lib/places/queries';
@@ -67,6 +69,9 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   return (
     <main className={styles.main}>
       <h1 className={styles.title}>Khám phá Sài Gòn</h1>
+      <Suspense fallback={<WeatherStripFallback />}>
+        <WeatherStrip />
+      </Suspense>
 
       <form method="get" action="/explore" className={styles.filters} role="search">
         <SearchBox places={searchPlaces} />
