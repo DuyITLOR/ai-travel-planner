@@ -7126,7 +7126,15 @@
    "culture",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p061_1.jpg",
+    "author": "mia.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://mia.vn/cam-nang-du-lich/hien-concept-sai-gon-21422"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/hien-concept-sai-gon-21422",
@@ -7246,7 +7254,29 @@
    "culture",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p062_1.jpg",
+    "author": "meowpottery.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "http://meowpottery.com/index.php/vi/"
+   },
+   {
+    "file": "images/p062_2.jpg",
+    "author": "meowpottery.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "http://meowpottery.com/index.php/vi/"
+   },
+   {
+    "file": "images/p062_3.jpg",
+    "author": "meowpottery.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "http://meowpottery.com/index.php/vi/"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.finhay.com.vn/workshop-lam-gom-o-hcm",
@@ -7576,7 +7606,29 @@
    "history",
    "food"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p065_1.jpg",
+    "author": "vtv.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://vtv.vn/vietcharm-culture-dining-show-dau-tien-trong-khuon-vien-dinh-doc-lap-100260214235232929.htm"
+   },
+   {
+    "file": "images/p065_2.jpg",
+    "author": "ivivu.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.ivivu.com/blog/2026/02/vietcharm-culture-dining-show-hanh-trinh-am-thuc-va-nghe-thuat-tai-dinh-doc-lap/"
+   },
+   {
+    "file": "images/p065_3.jpg",
+    "author": "vtv.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://vtv.vn/vietcharm-culture-dining-show-dau-tien-trong-khuon-vien-dinh-doc-lap-100260214235232929.htm"
+   }
+  ],
   "sources": [
    {
     "url": "https://vtcnews.vn/vietcharm-culture-dining-show-dau-tien-trong-khuon-vien-dinh-doc-lap-ar1002442.html",
@@ -7673,7 +7725,22 @@
   "interests": [
    "entertainment"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p066_1.jpg",
+    "author": "vinpearl.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://vinpearl.com/vi/escape-room-sai-gon"
+   },
+   {
+    "file": "images/p066_2.jpg",
+    "author": "greensm.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.greensm.com/vn-vi/news/real-escape-sai-gon"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.greensm.com/vn-vi/news/escape-room-sai-gon",
@@ -8849,7 +8916,22 @@
    "family",
    "food"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p076_1.jpg",
+    "author": "5real.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://5real.vn/van-phong-cho-thue-gigamall-plaza-pham-van-dong-tp-thu-duc"
+   },
+   {
+    "file": "images/p076_2.jpg",
+    "author": "resviet.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://resviet.vn/can-ho-pham-van-dong/"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.greensm.com/vn-vi/news/gigamall-thu-duc",
@@ -9071,7 +9153,22 @@
    "family",
    "food"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p078_1.jpg",
+    "author": "batdongsan.com.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://batdongsan.com.vn/ban-dat-duong-cao-lo-phuong-4-15/hang-hiem-ban-mat-tien-ngay-trung-tam-thuong-mai-parc-mall-ta-quang-buu-quan-8-pr40777945"
+   },
+   {
+    "file": "images/p078_2.jpg",
+    "author": "vanphongao.asia",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://vanphongao.asia/office/parc-mall-547-549-ta-quang-buu-quan-8/"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/trung-tam-thuong-mai-parc-mall-quan-8-16703",
@@ -10639,7 +10736,22 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p092_1.jpg",
+    "author": "hotel84.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hotel84.com/nha-hang/banh-mi-bay-ho.html"
+   },
+   {
+    "file": "images/p092_2.jpg",
+    "author": "hotel84.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hotel84.com/nha-hang/banh-mi-bay-ho.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://vtcnews.vn/bun-pho-banh-my-dong-loat-tang-gia-chu-quan-do-toi-do-thue-ar948388.html",
@@ -10899,7 +11011,22 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p094_1.jpg",
+    "author": "momo.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.momo.vn/page/9853675"
+   },
+   {
+    "file": "images/p094_2.jpg",
+    "author": "riviu.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://riviu.vn/com-tam-ba-ghien-dang-van-ngu-88486"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/com-tam-ba-ghien-sai-gon-16039",
@@ -11247,7 +11374,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p097_1.jpg",
+    "author": "guide.michelin.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://guide.michelin.com/vn/en/ho-chi-minh/ho-chi-minh_2978179/restaurant/pho-mien-ga-ky-đong"
+   },
+   {
+    "file": "images/p097_2.jpg",
+    "author": "disaigon.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://disaigon.com/pho-mien-ga-ky-dong-chuyen-gia-ga-ta-sai-gon/"
+   },
+   {
+    "file": "images/p097_3.jpg",
+    "author": "mia.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://mia.vn/cam-nang-du-lich/pho-mien-ga-ky-dong-16017"
+   }
+  ],
   "sources": [
    {
     "url": "https://vntravellive.com/en/tu-chiec-xe-day-hang-cua-me-den-giai-thuong-michelin-chuyen-chua-ke-cua-to-pho-mien-ky-dong-d39122.html",
@@ -11342,7 +11491,29 @@
    "nightlife",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p098_1.jpg",
+    "author": "gonatour.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://gonatour.vn/pho-am-thuc-vinh-khanh-tp-ho-chi-minh.html"
+   },
+   {
+    "file": "images/p098_2.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/oc-oanh-1-vinh-khanh-l151795.html"
+   },
+   {
+    "file": "images/p098_3.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/oc-oanh-1-vinh-khanh-l151795.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/pho-am-thuc-vinh-khanh-14606",
@@ -11459,7 +11630,22 @@
    "nightlife",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p099_1.jpg",
+    "author": "yeshouse.com.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://yeshouse.com.vn/quan-4-tp-hcm-va-nhung-diem-den-noi-bat-co-the-ban-chua-biet/"
+   },
+   {
+    "file": "images/p099_2.jpg",
+    "author": "mia.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://mia.vn/cam-nang-du-lich/pho-am-thuc-vinh-khanh-14606"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/pho-am-thuc-vinh-khanh-14606",
@@ -11814,7 +12000,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p102_1.jpg",
+    "author": "hungryonion.org",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.hungryonion.org/t/ho-chi-minh-city-vietnam-fried-rice-cakes-from-b-t-chien-d-t-thanh/14307"
+   },
+   {
+    "file": "images/p102_2.jpg",
+    "author": "tinhte.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://tinhte.vn/thread/quan-bot-chien-nao-o-sai-gon-an-ngon-vay-anh-em-minh-thuong-an-o-quan-dat-thanh-duong-vo-van-tan.3322265/"
+   },
+   {
+    "file": "images/p102_3.jpg",
+    "author": "restaurantguru.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://restaurantguru.com/Bot-Chien-Dat-Thanh-Ho-Chi-Minh-City-2"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/bot-chien-dat-thanh-sai-gon-21999",
@@ -12133,7 +12341,22 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p105_1.jpg",
+    "author": "bathaofood.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://bathaofood.com/review-banh-canh-cua-87-tran-khac-chan-quan-1/"
+   },
+   {
+    "file": "images/p105_2.jpg",
+    "author": "tuoitre.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://tuoitre.vn/ghien-qua-banh-canh-cua-87-tran-khac-chan-20250226235417524.htm"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/banh-canh-cua-87-sai-gon-18170",
@@ -12235,7 +12458,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p106_1.jpg",
+    "author": "riviu.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://riviu.vn/bun-thit-nuong-chi-tuyen-232088"
+   },
+   {
+    "file": "images/p106_2.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/chi-tuyen-bun-thit-nuong-l169919.html"
+   },
+   {
+    "file": "images/p106_3.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/chi-tuyen-bun-thit-nuong-l169919.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.timeout.com/vietnam/restaurants/bun-thit-nuong-chi-tuyen",
@@ -12345,7 +12590,29 @@
    "culture",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p107_1.jpg",
+    "author": "toplist.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://toplist.vn/top-list/quan-che-khuc-bach-sai-gon-ngon-kho-cuong-khong-the-bo-qua-30149.htm"
+   },
+   {
+    "file": "images/p107_2.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/che-ha-ky-chau-van-liem-l170002.html"
+   },
+   {
+    "file": "images/p107_3.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/che-ha-ky-chau-van-liem-l170002.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.facebook.com/quanchehaky1985/posts/1509516727542075/",
@@ -12570,7 +12837,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p109_1.jpg",
+    "author": "vietinsiders.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://vietinsiders.com/goi-y/top-quan-an-sang-quan-1/"
+   },
+   {
+    "file": "images/p109_2.jpg",
+    "author": "hanoidep.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hanoidep.vn/bun-rieu-ganh-cho-ben-thanh-163-le-thanh-ton-phuong-ben-thanh-quan-1-thanh-pho-ho-chi-minh/"
+   },
+   {
+    "file": "images/p109_3.jpg",
+    "author": "mia.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://mia.vn/cam-nang-du-lich/bun-rieu-ganh-cho-ben-thanh-17591"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/bun-rieu-ganh-ben-thanh-le-thanh-ton",
@@ -12664,7 +12953,29 @@
    "food",
    "culture"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p110_1.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/com-ga-hai-nam-tran-hung-dao-l148383.html"
+   },
+   {
+    "file": "images/p110_2.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/com-ga-hai-nam-tran-hung-dao-l148383.html"
+   },
+   {
+    "file": "images/p110_3.jpg",
+    "author": "diadiem247.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diadiem247.com/tp-ho-chi-minh/com-ga-hai-nam-tran-hung-dao-l148383.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/com-ga-hai-nam",
@@ -12998,7 +13309,22 @@
    "food",
    "culture"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p113_1.jpg",
+    "author": "tripadvisor.at",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.tripadvisor.at/Restaurant_Review-g293925-d10721705-Reviews-B_p_M_n_Le_Thanh_Ton-Ho_Chi_Minh_City.html"
+   },
+   {
+    "file": "images/p113_2.jpg",
+    "author": "tripadvisor.com.au",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.tripadvisor.com.au/Restaurant_Review-g293925-d10721705-Reviews-B_p_M_n_Le_Thanh_Ton-Ho_Chi_Minh_City.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://guide.michelin.com/en/ho-chi-minh/ho-chi-minh_2978179/restaurant/bep-me-in-le-thanh-ton",
@@ -13582,7 +13908,22 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p118_1.jpg",
+    "author": "melamine.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://melamine.vn/lau-ca-keo-ba-huyen-thanh-quan/"
+   },
+   {
+    "file": "images/p118_2.jpg",
+    "author": "diachiamthuc.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://diachiamthuc.vn/lau-ca-keo-ba-huyen/"
+   }
+  ],
   "sources": [
    {
     "url": "https://mia.vn/cam-nang-du-lich/quan-lau-ca-keo-sai-gon-18880",
@@ -14066,7 +14407,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p122_1.jpg",
+    "author": "youtube.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.youtube.com/watch?v=h2btbKanKTo"
+   },
+   {
+    "file": "images/p122_2.jpg",
+    "author": "didau.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://didau.com/da-tim-ra-quan-mien-xao-cua-thuy-94-mo-ban-dau-tien-tren-duong-dinh-tien-hoang-ban-tu-nam-1992"
+   },
+   {
+    "file": "images/p122_3.jpg",
+    "author": "hanoidep.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hanoidep.vn/quan-thuy-94-mien-cua-84-dinh-tien-hoang-da-kao-quan-1-thanh-pho-ho-chi-minh/"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/mien-cua-94",
@@ -14167,7 +14530,29 @@
    "food",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p123_1.jpg",
+    "author": "nhaphonet.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://nhaphonet.vn/bo-to-quan-moc-nguyen-thi-minh-khai/"
+   },
+   {
+    "file": "images/p123_2.jpg",
+    "author": "hotel84.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hotel84.com/nha-hang/bo-to-quan-moc-486-nguyen-thi-minh-khai.html"
+   },
+   {
+    "file": "images/p123_3.jpg",
+    "author": "nhaphonet.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://nhaphonet.vn/bo-to-quan-moc-nguyen-thi-minh-khai/"
+   }
+  ],
   "sources": [
    {
     "url": "https://botoquanmoc.com/",
@@ -14385,7 +14770,22 @@
    "food",
    "entertainment"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p125_1.jpg",
+    "author": "danhsach.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://danhsach.vn/thanh-hoa/dia-diem-uy-tin/gogi-house-thanh-hoa-33-cao-thang-tp-thanh-hoa-313235383264.html"
+   },
+   {
+    "file": "images/p125_2.jpg",
+    "author": "thuytinhocean.net",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://thuytinhocean.net/goi-y-25-nha-hang-buffet-sai-gon-cuc-noi-tieng-dong-nghit-khach.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://gogi.com.vn/nha-hang",
@@ -14626,7 +15026,29 @@
    "cafe",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p127_1.jpg",
+    "author": "pinterest.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.pinterest.com/pin/497577458848827688/"
+   },
+   {
+    "file": "images/p127_2.jpg",
+    "author": "laviet.coffee",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://laviet.coffee/mot-vong-quanh-sai-gon-ghe-tham-la-viet-coffee-van-hoa-ca-phe-hem-2/"
+   },
+   {
+    "file": "images/p127_3.jpg",
+    "author": "momo.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.momo.vn/page/1039729"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/la-viet-coffee-ba-huyen-thanh-quan",
@@ -14852,7 +15274,22 @@
   "interests": [
    "cafe"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p129_1.jpg",
+    "author": "lyoncoffee.com.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://lyoncoffee.com.vn/quan-cafe-okkio-caffe/"
+   },
+   {
+    "file": "images/p129_2.jpg",
+    "author": "app.dicaphekhong.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://app.dicaphekhong.com/cafe/okkio-caffe-le-loi-122-le-loi-quan-1"
+   }
+  ],
   "sources": [
    {
     "url": "https://vietnamspot.ru/en/blog/ho-chi-minh-cafes",
@@ -15179,7 +15616,29 @@
    "cafe",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p132_1.jpg",
+    "author": "cotrang.org",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.cotrang.org/trai-nghiem-katinat-saigon-kafe-91-dong-khoi-menu-review-n43.html"
+   },
+   {
+    "file": "images/p132_2.jpg",
+    "author": "zonevietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.zonevietnam.com/food/231/katinat-saigon-kafe"
+   },
+   {
+    "file": "images/p132_3.jpg",
+    "author": "gindecor.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://gindecor.com/du-an/katinat-saigon-kafe-phu-dong/"
+   }
+  ],
   "sources": [
    {
     "url": "https://katinat.vn/",
@@ -15749,7 +16208,29 @@
    "local_life",
    "street_food"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p137_1.jpg",
+    "author": "bloganchoi.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://bloganchoi.com/5-khu-ca-phe-bet-noi-tieng-o-sai-gon/"
+   },
+   {
+    "file": "images/p137_2.jpg",
+    "author": "thanhnien.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://thanhnien.vn/nghi-le-304-nhieu-nguoi-chon-ca-phe-bet-o-cong-vien-30-thang-4-de-chill-185260430105750493.htm"
+   },
+   {
+    "file": "images/p137_3.jpg",
+    "author": "meetup.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://meetup.vn/dia-diem/ca-phe-bet-nha-tho-duc-ba-cong-xa-paris-quan-1/"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/ca-phe-bet-cong-vien-30-4",
@@ -15847,7 +16328,22 @@
   "interests": [
    "cafe"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p138_1.jpg",
+    "author": "zonevietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.zonevietnam.com/food/18212/the-running-bean-mac-thi-buoi"
+   },
+   {
+    "file": "images/p138_2.jpg",
+    "author": "momo.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.momo.vn/page/9832794"
+   }
+  ],
   "sources": [
    {
     "url": "https://vietnamspot.ru/en/blog/ho-chi-minh-cafes",
@@ -15948,7 +16444,29 @@
    "food",
    "culture"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p139_1.jpg",
+    "author": "note.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://note.com/noah_x_x_/n/n3aa76ffe0d4e"
+   },
+   {
+    "file": "images/p139_2.jpg",
+    "author": "jackfruitadventure.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://jackfruitadventure.com/little-hanoi-egg-coffee-ho-chi-minh/"
+   },
+   {
+    "file": "images/p139_3.jpg",
+    "author": "ahoyvietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://ahoyvietnam.com/little-hanoi-egg-coffee/"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.vietnamairlines.com/en/useful-information/travel-guide/best-cafe-in-ho-chi-minh",
@@ -16178,7 +16696,22 @@
    "culture",
    "history"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p141_1.jpg",
+    "author": "thanhnien.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://thanhnien.vn/ca-phe-vot-ba-lu-hon-70-nam-o-cho-lon-vi-sao-bong-co-them-tiem-moi-185260314134241594.htm"
+   },
+   {
+    "file": "images/p141_2.jpg",
+    "author": "thanhnien.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://thanhnien.vn/ca-phe-vot-ba-lu-hon-70-nam-o-cho-lon-vi-sao-bong-co-them-tiem-moi-185260314134241594.htm"
+   }
+  ],
   "sources": [
    {
     "url": "https://shopeefood.vn/ho-chi-minh/ca-phe-vot-ba-lu-193-phung-hung",
@@ -16287,7 +16820,22 @@
    "local_life",
    "street_food"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p142_1.jpg",
+    "author": "hanoidep.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://hanoidep.vn/"
+   },
+   {
+    "file": "images/p142_2.jpg",
+    "author": "mia.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://mia.vn/"
+   }
+  ],
   "sources": [
    {
     "url": "https://www.foody.vn/ho-chi-minh/ca-phe-muoi-chu-long-nguyen-dinh-chieu",
@@ -16385,7 +16933,15 @@
    "cafe",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p143_1.jpg",
+    "author": "congdongnhahang.vn",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://congdongnhahang.vn/p-tim-hieu-ve-thiet-ke-quan-cafe-phe-la-phong-cach-rieng-tao-diem-nhan.html"
+   }
+  ],
   "sources": [
    {
     "url": "https://phela.vn/nt_Location/so-1-3-phan-chu-trinh-phuong-ben-thanh-tp-ho-chi-minh/",
@@ -17223,7 +17779,29 @@
    "cafe",
    "local_life"
   ],
-  "images": [],
+  "images": [
+   {
+    "file": "images/p150_1.jpg",
+    "author": "zonevietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.zonevietnam.com/food/18137/yoko-cafe"
+   },
+   {
+    "file": "images/p150_2.jpg",
+    "author": "zonevietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.zonevietnam.com/food/18137/yoko-cafe"
+   },
+   {
+    "file": "images/p150_3.jpg",
+    "author": "zonevietnam.com",
+    "license": "chưa rõ — ảnh lấy từ web (qua Bing Images), chỉ dùng nội bộ cho project học tập, không public",
+    "license_url": null,
+    "page": "https://www.zonevietnam.com/food/18137/yoko-cafe"
+   }
+  ],
   "sources": [
    {
     "url": "https://saigoneer.com/saigon-events/28428-now-and-then-the-beatles-tribute-yoko-cafe",
