@@ -1,4 +1,14 @@
 import type { Metadata } from 'next';
+import Image from 'next/image';
+import { Suspense } from 'react';
+import { BuildingIcon } from '@/components/icons/BuildingIcon';
+import { ChevronDownIcon } from '@/components/icons/ChevronDownIcon';
+import { FilterIcon } from '@/components/icons/FilterIcon';
+import { GridIcon } from '@/components/icons/GridIcon';
+import { PinIcon } from '@/components/icons/PinIcon';
+import { TagIcon } from '@/components/icons/TagIcon';
+import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
+import { lora } from '@/lib/fonts';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { placeImageUrl } from '@/lib/places/images';
@@ -68,7 +78,28 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
 
   return (
     <main className={styles.main}>
-      <h1 className={styles.title}>Khám phá Sài Gòn</h1>
+      <header className={styles.exploreHero}>
+        <Image
+          src="/images/explore-hero.webp"
+          alt=""
+          fill
+          priority
+          sizes="(max-width: 900px) 100vw, calc(100vw - 240px)"
+          className={styles.exploreHeroImage}
+        />
+        <div className={styles.exploreHeroText}>
+          <h1 className={`${styles.exploreTitle} ${lora.className}`}>
+            Khám phá <span className={styles.exploreTitleCity}>Sài Gòn</span>
+          </h1>
+          <p className={styles.exploreChip}>
+            <PinIcon size={18} />
+            Thời tiết 7 ngày tới · TP. Hồ Chí Minh
+          </p>
+        </div>
+      </header>
+      <Suspense fallback={<WeatherStripFallback />}>
+        <WeatherStrip />
+      </Suspense>
 
       <form method="get" action="/explore" className={styles.filters} role="search">
         <SearchBox places={searchPlaces} />
@@ -81,55 +112,68 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
         <label htmlFor="explore-category" className={styles.sr}>
           Loại
         </label>
-        <select
-          id="explore-category"
-          name="category"
-          defaultValue={filters.category}
-          className={styles.select}
-        >
-          <option value="">Mọi loại</option>
-          {(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => (
-            <option key={c} value={c}>
-              {CATEGORY_LABEL[c]}
-            </option>
-          ))}
-        </select>
+        <span className={styles.selectWrap}>
+          <GridIcon size={18} className={styles.selectIcon} />
+          <select
+            id="explore-category"
+            name="category"
+            defaultValue={filters.category}
+            className={styles.select}
+          >
+            <option value="">Mọi loại</option>
+            {(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon size={18} className={styles.selectChevron} />
+        </span>
 
         <label htmlFor="explore-district" className={styles.sr}>
           Quận
         </label>
-        <select
-          id="explore-district"
-          name="district"
-          defaultValue={filters.district}
-          className={styles.select}
-        >
-          <option value="">Mọi quận</option>
-          {districts.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
+        <span className={styles.selectWrap}>
+          <BuildingIcon size={18} className={styles.selectIcon} />
+          <select
+            id="explore-district"
+            name="district"
+            defaultValue={filters.district}
+            className={styles.select}
+          >
+            <option value="">Mọi quận</option>
+            {districts.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon size={18} className={styles.selectChevron} />
+        </span>
 
         <label htmlFor="explore-price" className={styles.sr}>
           Mức giá
         </label>
-        <select
-          id="explore-price"
-          name="price"
-          defaultValue={filters.priceLevel ?? ''}
-          className={styles.select}
-        >
-          <option value="">Mọi mức giá</option>
-          {[1, 2, 3, 4].map((l) => (
-            <option key={l} value={l}>
-              {PRICE_LEVEL_LABEL[l]}
-            </option>
-          ))}
-        </select>
+        <span className={styles.selectWrap}>
+          <TagIcon size={18} className={styles.selectIcon} />
+          <select
+            id="explore-price"
+            name="price"
+            defaultValue={filters.priceLevel ?? ''}
+            className={styles.select}
+          >
+            <option value="">Mọi mức giá</option>
+            {[1, 2, 3, 4].map((l) => (
+              <option key={l} value={l}>
+                {PRICE_LEVEL_LABEL[l]}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon size={18} className={styles.selectChevron} />
+        </span>
 
         <button type="submit" className={styles.primaryButton}>
+          <FilterIcon size={18} />
           Lọc
         </button>
         <input type="hidden" name="view" value={view} />

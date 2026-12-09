@@ -7,6 +7,7 @@ pub mod posts;
 pub mod problem;
 mod routes;
 pub mod travel_profile;
+pub mod weather;
 
 use std::{
     sync::Arc,
@@ -36,6 +37,11 @@ use crate::{
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
+    weather::{
+        CachedWeather, Clock,
+        source::{OpenMeteoSource, WeatherSource},
+        system_clock,
+    },
 };
 
 /// State dùng chung cho mọi handler.
@@ -64,12 +70,15 @@ pub struct AppState {
     /// The model's context window in tokens, the `limit` of `/agent/suggest`'s `context`
     /// (contract section 4.1); `main` reads it from `LLM_GATEWAY_CONTEXT_TOKENS`.
     pub agent_context_tokens: u64,
+    /// The forecast and holidays behind `GET /weather` (docs/contract/weather.md), cached.
+    pub weather: Arc<CachedWeather>,
 }
 
 impl AppState {
     /// Mặc định: plan lưu trong bộ nhớ, bài đăng và hồ sơ du lịch trong Postgres (không có
     /// database thì 503), chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
-    /// địa điểm và lịch sử chat của Agent ở Postgres, chưa có model nên /agent/* nhận 503.
+    /// địa điểm và lịch sử chat của Agent ở Postgres, chưa có model nên /agent/* nhận 503,
+    /// thời tiết từ Open-Meteo và Nager.Date (dựng client, chưa gửi request nào).
     pub fn new(db: Db) -> Self {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
@@ -85,6 +94,10 @@ impl AppState {
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
             auth: JwtVerifier::new(None),
+            weather: Arc::new(CachedWeather::new(
+                Arc::new(OpenMeteoSource::new()),
+                system_clock(),
+            )),
         }
     }
 
@@ -115,6 +128,12 @@ impl AppState {
 
     pub fn with_conversations(mut self, conversations: Arc<dyn ConversationStore>) -> Self {
         self.conversations = conversations;
+        self
+    }
+
+    /// A new, empty cache in front of `source`, reading the time from `clock`.
+    pub fn with_weather(mut self, source: Arc<dyn WeatherSource>, clock: Clock) -> Self {
+        self.weather = Arc::new(CachedWeather::new(source, clock));
         self
     }
 
