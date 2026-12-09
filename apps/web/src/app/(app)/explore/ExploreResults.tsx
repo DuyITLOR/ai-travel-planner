@@ -29,6 +29,8 @@ export type ExploreRow = {
   open: boolean;
   openLabel: string;
   priceLabel: string;
+  /** URL ảnh đại diện (ảnh đầu tiên được phép hiện); `null` thì hiện icon theo loại. */
+  photo: string | null;
 };
 
 /**
@@ -168,7 +170,12 @@ export function ExploreResults({
                   onBlur={() => unhighlight(r.id)}
                 >
                   <span className={styles.thumb}>
-                    <CategoryIcon category={r.category} size={28} />
+                    {r.photo ? (
+                      // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
+                      <img src={r.photo} alt="" loading="lazy" className={styles.thumbPhoto} />
+                    ) : (
+                      <CategoryIcon category={r.category} size={28} />
+                    )}
                   </span>
                   <span className={styles.cardBody}>
                     <span className={styles.cardName}>{r.name}</span>
