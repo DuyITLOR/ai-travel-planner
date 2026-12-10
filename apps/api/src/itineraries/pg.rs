@@ -11,7 +11,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    model::{Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
+    model::{DAYS_MAX, Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
     store::{ItineraryStore, StoreError, StoreFuture, StoreResult},
 };
 use crate::{
@@ -81,15 +81,15 @@ macro_rules! ts {
 }
 
 /// `$1` user, `$2` title, `$3` day, `$4` start, `$5` end, `$6` people, `$7` budget,
-/// `$8` interests, `$9` origin, `$10` source, `$11` conversation. A conversation that is not
-/// the caller's is stored as null (contract section 3.2).
+/// `$8` interests, `$9` origin, `$10` source, `$11` conversation, `$12` number of days. A
+/// conversation that is not the caller's is stored as null (contract section 3.2).
 const INSERT_SQL: &str = concat!(
     "insert into public.itineraries
        (user_id, title, day, start_time, end_time, people, budget_per_person_vnd, interests,
-        origin, source, conversation_id)
+        origin, source, conversation_id, day_count)
      values ($1::uuid, $2, $3::date, $4, $5, $6, $7, $8, $9, $10,
         (select c.id from public.agent_conversations c
-          where c.id = $11::uuid and c.user_id = $1::uuid))
+          where c.id = $11::uuid and c.user_id = $1::uuid), $12)
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -97,14 +97,15 @@ const INSERT_SQL: &str = concat!(
     ", conversation_id::text"
 );
 
-/// As `INSERT_SQL`, plus `$12` the itinerary id.
+/// As `INSERT_SQL`, plus `$13` the itinerary id.
 const UPDATE_SQL: &str = concat!(
     "update public.itineraries
         set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
             budget_per_person_vnd = $7, interests = $8, origin = $9, source = $10,
             conversation_id = (select c.id from public.agent_conversations c
-                                where c.id = $11::uuid and c.user_id = $1::uuid)
-      where id = $12::uuid and user_id = $1::uuid
+                                where c.id = $11::uuid and c.user_id = $1::uuid),
+            day_count = $12
+      where id = $13::uuid and user_id = $1::uuid
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -117,23 +118,26 @@ const DELETE_STOPS_SQL: &str = "delete from public.itinerary_stops where itinera
 
 /// `$1` the itinerary id, then one array per column: all stops in a single statement.
 const INSERT_STOPS_SQL: &str = "insert into public.itinerary_stops
-       (itinerary_id, position, place_id, start_time, end_time, items, note)
-     select $1::uuid, t.position, t.place_id, t.start_time, t.end_time, t.items::jsonb, t.note
-       from unnest($2::smallint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
-         as t(position, place_id, start_time, end_time, items, note)";
+       (itinerary_id, day_index, position, place_id, start_time, end_time, items, note)
+     select $1::uuid, t.day_index, t.position, t.place_id, t.start_time, t.end_time,
+            t.items::jsonb, t.note
+       from unnest($2::smallint[], $3::smallint[], $4::text[], $5::text[], $6::text[],
+                   $7::text[], $8::text[])
+         as t(day_index, position, place_id, start_time, end_time, items, note)";
 
 /// `$1` the itinerary id, `$2` the caller.
 const GET_SQL: &str = concat!(
     "select i.id::text, i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
             i.people::bigint, i.budget_per_person_vnd, i.interests, i.origin, i.source,
-            i.conversation_id::text, ",
+            i.conversation_id::text, i.day_count::bigint, ",
     ts!("i.created_at"),
     ", ",
     ts!("i.updated_at"),
     ",
             coalesce((select jsonb_agg(jsonb_build_object(
-                        'placeId', s.place_id, 'start', s.start_time, 'end', s.end_time,
-                        'items', s.items, 'note', s.note) order by s.position)
+                        'day', s.day_index, 'placeId', s.place_id, 'start', s.start_time,
+                        'end', s.end_time, 'items', s.items, 'note', s.note)
+                        order by s.day_index, s.position)
                         from public.itinerary_stops s where s.itinerary_id = i.id),
                      '[]'::jsonb)::text
        from public.itineraries i
@@ -143,7 +147,7 @@ const GET_SQL: &str = concat!(
 /// `$1` the caller, `$2` the limit.
 const LIST_SQL: &str = concat!(
     "select i.id::text, i.title, i.source, to_char(i.day, 'YYYY-MM-DD'), i.start_time,
-            i.end_time, i.people::bigint,
+            i.end_time, i.people::bigint, i.day_count::bigint,
             (select count(*) from public.itinerary_stops s where s.itinerary_id = i.id),
             ",
     ts!("i.updated_at"),
@@ -172,6 +176,7 @@ type GetRow = (
     Option<String>,
     String,
     Option<String>,
+    i64,
     String,
     String,
     String,
@@ -183,6 +188,7 @@ type ListRow = (
     String,
     String,
     String,
+    i64,
     i64,
     i64,
     String,
@@ -233,6 +239,14 @@ fn stops_from_json(text: &str) -> StoreResult<Vec<StoredStop>> {
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(|| internal("item"))?;
             Ok(StoredStop {
+                // Rows written before trips of several days have no `day`: day 0.
+                day: match s.get("day") {
+                    None => 0,
+                    Some(d) => d
+                        .as_u64()
+                        .and_then(|d| usize::try_from(d).ok())
+                        .ok_or_else(|| internal("day"))?,
+                },
                 place_id: text_of("placeId")
                     .ok_or_else(|| internal("place id"))?
                     .to_string(),
@@ -262,6 +276,7 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
         origin,
         source,
         conversation,
+        day_count,
         created,
         updated,
         stops,
@@ -286,6 +301,10 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
                 group_budget_vnd: None,
                 member_caps_vnd: Vec::new(),
             },
+            day_count: usize::try_from(day_count)
+                .ok()
+                .filter(|n| (1..=DAYS_MAX).contains(n))
+                .ok_or_else(|| internal("day count"))?,
             stops: stops_from_json(&stops)?,
         },
         created_at: parse_time(&created, "created_at")?,
@@ -302,8 +321,13 @@ async fn insert_stops(
     if stops.is_empty() {
         return Ok(());
     }
-    let positions: Vec<i16> = (0..stops.len())
-        .map(|i| i16::try_from(i).unwrap_or(i16::MAX))
+    // `stops` is in order of day and time: number each day's stops from 0.
+    let small = |n: usize| i16::try_from(n).unwrap_or(i16::MAX);
+    let days: Vec<i16> = stops.iter().map(|s| small(s.day)).collect();
+    let positions: Vec<i16> = stops
+        .iter()
+        .enumerate()
+        .map(|(i, s)| small(stops.iter().take(i).filter(|p| p.day == s.day).count()))
         .collect();
     let places: Vec<String> = stops.iter().map(|s| s.place_id.clone()).collect();
     let starts: Vec<String> = stops.iter().map(|s| format_hhmm(s.start)).collect();
@@ -312,6 +336,7 @@ async fn insert_stops(
     let notes: Vec<Option<String>> = stops.iter().map(|s| s.note.clone()).collect();
     sqlx::query(INSERT_STOPS_SQL)
         .bind(id)
+        .bind(days)
         .bind(positions)
         .bind(places)
         .bind(starts)
@@ -360,7 +385,8 @@ impl PgItineraryStore {
             .bind(&r.interests)
             .bind(&input.origin)
             .bind(input.source.as_str())
-            .bind(input.conversation_id.map(|c| c.to_string()));
+            .bind(input.conversation_id.map(|c| c.to_string()))
+            .bind(i16::try_from(input.day_count).unwrap_or(i16::MAX));
         let row: Option<WrittenRow> = match id {
             Some(id) => query.bind(id.to_string()),
             None => query,
@@ -401,7 +427,18 @@ impl ItineraryStore for PgItineraryStore {
             tx.commit().await.map_err(db_error)?;
             rows.into_iter()
                 .map(
-                    |(id, title, source, day, start, end, people, stop_count, updated)| {
+                    |(
+                        id,
+                        title,
+                        source,
+                        day,
+                        start,
+                        end,
+                        people,
+                        day_count,
+                        stop_count,
+                        updated,
+                    )| {
                         Ok(Summary {
                             id: parse_uuid(&id, "id")?,
                             title,
@@ -410,6 +447,7 @@ impl ItineraryStore for PgItineraryStore {
                             start,
                             end,
                             people,
+                            day_count,
                             stop_count,
                             updated_at: parse_time(&updated, "updated_at")?,
                         })
@@ -476,6 +514,24 @@ mod tests {
         assert_eq!(stops[0].items[0].quantity, 2);
         assert_eq!(stops[0].note.as_deref(), Some("Cổng chính"));
         assert_eq!(stops[1].note, None);
+    }
+
+    /// Rows written before trips of several days carry no `day`: they are day 0.
+    #[test]
+    fn the_day_of_a_stop_is_read_back_and_defaults_to_the_first() {
+        let stops = stops_from_json(
+            r#"[{"placeId":"p001","start":"08:30","end":"10:00","items":[],"note":null},
+                {"day":3,"placeId":"p002","start":"08:30","end":"10:00","items":[],"note":null}]"#,
+        )
+        .expect("readable stops");
+        assert_eq!(stops[0].day, 0);
+        assert_eq!(stops[1].day, 3);
+        assert!(matches!(
+            stops_from_json(
+                r#"[{"day":-1,"placeId":"p001","start":"08:30","end":"10:00","items":[]}]"#
+            ),
+            Err(StoreError::Internal(_))
+        ));
     }
 
     /// A stored value this build cannot read is a server fault, not a silently dropped stop.

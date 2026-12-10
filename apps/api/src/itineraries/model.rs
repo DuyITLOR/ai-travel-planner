@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Days, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -14,10 +14,12 @@ use uuid::Uuid;
 use crate::agent::{
     model::{
         CostView, PLACE_IDS_MAX, PlaceData, QUANTITY_MAX, StopView, TripRequest, Violation,
-        field_error, is_place_id, parse_conversation_id, parse_hhmm, parse_trip_request, utf16_len,
+        field_error, is_place_id, parse_conversation_id, parse_day, parse_hhmm, parse_trip_request,
+        utf16_len, vnd,
     },
-    validator::{Checked, DraftItem, DraftStop, Rain, check_with, merge_items},
+    validator::{Checked, DraftItem, DraftStop, Rain, check_with, cost, merge_items},
 };
+use crate::plans::validator::{MAX_VND, clamp};
 
 /// Section 3.2 `title`.
 pub const TITLE_LEN_MAX: usize = 80;
@@ -27,6 +29,8 @@ pub const ORIGIN_LEN_MAX: usize = 120;
 pub const NOTE_LEN_MAX: usize = 200;
 /// Section 3.2 `stops`: as many stops as the agent may schedule places.
 pub const STOPS_MAX: usize = PLACE_IDS_MAX;
+/// Section 3.2 `days`: a trip of one to seven days.
+pub const DAYS_MAX: usize = 7;
 /// Section 3.2 `stops[].items`.
 pub const ITEMS_MAX: usize = 20;
 /// Section 3.2 `stops[].items[].itemId`.
@@ -62,6 +66,8 @@ impl Source {
 /// One stop as it is stored: times in minutes since midnight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredStop {
+    /// Which day of the trip, from 0 (section 3.2 `days`).
+    pub day: usize,
     pub place_id: String,
     pub start: u32,
     pub end: u32,
@@ -77,7 +83,9 @@ pub struct ItineraryInput {
     pub conversation_id: Option<Uuid>,
     pub origin: Option<String>,
     pub request: TripRequest,
-    /// In time order (`start`, then `end`).
+    /// 1 ..= `DAYS_MAX`; day `d` is `request.day` plus `d` days.
+    pub day_count: usize,
+    /// In order of day, then time (`start`, then `end`).
     pub stops: Vec<StoredStop>,
 }
 
@@ -85,6 +93,29 @@ impl ItineraryInput {
     pub fn place_ids(&self) -> Vec<String> {
         place_ids(&self.stops)
     }
+
+    /// `YYYY-MM-DD` of each day of the trip.
+    pub fn dates(&self) -> Vec<String> {
+        trip_dates(&self.request.day, self.day_count)
+    }
+}
+
+/// `YYYY-MM-DD` of the `count` days starting at `first`. The rules guarantee `first` parses.
+pub fn trip_dates(first: &str, count: usize) -> Vec<String> {
+    let Some(start) = parse_day(first) else {
+        return vec![first.to_string(); count];
+    };
+    (0..count)
+        .map(|d| {
+            u64::try_from(d)
+                .ok()
+                .and_then(|d| start.checked_add_days(Days::new(d)))
+                .map_or_else(
+                    || first.to_string(),
+                    |day| day.format("%Y-%m-%d").to_string(),
+                )
+        })
+        .collect()
 }
 
 /// The distinct place ids of `stops`, in first-seen order.
@@ -116,6 +147,7 @@ pub struct Summary {
     pub start: String,
     pub end: String,
     pub people: i64,
+    pub day_count: i64,
     pub stop_count: i64,
     pub updated_at: DateTime<Utc>,
 }
@@ -186,13 +218,20 @@ fn parse_items(value: Option<&Value>, at: &str, errors: &mut Vec<Value>) -> Vec<
     merge_items(out)
 }
 
-/// Section 3.2 `stops`, sorted by time. `min` is 0 for a check and 1 for a save.
-fn parse_stops(value: Option<&Value>, min: usize, errors: &mut Vec<Value>) -> Vec<StoredStop> {
+/// The `stops` of one day at `base` (`/stops` or `/days/<d>/stops`), sorted by time. `min` is
+/// 0 for a check and 1 for a save.
+fn parse_stops(
+    value: Option<&Value>,
+    min: usize,
+    base: &str,
+    day: usize,
+    errors: &mut Vec<Value>,
+) -> Vec<StoredStop> {
     let list = match value.and_then(Value::as_array) {
         Some(list) if (min..=STOPS_MAX).contains(&list.len()) => list,
         _ => {
             errors.push(field_error(
-                "/stops",
+                base,
                 &format!("must be an array of {min} to {STOPS_MAX} stops"),
             ));
             return Vec::new();
@@ -200,7 +239,7 @@ fn parse_stops(value: Option<&Value>, min: usize, errors: &mut Vec<Value>) -> Ve
     };
     let mut out = Vec::with_capacity(list.len());
     for (i, stop) in list.iter().enumerate() {
-        let at = format!("/stops/{i}");
+        let at = format!("{base}/{i}");
         let Some(obj) = stop.as_object() else {
             errors.push(field_error(&at, "must be an object"));
             continue;
@@ -238,6 +277,7 @@ fn parse_stops(value: Option<&Value>, min: usize, errors: &mut Vec<Value>) -> Ve
             && end > start
         {
             out.push(StoredStop {
+                day,
                 place_id: place_id.to_string(),
                 start,
                 end,
@@ -250,8 +290,47 @@ fn parse_stops(value: Option<&Value>, min: usize, errors: &mut Vec<Value>) -> Ve
     out
 }
 
-/// The body of `POST /itineraries/check` (section 4.1): `request` and `stops` only.
-pub fn parse_check(obj: &Map<String, Value>) -> Result<(TripRequest, Vec<StoredStop>), Vec<Value>> {
+/// Section 3.2 `days`, or `stops` as the one day when `days` is absent: the number of days and
+/// every stop, in order of day and time.
+fn parse_days(
+    obj: &Map<String, Value>,
+    min: usize,
+    errors: &mut Vec<Value>,
+) -> (usize, Vec<StoredStop>) {
+    let days = match obj.get("days") {
+        None | Some(Value::Null) => {
+            return (1, parse_stops(obj.get("stops"), min, "/stops", 0, errors));
+        }
+        Some(Value::Array(days)) if (1..=DAYS_MAX).contains(&days.len()) => days,
+        Some(_) => {
+            errors.push(field_error(
+                "/days",
+                &format!("must be an array of 1 to {DAYS_MAX} days"),
+            ));
+            return (1, Vec::new());
+        }
+    };
+    let mut out = Vec::new();
+    for (d, day) in days.iter().enumerate() {
+        let at = format!("/days/{d}");
+        match day.as_object() {
+            Some(day) => out.extend(parse_stops(
+                day.get("stops"),
+                min,
+                &format!("{at}/stops"),
+                d,
+                errors,
+            )),
+            None => errors.push(field_error(&at, "must be an object with stops")),
+        }
+    }
+    (days.len(), out)
+}
+
+/// The body of `POST /itineraries/check` (section 4.1): `request` and `days` (or `stops`).
+pub fn parse_check(
+    obj: &Map<String, Value>,
+) -> Result<(TripRequest, usize, Vec<StoredStop>), Vec<Value>> {
     let mut errors = Vec::new();
     let request = match parse_trip_request(obj.get("request"), "/request") {
         Ok(r) => Some(r),
@@ -260,9 +339,9 @@ pub fn parse_check(obj: &Map<String, Value>) -> Result<(TripRequest, Vec<StoredS
             None
         }
     };
-    let stops = parse_stops(obj.get("stops"), 0, &mut errors);
+    let (day_count, stops) = parse_days(obj, 0, &mut errors);
     match request {
-        Some(request) if errors.is_empty() => Ok((request, stops)),
+        Some(request) if errors.is_empty() => Ok((request, day_count, stops)),
         _ => Err(errors),
     }
 }
@@ -313,7 +392,7 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
         }
     };
 
-    let stops = parse_stops(obj.get("stops"), 1, &mut errors);
+    let (day_count, stops) = parse_days(obj, 1, &mut errors);
 
     match (title, source, request) {
         (Some(title), Some(source), Some(request)) if errors.is_empty() => Ok(ItineraryInput {
@@ -322,6 +401,7 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
             conversation_id,
             origin,
             request,
+            day_count,
             stops,
         }),
         _ => Err(errors),
@@ -352,6 +432,147 @@ pub fn check_stops(
     check_with(request, &draft, &allowed, data, rain)
 }
 
+/// A violation of section 3.1: the agent's Violation, with the day it belongs to on a trip of
+/// more than one day. A one-day itinerary keeps the agent's shape exactly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TripViolation {
+    #[serde(flatten)]
+    pub violation: Violation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
+}
+
+/// One day after the rules ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedDay {
+    pub day: String,
+    pub checked: Checked,
+}
+
+/// A whole trip after the rules ran (section 3.2 "Chuyến nhiều ngày").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedTrip {
+    pub days: Vec<CheckedDay>,
+    pub cost: CostView,
+    pub violations: Vec<TripViolation>,
+}
+
+/// The rules of section 3.2 on every day of a trip. `rains[d]` is day `d`'s hourly rain, when
+/// the forecast covers it. One day runs the agent's rules unchanged. More days run the rules
+/// day by day without a budget, then compare the sum of all days with the trip's amounts.
+pub fn check_trip(
+    request: &TripRequest,
+    day_count: usize,
+    stops: &[StoredStop],
+    data: &PlaceData,
+    rains: &[Option<Rain>],
+) -> CheckedTrip {
+    let dates = trip_dates(&request.day, day_count);
+    let rain = |d: usize| rains.get(d).copied().flatten();
+    if day_count <= 1 {
+        let checked = check_stops(request, stops, data, rain(0).as_ref());
+        return CheckedTrip {
+            cost: checked.cost.clone(),
+            violations: checked
+                .violations
+                .iter()
+                .cloned()
+                .map(|violation| TripViolation {
+                    violation,
+                    day: None,
+                })
+                .collect(),
+            days: vec![CheckedDay {
+                day: request.day.clone(),
+                checked,
+            }],
+        };
+    }
+
+    let mut violations = Vec::new();
+    let mut days = Vec::with_capacity(day_count);
+    for (d, date) in dates.into_iter().enumerate() {
+        let one_day = TripRequest {
+            day: date.clone(),
+            budget_per_person_vnd: MAX_VND,
+            group_budget_vnd: None,
+            member_caps_vnd: Vec::new(),
+            ..request.clone()
+        };
+        let todays: Vec<StoredStop> = stops.iter().filter(|s| s.day == d).cloned().collect();
+        let mut checked = check_stops(&one_day, &todays, data, rain(d).as_ref());
+        // The day's cost against the trip's amounts, so `budgetPerPersonVnd` reads the same.
+        checked.cost = cost(&checked.stops, request);
+        violations.extend(
+            checked
+                .violations
+                .iter()
+                .cloned()
+                .map(|violation| TripViolation {
+                    violation,
+                    day: Some(date.clone()),
+                }),
+        );
+        days.push(CheckedDay { day: date, checked });
+    }
+
+    let per_person = clamp(days.iter().fold(0i64, |acc, d| {
+        acc.saturating_add(d.checked.cost.per_person_vnd)
+    }));
+    let trip = CostView {
+        per_person_vnd: per_person,
+        people: request.people,
+        total_vnd: clamp(per_person.saturating_mul(request.people.max(0))),
+        budget_per_person_vnd: clamp(request.per_person_limit()),
+        group_budget_vnd: request.group_budget_vnd.map(clamp),
+    };
+    let trip_violation = |violation| TripViolation {
+        violation,
+        day: None,
+    };
+    if trip.per_person_vnd > trip.budget_per_person_vnd {
+        violations.push(trip_violation(Violation {
+            rule: "over-budget",
+            message: format!(
+                "Cả chuyến {} ngày mỗi người chi {}, vượt mức {}{}.",
+                day_count,
+                vnd(trip.per_person_vnd),
+                if trip.budget_per_person_vnd < request.budget_per_person_vnd {
+                    "trần thấp nhất trong nhóm là "
+                } else {
+                    ""
+                },
+                vnd(trip.budget_per_person_vnd)
+            ),
+            place_id: None,
+            amount_vnd: Some(trip.per_person_vnd),
+            limit_vnd: Some(trip.budget_per_person_vnd),
+        }));
+    }
+    if let Some(group) = trip.group_budget_vnd
+        && trip.total_vnd > group
+    {
+        violations.push(trip_violation(Violation {
+            rule: "over-group-budget",
+            message: format!(
+                "Cả chuyến {} ngày, nhóm {} người chi {}, vượt tổng của nhóm là {}.",
+                day_count,
+                trip.people,
+                vnd(trip.total_vnd),
+                vnd(group)
+            ),
+            place_id: None,
+            amount_vnd: Some(trip.total_vnd),
+            limit_vnd: Some(group),
+        }));
+    }
+    CheckedTrip {
+        days,
+        cost: trip,
+        violations,
+    }
+}
+
 /// Contract section 3.2: a saved itinerary keeps one amount, the per-person budget with the
 /// member caps and the group total folded in. Call it only after the rules passed.
 pub fn fold_budget(mut input: ItineraryInput) -> ItineraryInput {
@@ -367,22 +588,46 @@ fn timestamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Section 3.3.
+/// Section 3.1 DayView; `S` is a Stop, with its `note` in an itinerary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CheckView {
-    pub stops: Vec<StopView>,
+pub struct DayView<S> {
+    pub day: String,
+    pub stops: Vec<S>,
     pub cost: CostView,
     pub violations: Vec<Violation>,
+}
+
+/// Section 3.3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckView {
+    pub day_count: usize,
+    pub days: Vec<DayView<StopView>>,
+    pub stops: Vec<StopView>,
+    pub cost: CostView,
+    pub violations: Vec<TripViolation>,
     pub complete: bool,
 }
 
 impl CheckView {
-    pub fn new(checked: Checked) -> Self {
+    pub fn new(trip: CheckedTrip) -> Self {
+        let days: Vec<DayView<StopView>> = trip
+            .days
+            .into_iter()
+            .map(|d| DayView {
+                day: d.day,
+                stops: d.checked.stops,
+                cost: d.checked.cost,
+                violations: d.checked.violations,
+            })
+            .collect();
         Self {
-            complete: checked.violations.is_empty(),
-            stops: checked.stops,
-            cost: checked.cost,
-            violations: checked.violations,
+            day_count: days.len(),
+            stops: days.iter().flat_map(|d| d.stops.iter().cloned()).collect(),
+            days,
+            cost: trip.cost,
+            complete: trip.violations.is_empty(),
+            violations: trip.violations,
         }
     }
 }
@@ -395,6 +640,31 @@ pub struct ItineraryStopView {
     pub note: Option<String>,
 }
 
+/// The views of one day's checked stops, each with the note of the stored stop it came from.
+/// `check` keeps the time order and only drops stops whose place is gone, so each view takes
+/// the note of the first stored stop it matches that is not taken yet.
+fn with_notes(checked: Vec<StopView>, stored: &[&StoredStop]) -> Vec<ItineraryStopView> {
+    let mut taken = vec![false; stored.len()];
+    checked
+        .into_iter()
+        .map(|stop| {
+            let found = stored.iter().enumerate().find(|(i, s)| {
+                !taken.get(*i).copied().unwrap_or(true)
+                    && s.place_id == stop.place_id
+                    && parse_hhmm(&stop.start) == Some(s.start)
+                    && parse_hhmm(&stop.end) == Some(s.end)
+            });
+            let note = found.and_then(|(i, s)| {
+                if let Some(slot) = taken.get_mut(i) {
+                    *slot = true;
+                }
+                s.note.clone()
+            });
+            ItineraryStopView { stop, note }
+        })
+        .collect()
+}
+
 /// Section 3.1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -405,9 +675,11 @@ pub struct ItineraryView {
     pub conversation_id: Option<Uuid>,
     pub origin: Option<String>,
     pub request: TripRequest,
+    pub day_count: usize,
+    pub days: Vec<DayView<ItineraryStopView>>,
     pub stops: Vec<ItineraryStopView>,
     pub cost: CostView,
-    pub violations: Vec<Violation>,
+    pub violations: Vec<TripViolation>,
     pub complete: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -415,29 +687,22 @@ pub struct ItineraryView {
 
 impl ItineraryView {
     /// Names, prices, travel times, costs and violations are computed here from `data`.
-    pub fn new(itinerary: &Itinerary, data: &PlaceData, rain: Option<&Rain>) -> Self {
+    /// `rains[d]` is day `d`'s hourly rain, when the forecast covers it.
+    pub fn new(itinerary: &Itinerary, data: &PlaceData, rains: &[Option<Rain>]) -> Self {
         let input = &itinerary.input;
-        let checked = check_stops(&input.request, &input.stops, data, rain);
-        // `check` keeps the time order and only drops stops whose place is gone, so each view
-        // takes the note of the first stored stop it matches that is not taken yet.
-        let mut taken = vec![false; input.stops.len()];
-        let stops = checked
-            .stops
+        let trip = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+        let days: Vec<DayView<ItineraryStopView>> = trip
+            .days
             .into_iter()
-            .map(|stop| {
-                let found = input.stops.iter().enumerate().find(|(i, s)| {
-                    !taken.get(*i).copied().unwrap_or(true)
-                        && s.place_id == stop.place_id
-                        && parse_hhmm(&stop.start) == Some(s.start)
-                        && parse_hhmm(&stop.end) == Some(s.end)
-                });
-                let note = found.and_then(|(i, s)| {
-                    if let Some(slot) = taken.get_mut(i) {
-                        *slot = true;
-                    }
-                    s.note.clone()
-                });
-                ItineraryStopView { stop, note }
+            .enumerate()
+            .map(|(d, day)| {
+                let stored: Vec<&StoredStop> = input.stops.iter().filter(|s| s.day == d).collect();
+                DayView {
+                    day: day.day,
+                    stops: with_notes(day.checked.stops, &stored),
+                    cost: day.checked.cost,
+                    violations: day.checked.violations,
+                }
             })
             .collect();
         Self {
@@ -447,10 +712,12 @@ impl ItineraryView {
             conversation_id: input.conversation_id,
             origin: input.origin.clone(),
             request: input.request.clone(),
-            stops,
-            cost: checked.cost,
-            complete: checked.violations.is_empty(),
-            violations: checked.violations,
+            day_count: days.len(),
+            stops: days.iter().flat_map(|d| d.stops.iter().cloned()).collect(),
+            days,
+            cost: trip.cost,
+            complete: trip.violations.is_empty(),
+            violations: trip.violations,
             created_at: timestamp(itinerary.created_at),
             updated_at: timestamp(itinerary.updated_at),
         }
@@ -468,6 +735,7 @@ pub struct SummaryView {
     pub start: String,
     pub end: String,
     pub people: i64,
+    pub day_count: i64,
     pub stop_count: i64,
     pub updated_at: String,
 }
@@ -491,6 +759,7 @@ impl ListView {
                     start: s.start.clone(),
                     end: s.end.clone(),
                     people: s.people,
+                    day_count: s.day_count,
                     stop_count: s.stop_count,
                     updated_at: timestamp(s.updated_at),
                 })

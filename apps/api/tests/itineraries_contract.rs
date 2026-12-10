@@ -637,7 +637,7 @@ async fn s4_3_lists_only_the_callers_itineraries_last_saved_first() {
         summary,
         json!({ "id": second, "title": "Thứ Bảy cà phê", "source": "manual",
                 "day": "2026-12-12", "start": "08:00", "end": "21:00", "people": 2,
-                "stopCount": 2 })
+                "dayCount": 1, "stopCount": 2 })
     );
 }
 
@@ -938,4 +938,146 @@ async fn s3_2_bad_group_amounts_are_validation_errors() {
         .collect();
     at.sort_unstable();
     assert_eq!(at, ["/request/groupBudgetVnd", "/request/memberCapsVnd"]);
+}
+
+// ---------- section 3.2: trips of several days ----------
+
+/// Two days: `example()`'s stops on 2026-12-12, then Quán Một again on 2026-12-13 (30.000).
+fn two_days() -> Value {
+    let mut body = example();
+    let first = body["stops"].take();
+    body.as_object_mut().unwrap().remove("stops");
+    body["days"] = json!([
+        { "stops": first },
+        { "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:00",
+                      "items": [{ "itemId": "p001-a", "quantity": 1 }], "note": "Lần hai" }] },
+    ]);
+    body
+}
+
+#[tokio::test]
+async fn s3_2_a_trip_of_several_days_is_saved_and_read_day_by_day() {
+    let app = app();
+    let res = create(&app, LINH, two_days()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["dayCount"], 2);
+    let days = res.json["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2);
+    assert_eq!(days[0]["day"], "2026-12-12");
+    assert_eq!(days[1]["day"], "2026-12-13");
+    assert_eq!(days[0]["stops"].as_array().unwrap().len(), 2);
+    // The same place on another day is allowed, and each day starts without travel.
+    assert_eq!(days[1]["stops"][0]["placeId"], "p001");
+    assert_eq!(
+        days[1]["stops"][0]["travelMinutesFromPrevious"],
+        Value::Null
+    );
+    assert_eq!(days[1]["stops"][0]["note"], "Lần hai");
+    assert_eq!(days[0]["cost"]["perPersonVnd"], 105_000);
+    assert_eq!(days[1]["cost"]["perPersonVnd"], 30_000);
+    assert_eq!(days[1]["cost"]["budgetPerPersonVnd"], 500_000);
+    // `stops` is every stop, day by day; `cost` is the whole trip.
+    assert_eq!(res.json["stops"].as_array().unwrap().len(), 3);
+    assert_eq!(res.json["cost"]["perPersonVnd"], 135_000);
+    assert_eq!(res.json["cost"]["totalVnd"], 270_000);
+    assert_eq!(res.json["complete"], true);
+
+    let id = res.json["id"].as_str().unwrap();
+    let read = send(&app, Method::GET, &format!("/itineraries/{id}"), LINH, None).await;
+    assert_eq!(read.json, res.json);
+    let list = send(&app, Method::GET, "/itineraries", LINH, None).await;
+    assert_eq!(list.json["itineraries"][0]["dayCount"], 2);
+    assert_eq!(list.json["itineraries"][0]["stopCount"], 3);
+}
+
+#[tokio::test]
+async fn s3_2_the_budget_is_for_the_whole_trip() {
+    let app = app();
+    // Each day fits 120.000 a person, the two days together (135.000) do not.
+    let mut body = two_days();
+    body["request"]["budgetPerPersonVnd"] = json!(120_000);
+    body["request"]["groupBudgetVnd"] = json!(269_999);
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(rules(&res.json), ["over-budget", "over-group-budget"]);
+    let violations = res.json["violations"].as_array().unwrap();
+    assert!(violations.iter().all(|v| v.get("day").is_none()));
+    assert_eq!(violations[0]["amountVnd"], 135_000);
+    assert_eq!(violations[0]["limitVnd"], 120_000);
+    assert_eq!(res.json["days"][0]["violations"], json!([]));
+    assert_eq!(res.json["days"][1]["violations"], json!([]));
+    assert_problem(&create(&app, LINH, body).await, ProblemType::PlanRejected);
+}
+
+#[tokio::test]
+async fn s3_2_a_violation_of_one_day_names_that_day() {
+    let app = app();
+    let mut body = two_days();
+    // Day 2: Quán Hai five minutes after Quán Một, 20 minutes apart.
+    body["days"][1]["stops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "placeId": "p002", "start": "10:05", "end": "11:00" }));
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(rules(&res.json), ["travel-too-long"]);
+    assert_eq!(res.json["violations"][0]["day"], "2026-12-13");
+    assert_eq!(res.json["days"][0]["violations"], json!([]));
+    assert_eq!(
+        res.json["days"][1]["violations"][0]["rule"],
+        "travel-too-long"
+    );
+    assert!(res.json["days"][1]["violations"][0].get("day").is_none());
+    assert_eq!(res.json["complete"], false);
+}
+
+#[tokio::test]
+async fn s3_2_days_holds_one_to_seven_days_each_with_its_own_pointers() {
+    let app = app();
+    for days in [
+        json!([]),
+        json!(vec![json!({ "stops": [] }); 8]),
+        json!("2"),
+    ] {
+        let mut body = two_days();
+        body["days"] = days;
+        let res = create(&app, LINH, body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), ["/days"]);
+    }
+
+    let mut body = two_days();
+    body["days"][0]["stops"][0]["placeId"] = json!("x1");
+    body["days"][1] = json!({ "stops": [] });
+    let res = create(&app, LINH, body.clone()).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/days/0/stops/0/placeId", "/days/1/stops"]);
+
+    // A check takes a day without stops; it is still listed in `days`.
+    body["days"][0]["stops"][0]["placeId"] = json!("p002");
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["dayCount"], 2);
+    assert_eq!(res.json["days"][1]["stops"], json!([]));
+}
+
+#[tokio::test]
+async fn s3_2_seven_days_and_days_wins_over_stops() {
+    let app = app();
+    let mut body = two_days();
+    let one = body["days"][1].clone();
+    body["days"] = json!(vec![one; 7]);
+    body["stops"] = json!("ignored when days is there");
+    let res = create(&app, LINH, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["dayCount"], 7);
+    assert_eq!(res.json["days"][6]["day"], "2026-12-18");
+    assert_eq!(res.json["cost"]["perPersonVnd"], 210_000);
 }

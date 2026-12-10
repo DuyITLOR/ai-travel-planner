@@ -137,6 +137,7 @@ impl ItineraryStore for InMemoryItineraryStore {
                     start: it.input.request.start.clone(),
                     end: it.input.request.end.clone(),
                     people: it.input.request.people,
+                    day_count: i64::try_from(it.input.day_count).unwrap_or(i64::MAX),
                     stop_count: i64::try_from(it.input.stops.len()).unwrap_or(i64::MAX),
                     updated_at: it.updated_at,
                 })
