@@ -31,6 +31,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: [self-hosted, linux, x64, travel]
     timeout-minutes: 60
+    # Each run is recorded under the repo's Deployments, with the commit that is live.
+    environment:
+      name: production
+      url: https://ai-travel-planner.duyitlor.dev
     env:
       APP_DIR: ${{ vars.APP_DIR || '/home/gh-runner/travel' }}
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
