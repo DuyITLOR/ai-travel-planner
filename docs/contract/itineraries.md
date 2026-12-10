@@ -227,7 +227,14 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
 ```json
 {
   "dayCount": 1,
-  "days": [],
+  "days": [
+    {
+      "day": "2026-12-12",
+      "stops": [],
+      "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
+      "violations": []
+    }
+  ],
   "stops": [],
   "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
   "violations": [],
