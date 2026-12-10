@@ -50,7 +50,9 @@ export function DraftReview({
       ) : (
         <div role="status" className={styles.ok}>
           <strong>Lịch đạt mọi luật kiểm tra</strong>
-          <span>Giờ mở cửa · không chồng giờ · đường đi xe máy · ngân sách</span>
+          <span>
+            Giờ mở cửa · không chồng giờ · đường đi xe máy · mưa ở điểm ngoài trời · ngân sách
+          </span>
         </div>
       )}
 

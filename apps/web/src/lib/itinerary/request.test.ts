@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ItineraryInput,
+  groupFields,
   parseVnd,
   perPersonVnd,
   requestMessage,
@@ -76,5 +77,21 @@ describe('requestMessage', () => {
     expect(text).not.toContain('\n');
     expect(text.length).toBeLessThanOrEqual(2000);
     expect(text).toContain('Sở thích: Cà phê, Lịch sử.');
+  });
+});
+
+describe('groupFields', () => {
+  it('sends the group total and the lowest cap only for a group', () => {
+    expect(groupFields(4, 2_000_000, 300_000)).toEqual({
+      groupBudgetVnd: 2_000_000,
+      memberCapsVnd: [300_000],
+    });
+    expect(groupFields(4, 2_000_000, 0)).toEqual({ groupBudgetVnd: 2_000_000 });
+  });
+
+  it('sends nothing for one person or a broken head count', () => {
+    expect(groupFields(1, 500_000, 300_000)).toEqual({});
+    expect(groupFields(Number.NaN, 500_000, 300_000)).toEqual({});
+    expect(groupFields(2.5, 500_000, 0)).toEqual({});
   });
 });

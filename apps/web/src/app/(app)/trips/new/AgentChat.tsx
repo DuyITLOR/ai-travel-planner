@@ -196,7 +196,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
         () => onSubscribed.current(),
       );
     } catch {
-      // Supabase chưa cấu hình: không nghe được, hẹn giờ 340 s của lượt sẽ báo lỗi.
+      // Supabase chưa cấu hình: không nghe được, hẹn giờ 130 s của lượt sẽ báo lỗi.
       return;
     }
   }, [conversationId]);
@@ -419,7 +419,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
       const reply = replyFor(stored.messages, waiting.afterId);
       if (reply && pending.current === waiting) waiting.settle(reply);
     } catch {
-      // Không đọc được lần này: Realtime hoặc hẹn giờ 340 s kết thúc việc chờ.
+      // Không đọc được lần này: Realtime hoặc hẹn giờ 130 s kết thúc việc chờ.
     }
   }
 

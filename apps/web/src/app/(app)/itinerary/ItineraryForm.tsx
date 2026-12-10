@@ -29,6 +29,8 @@ export type FormValues = {
   /** Số người khi đi nhóm (2 tới 20). */
   groupSize: number;
   budgetTotalVnd: number;
+  /** Khi đi nhóm: mức trần thấp nhất mà một thành viên đặt cho mình; 0 là không ai đặt. */
+  lowestCapVnd: number;
   /** Mã sở thích đã chọn (bộ tag của hồ sơ du lịch). */
   interests: string[];
   /** Để Agent lập, hay tự xếp tay (màn xếp thủ công). */
@@ -260,6 +262,31 @@ export function ItineraryForm({
                 </span>
               ))}
           </div>
+
+          {v.who === 'group' && (
+            <div className={styles.field}>
+              <label htmlFor={f('cap')} className={styles.label}>
+                Mức trần thấp nhất của một thành viên
+              </label>
+              <div className={styles.inputSuffix}>
+                <input
+                  id={f('cap')}
+                  type="text"
+                  inputMode="numeric"
+                  className={styles.input}
+                  placeholder="Không bắt buộc"
+                  value={v.lowestCapVnd > 0 ? money.format(v.lowestCapVnd) : ''}
+                  onChange={(e) => set({ lowestCapVnd: parseVnd(e.target.value) })}
+                  aria-describedby={f('cap-help')}
+                />
+                <span aria-hidden="true">đ</span>
+              </div>
+              <span id={f('cap-help')} className={styles.help}>
+                Ai đó chỉ chi được ít hơn phần chia đều thì nhập số của người đó: lịch sẽ không vượt
+                mức này cho mỗi người.
+              </span>
+            </div>
+          )}
         </div>
 
         <fieldset
@@ -302,7 +329,7 @@ export function ItineraryForm({
                 <strong>
                   Để Agent lập <em className={styles.badge}>Khuyên dùng</em>
                 </strong>
-                <span>Khoảng 1–5 phút. Bạn xác nhận 2 lần: chọn điểm, rồi xem lại lịch.</span>
+                <span>Khoảng 1–2 phút. Bạn xác nhận 2 lần: chọn điểm, rồi xem lại lịch.</span>
               </span>
             </label>
             <label className={styles.mode}>

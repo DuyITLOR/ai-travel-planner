@@ -59,7 +59,14 @@ export function ScheduleTimeline({ stops }: { stops: Stop[] }) {
 export function CostPanel({
   cost,
 }: {
-  cost: { perPersonVnd: number; people: number; totalVnd: number; budgetPerPersonVnd: number };
+  cost: {
+    perPersonVnd: number;
+    people: number;
+    totalVnd: number;
+    budgetPerPersonVnd: number;
+    /** Tổng của nhóm, khi yêu cầu có đặt (docs/contract/agent.md mục 3). */
+    groupBudgetVnd?: number;
+  };
 }) {
   return (
     <section className={styles.panel} aria-labelledby="cost-title">
@@ -81,7 +88,10 @@ export function CostPanel({
       />
       <div className={styles.costRow}>
         <span>Cả nhóm {cost.people} người</span>
-        <strong>{vnd(cost.totalVnd)}</strong>
+        <span>
+          <strong>{vnd(cost.totalVnd)}</strong>
+          {cost.groupBudgetVnd !== undefined && <> / {vnd(cost.groupBudgetVnd)}</>}
+        </span>
       </div>
       <p className={styles.help}>
         Tiền do server tính từ vé và món đã chọn. Chưa gồm gửi xe, xăng hay Grab.

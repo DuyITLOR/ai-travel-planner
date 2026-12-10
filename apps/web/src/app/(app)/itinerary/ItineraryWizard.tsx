@@ -17,7 +17,13 @@ import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { createItinerary, itineraryHref } from '@/lib/itinerary/api';
 import { type Failure, describeFailure, describeTurnError } from '@/lib/itinerary/failure';
 import { type PlannerPlace, defaultTitle, draftFrom } from '@/lib/itinerary/manual';
-import { INTERESTS_MAX, perPersonVnd, requestMessage, weekdayName } from '@/lib/itinerary/request';
+import {
+  INTERESTS_MAX,
+  groupFields,
+  perPersonVnd,
+  requestMessage,
+  weekdayName,
+} from '@/lib/itinerary/request';
 import { interestLabel } from '@/lib/profile/labels';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
@@ -103,6 +109,7 @@ export function ItineraryWizard({
     who: 'solo',
     groupSize: 2,
     budgetTotalVnd: 0,
+    lowestCapVnd: 0,
     interests: profileInterests.slice(0, INTERESTS_MAX),
     mode: 'agent',
   });
@@ -153,7 +160,17 @@ export function ItineraryWizard({
       if (reply.kind === 'candidates') {
         setStage({
           name: 'picking',
-          offer: { conversationId: accepted.conversationId, text: reply.text, ...reply.payload },
+          offer: {
+            conversationId: accepted.conversationId,
+            text: reply.text,
+            ...reply.payload,
+            // Tổng của nhóm và mức trần là số người dùng nhập ở form: gắn vào yêu cầu để server
+            // kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại.
+            request: {
+              ...reply.payload.request,
+              ...groupFields(reply.payload.request.people, v.budgetTotalVnd, v.lowestCapVnd),
+            },
+          },
           choices: {},
         });
         return;
@@ -216,6 +233,7 @@ export function ItineraryWizard({
           people,
           budgetPerPersonVnd: perPersonVnd(v.budgetTotalVnd, people),
           interests: v.interests,
+          ...groupFields(people, v.budgetTotalVnd, v.lowestCapVnd),
         },
         stops: [],
       },

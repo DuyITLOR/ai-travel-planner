@@ -110,7 +110,10 @@ export function SavedItinerary({
           ) : (
             <div role="status" className={styles.ok}>
               <strong>{justSaved ? 'Đã lưu thay đổi' : 'Lịch đã lưu'}</strong>
-              <span>Đạt mọi luật: giờ mở cửa · không chồng giờ · đường đi xe máy · ngân sách</span>
+              <span>
+                Đạt mọi luật: giờ mở cửa · không chồng giờ · đường đi xe máy · mưa ở điểm ngoài trời
+                · ngân sách
+              </span>
             </div>
           )}
 

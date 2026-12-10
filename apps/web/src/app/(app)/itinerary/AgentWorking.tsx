@@ -9,7 +9,7 @@ import styles from './itinerary.module.css';
  */
 const STEP_AT = [0, 8, 20];
 
-/** Bước 2 và 4: Agent đang chạy ở nền (tối đa khoảng 3,5 phút), có đếm giây và nút huỷ. */
+/** Bước 2 và 4: Agent đang chạy ở nền (tối đa khoảng 2 phút), có đếm giây và nút huỷ. */
 export function AgentWorking({
   scene,
   title,
@@ -78,7 +78,7 @@ export function AgentWorking({
       <p role="status" className={styles.sr}>
         {title}
       </p>
-      <p className={styles.workingTime}>{seconds} giây · Agent có thể suy nghĩ tới 5 phút</p>
+      <p className={styles.workingTime}>{seconds} giây · Agent có tối đa 90 giây</p>
       <button type="button" className={styles.secondary} onClick={onCancel}>
         Huỷ
       </button>

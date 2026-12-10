@@ -8,7 +8,7 @@ export class ReplyTimeout extends Error {}
 /**
  * Chờ tin Agent kết thúc lượt (docs/contract/agent.md 4.1, 4.8): tin `assistant` đầu tiên có
  * `id > afterId` trong cuộc, tới qua Realtime hoặc qua lần đọc lại 4.7. Từ chối bằng `ReplyTimeout`
- * sau 340 giây, bằng `AbortError` khi `signal` huỷ.
+ * sau 130 giây, bằng `AbortError` khi `signal` huỷ.
  */
 export function awaitReply(
   conversationId: string,

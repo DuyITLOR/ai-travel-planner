@@ -3,7 +3,7 @@ import styles from './itinerary.module.css';
 import { SceneFrame, CarLayer, StreetLayer } from './RideScene';
 
 /**
- * Hành trình lặp cho màn chờ Agent chấm điểm (có thể tới 5 phút): máy bay bay qua mây, chúi xuống
+ * Hành trình lặp cho màn chờ Agent chấm điểm (tối đa khoảng 2 phút): máy bay bay qua mây, chúi xuống
  * hạ cánh trong lúc máy quay lia xuống phố, xe hơi phóng vào chạy một đoạn rồi vụt đi, máy quay lia
  * lên trời và máy bay bay vào lại. Mỗi lớp nằm trong một `<g>` không có `transform` riêng để CSS
  * điều khiển; các chuyển động nhỏ (mây trôi, bánh quay) vẫn chạy bên trong.

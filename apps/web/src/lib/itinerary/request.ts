@@ -48,6 +48,23 @@ export function perPersonVnd(budgetTotalVnd: number, people: number): number {
   return Math.floor(budgetTotalVnd / people);
 }
 
+/**
+ * Hai trường nhóm của TripRequest (docs/contract/agent.md mục 3): tổng của nhóm khi đi từ 2 người,
+ * và mức trần thấp nhất mà một thành viên đặt. Lịch chung một giá cho mọi người nên chỉ mức trần
+ * thấp nhất quyết định; server kiểm tra cả hai, client không tự so tiền.
+ */
+export function groupFields(
+  people: number,
+  budgetTotalVnd: number,
+  lowestCapVnd: number,
+): { groupBudgetVnd?: number; memberCapsVnd?: number[] } {
+  if (!Number.isInteger(people) || people < 2) return {};
+  return {
+    ...(budgetTotalVnd > 0 ? { groupBudgetVnd: budgetTotalVnd } : {}),
+    ...(lowestCapVnd > 0 ? { memberCapsVnd: [lowestCapVnd] } : {}),
+  };
+}
+
 /** Lỗi của form theo trường, hoặc `{}` khi gửi được. */
 export function validate(input: ItineraryInput, today: string): Partial<Record<string, string>> {
   const errors: Partial<Record<string, string>> = {};
