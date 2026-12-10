@@ -1,0 +1,350 @@
+/* Nhóm đi chơi (F4): danh sách, một nhóm, vào nhóm bằng link mời. Cùng khung với trang hồ sơ
+   du lịch (travel.module.css); màu lấy từ biến của .shell (app.module.css). */
+.page {
+  --danger: #b42318;
+  --danger-soft: #fee4e2;
+
+  box-sizing: border-box;
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 40px 24px;
+  background: var(--panel);
+}
+
+.panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 40px;
+  border: 1px solid var(--line-soft);
+  border-radius: 24px;
+  background: #ffffff;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.eyebrow a {
+  color: inherit;
+}
+
+.title {
+  margin: 0;
+  font-size: 30px;
+  line-height: 38px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink-muted);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--ink-muted);
+}
+
+.alert {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.alert a {
+  color: inherit;
+  font-weight: 700;
+}
+
+.notice {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--brand-dark);
+}
+
+/* ---------- Số liệu của nhóm ---------- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--brand-soft);
+}
+
+.stat dt {
+  font-size: 13px;
+  color: var(--brand-dark);
+}
+
+.stat dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* ---------- Danh sách ---------- */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tripLink {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  min-height: 44px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.tripLink:hover {
+  border-color: var(--brand);
+}
+
+.tripLink:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.tripName {
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.tripMeta {
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.member:last-child {
+  border-bottom: 0;
+}
+
+.memberName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cap {
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+/* ---------- Form ---------- */
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 16px;
+}
+
+.field {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+
+.input:focus-visible {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand-soft);
+}
+
+.input[readonly] {
+  background: var(--panel);
+}
+
+.fieldError {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.formFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  width: 100%;
+}
+
+.submit,
+.secondary {
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submit {
+  border: 0;
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.submit:hover {
+  background: var(--brand-dark);
+}
+
+.secondary {
+  border: 1px solid var(--brand);
+  background: #ffffff;
+  color: var(--brand-dark);
+}
+
+.secondary:hover {
+  background: var(--brand-soft);
+}
+
+.submit:disabled,
+.secondary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.submit:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.inviteRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.inviteRow .input {
+  flex: 1 1 280px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 16px;
+  }
+  .panel {
+    gap: 28px;
+    padding: 24px 18px;
+  }
+  .title {
+    font-size: 24px;
+    line-height: 32px;
+  }
+  .stats {
+    grid-template-columns: 1fr;
+  }
+  .submit,
+  .secondary {
+    width: 100%;
+  }
+}
+
+.form > .alert {
+  width: 100%;
+}
+
+.fullRow {
+  width: 100%;
+}

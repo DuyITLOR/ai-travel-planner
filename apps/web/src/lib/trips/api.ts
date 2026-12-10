@@ -1,0 +1,36 @@
+import { Trip, TripList } from '@atp/shared';
+import { apiCall } from '@/lib/api-server';
+
+// Nhóm đi chơi qua api Rust (docs/contract/trips.md). Chỉ chạy trên server.
+
+export function listTrips() {
+  return apiCall('GET', '/trips', TripList);
+}
+
+export function getTrip(tripId: string) {
+  return apiCall('GET', `/trips/${encodeURIComponent(tripId)}`, Trip);
+}
+
+export function createTrip(input: { name: string; budgetVnd: number }) {
+  return apiCall('POST', '/trips', Trip, input);
+}
+
+/** Chỉ người tạo (4.4). */
+export function updateTrip(tripId: string, patch: { name?: string; budgetVnd?: number }) {
+  return apiCall('PATCH', `/trips/${encodeURIComponent(tripId)}`, Trip, patch);
+}
+
+/** Cap của chính người gọi (4.5): `userId` phải là người đang đăng nhập. */
+export function setMyCap(tripId: string, userId: string, capVnd: number | null) {
+  const path = `/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}/cap`;
+  return apiCall('PUT', path, Trip, { capVnd });
+}
+
+/** Link mời mới, link cũ hết dùng (4.6). Chỉ người tạo. */
+export function newInvite(tripId: string) {
+  return apiCall('POST', `/trips/${encodeURIComponent(tripId)}/invite`, Trip);
+}
+
+export function joinTrip(token: string) {
+  return apiCall('POST', '/trips/join', Trip, { token });
+}

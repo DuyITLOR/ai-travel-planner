@@ -5,7 +5,7 @@ import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { SIGN_IN_PATH, TRIPS_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
@@ -59,9 +59,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <UsersIcon size={22} />
             Cộng đồng
           </NavLink>
-          <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
+          <NavLink href="/trips/new" className={styles.navLink}>
             <CalendarIcon size={22} />
             Lập lịch
+          </NavLink>
+          <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
+            <UsersIcon size={22} />
+            Nhóm
           </NavLink>
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}

@@ -4,6 +4,11 @@ export const AUTH_CALLBACK_PATH = '/auth/callback';
 export const DEFAULT_AFTER_SIGN_IN = '/';
 /** Trang sửa hồ sơ du lịch (F1). Nằm dưới `/profile`, tiền tố cần đăng nhập. */
 export const TRAVEL_PROFILE_PATH = '/profile/travel';
+/** Nhóm đi chơi (F4): danh sách, một trip, và link mời `/trips/join/<token>`. */
+export const TRIPS_PATH = '/trips';
+export function tripPath(tripId: string): string {
+  return `${TRIPS_PATH}/${encodeURIComponent(tripId)}`;
+}
 
 /** Route cần đăng nhập. Thêm tiền tố khi làm trang mới (lịch trình, nhóm, sổ địa điểm...). */
 export const PROTECTED_PREFIXES = ['/trips', '/groups', '/notebook', '/profile'] as const;
