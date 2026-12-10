@@ -16,7 +16,7 @@ use crate::agent::{
         CostView, PLACE_IDS_MAX, PlaceData, QUANTITY_MAX, StopView, TripRequest, Violation,
         field_error, is_place_id, parse_conversation_id, parse_hhmm, parse_trip_request, utf16_len,
     },
-    validator::{Checked, DraftItem, DraftStop, check, merge_items},
+    validator::{Checked, DraftItem, DraftStop, Rain, check_with, merge_items},
 };
 
 /// Section 3.2 `title`.
@@ -332,7 +332,13 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
 
 /// Runs the schedule rules of docs/contract/agent.md section 4.5 on `stops`. Every place of
 /// the itinerary is allowed; one the data does not have comes back as `unknown-place`.
-pub fn check_stops(request: &TripRequest, stops: &[StoredStop], data: &PlaceData) -> Checked {
+/// `rain` is the trip day's hourly rain when the 7-day forecast covers it (`rain-outdoor`).
+pub fn check_stops(
+    request: &TripRequest,
+    stops: &[StoredStop],
+    data: &PlaceData,
+    rain: Option<&Rain>,
+) -> Checked {
     let draft: Vec<DraftStop> = stops
         .iter()
         .map(|s| DraftStop {
@@ -343,7 +349,16 @@ pub fn check_stops(request: &TripRequest, stops: &[StoredStop], data: &PlaceData
         })
         .collect();
     let allowed: HashSet<String> = stops.iter().map(|s| s.place_id.clone()).collect();
-    check(request, &draft, &allowed, data)
+    check_with(request, &draft, &allowed, data, rain)
+}
+
+/// Contract section 3.2: a saved itinerary keeps one amount, the per-person budget with the
+/// member caps and the group total folded in. Call it only after the rules passed.
+pub fn fold_budget(mut input: ItineraryInput) -> ItineraryInput {
+    input.request.budget_per_person_vnd = input.request.folded_limit();
+    input.request.group_budget_vnd = None;
+    input.request.member_caps_vnd.clear();
+    input
 }
 
 // ---------- views (section 3) ----------
@@ -400,9 +415,9 @@ pub struct ItineraryView {
 
 impl ItineraryView {
     /// Names, prices, travel times, costs and violations are computed here from `data`.
-    pub fn new(itinerary: &Itinerary, data: &PlaceData) -> Self {
+    pub fn new(itinerary: &Itinerary, data: &PlaceData, rain: Option<&Rain>) -> Self {
         let input = &itinerary.input;
-        let checked = check_stops(&input.request, &input.stops, data);
+        let checked = check_stops(&input.request, &input.stops, data, rain);
         // `check` keeps the time order and only drops stops whose place is gone, so each view
         // takes the note of the first stored stop it matches that is not taken yet.
         let mut taken = vec![false; input.stops.len()];

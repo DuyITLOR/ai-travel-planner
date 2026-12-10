@@ -119,7 +119,7 @@ impl GatewayModel {
 
     /// The request body this gateway gets. `timeout` (seconds) is added only with
     /// `LLM_GATEWAY_SEND_TIMEOUT`: a LiteLLM proxy cuts each upstream call at its own default
-    /// (30 s), well inside the 300 s of contract section 4.4, while OpenAI and Gemini's
+    /// (30 s), well inside the 90 s of contract section 4.4, while OpenAI and Gemini's
     /// OpenAI-compat endpoint may refuse the unknown member with 400.
     pub fn body(
         &self,

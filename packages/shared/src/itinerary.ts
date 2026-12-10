@@ -32,6 +32,7 @@ const Cost = z
     people: z.number().int().min(1).max(20),
     totalVnd: Vnd,
     budgetPerPersonVnd: Vnd,
+    groupBudgetVnd: Vnd.optional(),
   })
   .passthrough();
 

@@ -34,6 +34,7 @@ use crate::{
         },
         run::{self, AgentError},
         store::StoreError,
+        tools::Briefing,
     },
     auth::AuthUser,
     problem::{Problem, ProblemType},
@@ -42,9 +43,9 @@ use crate::{
 /// Section 1: 20 messages of 2000 Vietnamese characters reach about 120 KB.
 pub const MAX_BODY_BYTES: usize = 128 * 1024;
 
-/// Sections 4.1 and 4.2: a background turn ends within 330 s in all, on top of the agent's own
-/// 300 s of section 4.4, so the web (which waits 340 s) always sees a message.
-pub const TURN_TIMEOUT: Duration = Duration::from_secs(330);
+/// Sections 4.1 and 4.2: a background turn ends within 120 s in all, on top of the agent's own
+/// 90 s of section 4.4, so the web (which waits 130 s) always sees a message.
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Asia/Ho_Chi_Minh has no daylight saving time: always UTC+7.
 const VIETNAM_OFFSET_HOURS: i64 = 7;
@@ -357,6 +358,20 @@ async fn handle_suggest(
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
 
+/// Section 4.4: what `get_profile` and `get_weather` answer from, read once before the agent
+/// runs. Neither failing stops the turn: the tool then tells the model it has nothing.
+async fn briefing(state: &AppState, user: Uuid) -> Briefing {
+    let (profile, weather) = tokio::join!(state.travel_profiles.get(user), state.outlook());
+    let interests = match profile {
+        Ok(p) => Some(p.interests),
+        Err(e) => {
+            tracing::warn!(error = ?e, "the travel profile could not be read for the agent");
+            None
+        }
+    };
+    Briefing { interests, weather }
+}
+
 /// Section 4.1: runs the agent within `agent_turn_timeout` and appends exactly one assistant
 /// message, the reply or an `error`. Nobody waits on this task, so a failed write is only logged.
 async fn run_turn(
@@ -366,6 +381,7 @@ async fn run_turn(
     conversation: Uuid,
     lines: Vec<ChatLine>,
 ) {
+    let briefing = briefing(&state, user).await;
     let run = run::suggest(
         model.as_ref(),
         state.places.as_ref(),
@@ -373,6 +389,7 @@ async fn run_turn(
         today_in_vietnam(),
         state.agent_deadline,
         state.agent_planner,
+        &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let message = turn_message(outcome, |o| reply_message(&o.reply, o.context));
@@ -488,12 +505,14 @@ async fn run_schedule_turn(
     conversation: Uuid,
     job: ScheduleJob,
 ) {
+    let briefing = briefing(&state, user).await;
     let run = run::schedule(
         model.as_ref(),
         &job.request,
         &job.ids,
         &job.data,
         state.agent_deadline,
+        &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let message = turn_message(outcome, |reply| schedule_message(&reply));

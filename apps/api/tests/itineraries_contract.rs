@@ -20,12 +20,17 @@ use atp_api::{
     db::Db,
     itineraries::store::InMemoryItineraryStore,
     problem::{ProblemType, TYPE_BASE},
+    weather::{
+        source::{FixedWeatherSource, SourceError},
+        system_clock,
+    },
 };
 use axum::{
     Router,
     body::Body,
     http::{HeaderMap, Method, Request, StatusCode},
 };
+use chrono::NaiveDate;
 use http_body_util::BodyExt;
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde_json::{Value, json};
@@ -767,4 +772,170 @@ async fn s2_503_when_no_database_is_configured() {
     let app = build_app(&config(), state);
     let res = send(&app, Method::GET, "/itineraries", LINH, None).await;
     assert_problem(&res, ProblemType::DatabaseUnavailable);
+}
+
+// ---------- rain-outdoor and the group amounts (section 3.2; agent.md section 4.5) ----------
+
+/// 16 forecast days from `first`: every day 85% rain at 10:00 and 5% in every other hour.
+fn wet_at_ten(first: NaiveDate) -> Vec<u8> {
+    let days: Vec<String> = first
+        .iter_days()
+        .take(16)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .collect();
+    let mut time = Vec::new();
+    let mut rain = Vec::new();
+    for d in &days {
+        for h in 0..24 {
+            time.push(format!("{d}T{h:02}:00"));
+            rain.push(if h == 10 { 85 } else { 5 });
+        }
+    }
+    json!({
+        "daily": {
+            "time": days,
+            "weather_code": vec![61; 16],
+            "precipitation_probability_max": vec![85; 16],
+            "precipitation_sum": vec![4.2; 16],
+            "temperature_2m_max": vec![31.5; 16],
+            "temperature_2m_min": vec![24.1; 16],
+        },
+        "hourly": { "time": time, "precipitation_probability": rain },
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// The fixture with p002 outdoors, and a forecast whose first day is `today`.
+fn app_with_forecast(store: Arc<InMemoryItineraryStore>, today: NaiveDate) -> Router {
+    let mut data = places();
+    data.places[1].indoor_outdoor = "outdoor".into();
+    let now = today.and_hms_opt(3, 0, 0).unwrap().and_utc();
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(store)
+        .with_places(Arc::new(data))
+        .with_auth(JwtVerifier::new(Some(SECRET)))
+        .with_weather(
+            Arc::new(FixedWeatherSource::new(Ok(wet_at_ten(today)))),
+            Arc::new(move || now),
+        );
+    build_app(&config(), state)
+}
+
+fn trip_day() -> NaiveDate {
+    NaiveDate::parse_from_str(request()["day"].as_str().unwrap(), "%Y-%m-%d").unwrap()
+}
+
+#[tokio::test]
+async fn s3_2_an_outdoor_stop_in_a_wet_hour_is_reported_and_not_saved() {
+    // `example()` has the outdoor p002 at 10:30–11:30, inside the wet hour 10:00.
+    let store = store();
+    let app = app_with_forecast(store.clone(), trip_day());
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(example()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(rules(&res.json), ["rain-outdoor"]);
+    assert_eq!(res.json["violations"][0]["placeId"], "p002");
+
+    let res = create(&app, LINH, example()).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert_eq!(res.json["violations"][0]["rule"], "rain-outdoor");
+    assert!(store.is_empty());
+}
+
+#[tokio::test]
+async fn s3_2_the_rain_rule_looks_only_seven_days_ahead() {
+    // The trip is 7 days after "today": covered by the forecast, outside the rule's window.
+    let today = trip_day() - chrono::Days::new(7);
+    let app = app_with_forecast(store(), today);
+    let res = create(&app, LINH, example()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+
+    // 6 days ahead is inside it.
+    let app = app_with_forecast(store(), trip_day() - chrono::Days::new(6));
+    let res = create(&app, LINH, example()).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+}
+
+#[tokio::test]
+async fn s3_2_without_a_forecast_the_rain_rule_does_not_run() {
+    let mut data = places();
+    data.places[1].indoor_outdoor = "outdoor".into();
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(store())
+        .with_places(Arc::new(data))
+        .with_auth(JwtVerifier::new(Some(SECRET)))
+        .with_weather(
+            Arc::new(FixedWeatherSource::new(Err(SourceError("down".into())))),
+            system_clock(),
+        );
+    let res = create(&build_app(&config(), state), LINH, example()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+}
+
+#[tokio::test]
+async fn s3_2_the_group_total_and_the_member_caps_are_checked() {
+    // `example()` costs 105.000 each (2 × 30.000 + 45.000), 2 people: 210.000 in all.
+    let app = app();
+    let mut body = example();
+    body["request"]["memberCapsVnd"] = json!([104_999]);
+    body["request"]["groupBudgetVnd"] = json!(209_999);
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(rules(&res.json), ["over-budget", "over-group-budget"]);
+    assert_eq!(res.json["cost"]["budgetPerPersonVnd"], 104_999);
+    assert_eq!(res.json["cost"]["groupBudgetVnd"], 209_999);
+    assert_problem(&create(&app, LINH, body).await, ProblemType::PlanRejected);
+}
+
+#[tokio::test]
+async fn s3_2_a_saved_itinerary_keeps_one_folded_amount() {
+    let app = app();
+    let mut body = example();
+    // Budget 500.000, lowest cap 300.000, group total 250.001 for 2: 125.000 each.
+    body["request"]["memberCapsVnd"] = json!([400_000, 300_000]);
+    body["request"]["groupBudgetVnd"] = json!(250_001);
+    let res = create(&app, LINH, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["request"]["budgetPerPersonVnd"], 125_000);
+    assert!(res.json["request"].get("groupBudgetVnd").is_none());
+    assert!(res.json["request"].get("memberCapsVnd").is_none());
+    assert_eq!(res.json["cost"]["budgetPerPersonVnd"], 125_000);
+
+    let id = res.json["id"].as_str().unwrap();
+    let read = send(&app, Method::GET, &format!("/itineraries/{id}"), LINH, None).await;
+    assert_eq!(read.json["request"]["budgetPerPersonVnd"], 125_000);
+    assert_eq!(read.json["complete"], true);
+}
+
+#[tokio::test]
+async fn s3_2_bad_group_amounts_are_validation_errors() {
+    let app = app();
+    let mut body = example();
+    body["request"]["groupBudgetVnd"] = json!(-1);
+    // Three caps for two people.
+    body["request"]["memberCapsVnd"] = json!([1, 2, 3]);
+    let res = create(&app, LINH, body).await;
+    assert_problem(&res, ProblemType::Validation);
+    let mut at: Vec<&str> = res.json["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["pointer"].as_str())
+        .collect();
+    at.sort_unstable();
+    assert_eq!(at, ["/request/groupBudgetVnd", "/request/memberCapsVnd"]);
 }

@@ -16,12 +16,14 @@ use crate::{
     agent::{
         model::{PlaceData, field_error},
         store::StoreError as PlaceStoreError,
+        tools::Briefing,
+        validator::Rain,
     },
     auth::AuthUser,
     itineraries::{
         model::{
             CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, check_stops,
-            parse_check, parse_itinerary, place_ids,
+            fold_budget, parse_check, parse_itinerary, place_ids,
         },
         store::StoreError,
     },
@@ -95,8 +97,12 @@ async fn place_data(state: &AppState, ids: &[String]) -> Result<PlaceData, Probl
 }
 
 /// 8. An itinerary that breaks a rule is never saved.
-fn reject_violations(input: &ItineraryInput, data: &PlaceData) -> Result<(), Problem> {
-    let checked = check_stops(&input.request, &input.stops, data);
+fn reject_violations(
+    input: &ItineraryInput,
+    data: &PlaceData,
+    rain: Option<&Rain>,
+) -> Result<(), Problem> {
+    let checked = check_stops(&input.request, &input.stops, data, rain);
     if checked.violations.is_empty() {
         return Ok(());
     }
@@ -110,8 +116,18 @@ fn reject_violations(input: &ItineraryInput, data: &PlaceData) -> Result<(), Pro
         .with("violations", json!(checked.violations)))
 }
 
-fn view(itinerary: &Itinerary, data: &PlaceData) -> ItineraryView {
-    ItineraryView::new(itinerary, data)
+fn view(itinerary: &Itinerary, data: &PlaceData, rain: Option<&Rain>) -> ItineraryView {
+    ItineraryView::new(itinerary, data, rain)
+}
+
+/// The hourly rain of `day` for `rain-outdoor`, when the 7-day forecast covers it
+/// (docs/contract/agent.md section 4.5). No forecast: the rule does not run.
+async fn rain_on(state: &AppState, day: &str) -> Option<Rain> {
+    let briefing = Briefing {
+        interests: None,
+        weather: state.outlook().await,
+    };
+    briefing.rain(day)
 }
 
 /// 4.1 `POST /itineraries/check`
@@ -138,7 +154,8 @@ async fn handle_check(
     let (request, stops) = parse_check(&obj).map_err(validation)?;
     // 8. The rules; violations are part of the `200`.
     let data = place_data(&state, &place_ids(&stops)).await?;
-    let checked = check_stops(&request, &stops, &data);
+    let rain = rain_on(&state, &request.day).await;
+    let checked = check_stops(&request, &stops, &data, rain.as_ref());
     Ok(json_response(StatusCode::OK, &CheckView::new(checked)))
 }
 
@@ -166,14 +183,15 @@ async fn handle_create(
     let input = parse_itinerary(&obj).map_err(validation)?;
     // 8. The rules.
     let data = place_data(&state, &input.place_ids()).await?;
-    reject_violations(&input, &data)?;
+    let rain = rain_on(&state, &input.request.day).await;
+    reject_violations(&input, &data, rain.as_ref())?;
     // 9. Write; the store finds out whether the account has a `profiles` row.
     let saved = state
         .itineraries
-        .create(user, input)
+        .create(user, fold_budget(input))
         .await
         .map_err(to_problem)?;
-    let mut res = json_response(StatusCode::CREATED, &view(&saved, &data));
+    let mut res = json_response(StatusCode::CREATED, &view(&saved, &data, rain.as_ref()));
     if let Ok(location) = HeaderValue::from_str(&format!("/itineraries/{}", saved.id)) {
         res.headers_mut().insert(header::LOCATION, location);
     }
@@ -205,7 +223,11 @@ async fn handle_read(state: AppState, user: Uuid, path: IdPath) -> Result<Respon
     // 7. It exists and is the caller's.
     let itinerary = state.itineraries.get(user, id).await.map_err(to_problem)?;
     let data = place_data(&state, &itinerary.input.place_ids()).await?;
-    Ok(json_response(StatusCode::OK, &view(&itinerary, &data)))
+    let rain = rain_on(&state, &itinerary.input.request.day).await;
+    Ok(json_response(
+        StatusCode::OK,
+        &view(&itinerary, &data, rain.as_ref()),
+    ))
 }
 
 /// 4.5 `PUT /itineraries/{id}`
@@ -238,14 +260,18 @@ async fn handle_replace(
     state.itineraries.get(user, id).await.map_err(to_problem)?;
     // 8. The rules.
     let data = place_data(&state, &input.place_ids()).await?;
-    reject_violations(&input, &data)?;
+    let rain = rain_on(&state, &input.request.day).await;
+    reject_violations(&input, &data, rain.as_ref())?;
     // 9. Write; the store checks the owner again in the same statement.
     let saved = state
         .itineraries
-        .replace(user, id, input)
+        .replace(user, id, fold_budget(input))
         .await
         .map_err(to_problem)?;
-    Ok(json_response(StatusCode::OK, &view(&saved, &data)))
+    Ok(json_response(
+        StatusCode::OK,
+        &view(&saved, &data, rain.as_ref()),
+    ))
 }
 
 /// 4.6 `DELETE /itineraries/{id}`

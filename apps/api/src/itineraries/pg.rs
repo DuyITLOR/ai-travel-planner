@@ -282,6 +282,9 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
                 people,
                 budget_per_person_vnd: budget,
                 interests,
+                // A saved itinerary keeps one folded amount (contract section 3.2).
+                group_budget_vnd: None,
+                member_caps_vnd: Vec::new(),
             },
             stops: stops_from_json(&stops)?,
         },

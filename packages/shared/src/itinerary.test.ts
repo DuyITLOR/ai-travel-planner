@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { TripRequest } from './agent';
 import {
   ITINERARY_PROBLEMS,
   ITINERARY_SOURCES,
@@ -73,5 +74,36 @@ describe('ItineraryCheck và ItinerarySummary', () => {
   it('từ chối giờ sai dạng', () => {
     const example = exampleAfter('### 3.4 ItinerarySummary') as Record<string, unknown>;
     expect(ItinerarySummary.safeParse({ ...example, start: '8:00' }).success).toBe(false);
+  });
+});
+
+describe('tiền của nhóm (agent.md mục 3)', () => {
+  const request = {
+    day: '2026-12-12',
+    start: '08:00',
+    end: '21:00',
+    people: 4,
+    budgetPerPersonVnd: 500000,
+    interests: [],
+  };
+
+  it('TripRequest nhận tổng của nhóm và mức trần, và vẫn nhận khi vắng cả hai', () => {
+    expect(TripRequest.safeParse(request).success).toBe(true);
+    const group = { ...request, groupBudgetVnd: 1_600_000, memberCapsVnd: [300_000, 450_000] };
+    expect(TripRequest.parse(group).memberCapsVnd).toEqual([300_000, 450_000]);
+  });
+
+  it('TripRequest từ chối tiền nhóm không phải số nguyên không âm', () => {
+    expect(TripRequest.safeParse({ ...request, groupBudgetVnd: 1.5 }).success).toBe(false);
+    expect(TripRequest.safeParse({ ...request, memberCapsVnd: [-1] }).success).toBe(false);
+  });
+
+  it('cost của ItineraryCheck nhận groupBudgetVnd', () => {
+    const check = exampleAfter('### 3.3 ItineraryCheck') as { cost: Record<string, unknown> };
+    const parsed = ItineraryCheck.parse({
+      ...check,
+      cost: { ...check.cost, groupBudgetVnd: 1_600_000 },
+    });
+    expect(parsed.cost.groupBudgetVnd).toBe(1_600_000);
   });
 });
