@@ -4,6 +4,7 @@ import { type ReactNode, Suspense } from 'react';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
+import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
@@ -62,6 +63,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
             <CalendarIcon size={22} />
             Lập lịch
+          </NavLink>
+          <NavLink href="/itinerary" className={styles.navLink}>
+            <RouteIcon size={22} />
+            Lịch trình
           </NavLink>
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}

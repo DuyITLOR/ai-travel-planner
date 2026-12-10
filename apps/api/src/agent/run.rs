@@ -22,8 +22,11 @@ use super::{
         plan_messages, plan_prompt, plan_reminder, seed_messages,
     },
     store::{LOOKUP_IDS_MAX, PlaceStore, StoreError},
-    tools::{ScheduleContext, parse_draft, run_suggest_tool, schedule_specs, suggest_specs},
-    validator::{Checked, check},
+    tools::{
+        Briefing, ScheduleContext, parse_draft, run_suggest_tool_with, schedule_specs,
+        suggest_specs,
+    },
+    validator::Checked,
 };
 
 /// Section 4.4: tool calls per request.
@@ -223,6 +226,8 @@ Luật:\n\
 - Cần đủ: ngày (YYYY-MM-DD), giờ bắt đầu và kết thúc (HH:MM), số người (1–20), mức chi tối đa mỗi người (VND). \
 Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
 - Chỉ dùng địa điểm lấy từ tool search_places; mỗi placeId phải đúng như tool trả về. Không bịa địa điểm.\n\
+- get_profile cho biết sở thích đã lưu và nơi đã đi của người dùng; get_weather cho biết giờ nào ngày đi \
+mưa trên 60%: ngày mưa thì ưu tiên điểm trong nhà.\n\
 - Chấm mỗi điểm 0–10 theo độ hợp với yêu cầu, kèm một câu lý do tiếng Việt nói vì sao điểm đó hợp \
 (loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
 - Trong reason và text TUYỆT ĐỐI không viết con số, giá tiền hay giờ giấc: server tự hiện giá và giờ \
@@ -486,11 +491,13 @@ pub async fn suggest(
     today: NaiveDate,
     limit: Duration,
     planner: bool,
+    briefing: &Briefing,
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
     let deadline = started + limit;
-    let result = suggest_inner(model, store, lines, today, deadline, planner, &mut stats).await;
+    let sources = Sources { store, briefing };
+    let result = suggest_inner(model, sources, lines, today, deadline, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
         Ok(SuggestReply::Candidates { .. }) => "candidates",
@@ -505,15 +512,23 @@ pub async fn suggest(
     })
 }
 
+/// Where the tools of `/agent/suggest` read from.
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    store: &'a dyn PlaceStore,
+    briefing: &'a Briefing,
+}
+
 async fn suggest_inner(
     model: &dyn ChatModel,
-    store: &dyn PlaceStore,
+    sources: Sources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
     planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
+    let Sources { store, briefing } = sources;
     let tools = suggest_specs();
     let mut messages = vec![Message::System(suggest_prompt(today))];
     // Earlier answers are conversation, never tool results or data.
@@ -612,7 +627,13 @@ async fn suggest_inner(
                     Some(args) => {
                         let result = match tokio::time::timeout_at(
                             deadline,
-                            run_suggest_tool(store, &call.name, &args),
+                            run_suggest_tool_with(
+                                store,
+                                briefing,
+                                progress.as_ref().map(Progress::day),
+                                &call.name,
+                                &args,
+                            ),
                         )
                         .await
                         {
@@ -701,7 +722,9 @@ Luật:\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
 - Mỗi điểm nằm trọn trong khung giờ chuyến đi và trong một khung giờ mở cửa của ngày đó.\n\
 - Các điểm không chồng giờ; khoảng trống giữa hai điểm liền nhau ít nhất bằng số phút đi xe máy.\n\
-- Tổng tiền mỗi người không vượt mức chi mỗi người. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
+- Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
+- Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
+không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
 - Gọi validate_plan để kiểm tra trước khi trả lời. Tối đa {max_tools} lần gọi tool cho cả lượt.\n\
 - quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
@@ -712,7 +735,12 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 }
 
 /// The request and the chosen places, written out so the model needs few tool calls.
-fn schedule_brief(request: &TripRequest, ids: &[String], data: &PlaceData) -> String {
+fn schedule_brief(
+    request: &TripRequest,
+    ids: &[String],
+    data: &PlaceData,
+    briefing: &Briefing,
+) -> String {
     let (today, _) = request.weekday_keys().unwrap_or(("", ""));
     let places: Vec<Value> = ids
         .iter()
@@ -737,6 +765,7 @@ fn schedule_brief(request: &TripRequest, ids: &[String], data: &PlaceData) -> St
                 "placeId": p.id,
                 "name": p.name,
                 "category": p.category,
+                "indoorOutdoor": p.indoor_outdoor,
                 "hoursThatDay": hours,
                 "typicalDurationMin": p.typical_duration_min,
                 "menu": menu,
@@ -753,8 +782,12 @@ fn schedule_brief(request: &TripRequest, ids: &[String], data: &PlaceData) -> St
             }
         }
     }
+    let rain = briefing
+        .rain_line(&request.day)
+        .map(|line| format!("\nMưa ngày đi: {line}"))
+        .unwrap_or_default();
     format!(
-        "Yêu cầu: {}\nCác điểm đã chọn: {}\nPhút đi xe máy: {}",
+        "Yêu cầu: {}\nCác điểm đã chọn: {}\nPhút đi xe máy: {}{rain}",
         json!(request),
         Value::Array(places),
         travel.join(", ")
@@ -836,10 +869,20 @@ pub async fn schedule(
     ids: &[String],
     data: &PlaceData,
     limit: Duration,
+    briefing: &Briefing,
 ) -> Result<ScheduleReply, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let result = schedule_inner(model, request, ids, data, started + limit, &mut stats).await;
+    let result = schedule_inner(
+        model,
+        request,
+        ids,
+        data,
+        started + limit,
+        briefing,
+        &mut stats,
+    )
+    .await;
     let outcome = match &result {
         Ok(r) if r.complete => "complete",
         Ok(_) => "draft",
@@ -860,6 +903,7 @@ async fn schedule_inner(
     ids: &[String],
     data: &PlaceData,
     deadline: Instant,
+    briefing: &Briefing,
     stats: &mut Stats,
 ) -> Result<ScheduleReply, AgentError> {
     let allowed: HashSet<String> = ids.iter().cloned().collect();
@@ -867,11 +911,12 @@ async fn schedule_inner(
         request,
         allowed: &allowed,
         data,
+        briefing,
     };
     let tools = schedule_specs();
     let mut messages = vec![
         Message::System(schedule_prompt()),
-        Message::User(schedule_brief(request, ids, data)),
+        Message::User(schedule_brief(request, ids, data, briefing)),
     ];
     let mut best: Option<Draft> = None;
     let mut warnings = Vec::new();
@@ -943,7 +988,7 @@ async fn schedule_inner(
             .and_then(|v| parse_draft(&v));
         match parsed {
             Ok(draft) => {
-                let checked = check(request, &draft, &allowed, data);
+                let checked = ctx.check(&draft);
                 let done = checked.violations.is_empty();
                 let feedback = (!done).then(|| repair_message(&checked));
                 keep_best(&mut best, checked, Source::Answer);

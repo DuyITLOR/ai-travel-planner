@@ -1,4 +1,5 @@
 import { supabaseServer } from '@/lib/supabase/server';
+import type { PlannerPlace } from '@/lib/itinerary/manual';
 import type { Nearby, PlaceDetail, PlaceSummary } from './types';
 
 // Bảng chỉ đọc (RLS cho phép SELECT), gọi bằng anon key qua client server-side.
@@ -11,6 +12,20 @@ export async function listPlaces(): Promise<PlaceSummary[]> {
   const { data, error } = await supabase.from('places').select(SUMMARY_COLUMNS).order('id');
   if (error) throw new Error(`Không đọc được danh sách địa điểm: ${error.message}`);
   return data as unknown as PlaceSummary[];
+}
+
+/** Mọi địa điểm kèm thực đơn, cho màn xếp lịch thủ công (tab Lịch trình). */
+export async function listPlannerPlaces(): Promise<PlannerPlace[]> {
+  const supabase = await supabaseServer();
+  const { data, error } = await supabase
+    .from('places')
+    .select(
+      'id, name, category, district, typical_duration_min, menu_items(item_id, name, kind, price_vnd)',
+    )
+    .order('name')
+    .order('item_id', { referencedTable: 'menu_items' });
+  if (error) throw new Error(`Không đọc được danh sách địa điểm: ${error.message}`);
+  return data as unknown as PlannerPlace[];
 }
 
 export async function getPlace(id: string): Promise<PlaceDetail | null> {

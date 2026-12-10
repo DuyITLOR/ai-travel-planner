@@ -1,6 +1,7 @@
-//! The tools the model may call (docs/contract/agent.md section 4.4): their JSON schemas and
-//! the code that answers them. `search_places`, `get_menu` and `get_travel_time` read the
-//! data; `compute_cost` and `validate_plan` are pure code over `agent::validator`. A bad
+//! The seven tools the model may call (docs/contract/agent.md section 4.4): their JSON schemas
+//! and the code that answers them. `search_places`, `get_menu` and `get_travel_time` read the
+//! data; `get_profile` and `get_weather` answer from the `Briefing` the server read when the
+//! turn began; `compute_cost` and `validate_plan` are pure code over `agent::validator`. A bad
 //! argument is answered with `{"error": ...}` for the model to read, never with an api error.
 
 use std::collections::HashSet;
@@ -13,9 +14,14 @@ use super::{
         weekday_key,
     },
     store::{PlaceQuery, PlaceStore, StoreError},
-    validator::{Checked, DraftItem, DraftStop, check, merge_items, stop_cost},
+    validator::{
+        Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, Rain, check_with, merge_items, stop_cost,
+    },
 };
-use crate::plans::validator::clamp;
+use crate::{plans::validator::clamp, weather::DayOutlook};
+
+/// `rain-outdoor` looks at this many days from today (section 4.5).
+pub const RAIN_RULE_DAYS: usize = 7;
 
 /// `search_places` answers at most this many places.
 pub const SEARCH_RESULTS_MAX: usize = 30;
@@ -114,6 +120,29 @@ fn get_travel_time_spec() -> Value {
     )
 }
 
+fn get_profile_spec() -> Value {
+    function(
+        "get_profile",
+        "Hồ sơ du lịch của người đang lập lịch: các mã sở thích đã lưu và các địa điểm đã đi. \
+         Dùng để chấm điểm hợp sở thích và tránh gợi ý lại nơi đã đi.",
+        json!({ "type": "object", "properties": {} }),
+    )
+}
+
+fn get_weather_spec() -> Value {
+    function(
+        "get_weather",
+        "Dự báo của một ngày ở TP.HCM: khả năng mưa từng giờ (%), các giờ mưa trên 60% và ngày lễ. \
+         Điểm ngoài trời không được xếp vào giờ mưa trên 60%.",
+        json!({
+            "type": "object",
+            "properties": {
+                "day": { "type": "string", "description": "YYYY-MM-DD, mặc định là ngày đi" }
+            }
+        }),
+    )
+}
+
 fn items_schema() -> Value {
     json!({
         "type": "array",
@@ -154,7 +183,8 @@ fn validate_plan_spec() -> Value {
     function(
         "validate_plan",
         "Kiểm tra một lịch: điểm và món có thật, trong khung giờ chuyến đi, trong giờ mở cửa, \
-         không chồng giờ, đủ thời gian đi xe máy giữa hai điểm, không vượt ngân sách mỗi người.",
+         không chồng giờ, đủ thời gian đi xe máy giữa hai điểm, điểm ngoài trời không rơi vào giờ \
+         mưa trên 60%, không vượt mức mỗi người hay tổng của nhóm.",
         json!({
             "type": "object",
             "properties": {
@@ -180,9 +210,11 @@ fn validate_plan_spec() -> Value {
 /// Tools of `/agent/suggest`: finding places. Nothing there has a schedule to cost or check.
 pub fn suggest_specs() -> Vec<Value> {
     vec![
+        get_profile_spec(),
         search_places_spec(),
         get_menu_spec(),
         get_travel_time_spec(),
+        get_weather_spec(),
     ]
 }
 
@@ -191,6 +223,7 @@ pub fn schedule_specs() -> Vec<Value> {
     vec![
         get_menu_spec(),
         get_travel_time_spec(),
+        get_weather_spec(),
         compute_cost_spec(),
         validate_plan_spec(),
     ]
@@ -204,6 +237,101 @@ fn str_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
     args.get(name)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+// ---------- briefing: the profile and the forecast, read once per turn ----------
+
+/// What `get_profile` and `get_weather` answer from. The server reads both when the turn
+/// begins (section 4.4), so no tool call waits on a database or an upstream.
+#[derive(Debug, Clone, Default)]
+pub struct Briefing {
+    /// Interest codes of the caller's travel profile; `None` when it could not be read.
+    /// Never a name, an email or a user id: only this reaches the model.
+    pub interests: Option<Vec<String>>,
+    /// The forecast days; empty when there is none to serve.
+    pub weather: Vec<DayOutlook>,
+}
+
+fn hour_label(hour: usize) -> String {
+    format!("{hour:02}:00")
+}
+
+impl Briefing {
+    fn outlook(&self, day: &str) -> Option<&DayOutlook> {
+        let date = parse_day(day)?;
+        self.weather.iter().find(|d| d.date == date)
+    }
+
+    /// The hourly rain of `day` for the `rain-outdoor` rule: only inside the 7-day forecast.
+    pub fn rain(&self, day: &str) -> Option<Rain> {
+        self.outlook(day)
+            .filter(|d| d.days_ahead < RAIN_RULE_DAYS)
+            .map(|d| Rain {
+                by_hour: d.rain_by_hour,
+            })
+    }
+
+    fn profile_json(&self) -> Value {
+        match &self.interests {
+            // No check-in feature yet: nothing is known as visited (section 4.4).
+            Some(interests) => json!({ "interests": interests, "visitedPlaceIds": [] }),
+            None => error("không đọc được hồ sơ; hãy dùng sở thích trong yêu cầu"),
+        }
+    }
+
+    fn weather_json(&self, args: &Value, trip_day: Option<&str>) -> Value {
+        let Some(day) = str_arg(args, "day").or(trip_day) else {
+            return error("thiếu day (YYYY-MM-DD)");
+        };
+        if parse_day(day).is_none() {
+            return error("day phải là YYYY-MM-DD");
+        }
+        let Some(d) = self.outlook(day) else {
+            return error("không có dự báo cho ngày này; luật mưa không áp dụng");
+        };
+        let rainy_hours: Vec<String> = d
+            .rain_by_hour
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p > RAIN_LIMIT_PERCENT)
+            .map(|(h, _)| hour_label(h))
+            .collect();
+        json!({
+            "day": d.view.day,
+            "summary": d.view.summary,
+            "rainProbabilityMax": d.view.rain_probability_max,
+            "rainPercentByHour": d.rain_by_hour,
+            "rainyHours": rainy_hours,
+            "rainRuleApplies": d.days_ahead < RAIN_RULE_DAYS,
+            "holiday": d.view.holiday.as_ref().map(|h| h.name.clone()),
+        })
+    }
+
+    /// The answer of a briefing tool, or `None` when `name` is another tool.
+    pub fn answer(&self, name: &str, args: &Value, trip_day: Option<&str>) -> Option<Value> {
+        match name {
+            "get_profile" => Some(self.profile_json()),
+            "get_weather" => Some(self.weather_json(args, trip_day)),
+            _ => None,
+        }
+    }
+
+    /// One line for the schedule brief: the hours an outdoor stop must avoid.
+    pub fn rain_line(&self, day: &str) -> Option<String> {
+        let rain = self.rain(day)?;
+        let hours: Vec<String> = rain
+            .by_hour
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p > RAIN_LIMIT_PERCENT)
+            .map(|(h, _)| hour_label(h))
+            .collect();
+        Some(if hours.is_empty() {
+            "không giờ nào mưa trên 60%".to_string()
+        } else {
+            format!("mưa trên 60% vào các giờ {}", hours.join(", "))
+        })
+    }
 }
 
 // ---------- drafts ----------
@@ -415,7 +543,21 @@ async fn get_travel_time(store: &dyn PlaceStore, args: &Value) -> Result<Value, 
     }
 }
 
-/// Runs one tool of `/agent/suggest`. A store failure ends the request (503 or 500).
+/// Runs one tool of `/agent/suggest`: the briefing answers its two, the store the rest.
+pub async fn run_suggest_tool_with(
+    store: &dyn PlaceStore,
+    briefing: &Briefing,
+    trip_day: Option<&str>,
+    name: &str,
+    args: &Value,
+) -> Result<Value, StoreError> {
+    match briefing.answer(name, args, trip_day) {
+        Some(answer) => Ok(answer),
+        None => run_suggest_tool(store, name, args).await,
+    }
+}
+
+/// Runs one data tool of `/agent/suggest`. A store failure ends the request (503 or 500).
 pub async fn run_suggest_tool(
     store: &dyn PlaceStore,
     name: &str,
@@ -436,6 +578,7 @@ pub struct ScheduleContext<'a> {
     pub request: &'a TripRequest,
     pub allowed: &'a HashSet<String>,
     pub data: &'a PlaceData,
+    pub briefing: &'a Briefing,
 }
 
 /// A schedule tool's answer, and the checked draft when it was `validate_plan`.
@@ -456,8 +599,16 @@ impl ScheduleContext<'_> {
         str_arg(args, name).filter(|id| self.allowed.contains(*id))
     }
 
+    /// Section 4.5 on a draft, with the trip day's rain when the forecast covers it.
+    pub fn check(&self, draft: &[DraftStop]) -> Checked {
+        let rain = self.briefing.rain(&self.request.day);
+        check_with(self.request, draft, self.allowed, self.data, rain.as_ref())
+    }
+
     pub fn run(&self, name: &str, args: &Value) -> ToolOutcome {
         match name {
+            // `get_profile` belongs to `/agent/suggest` only (section 4.4).
+            "get_weather" => outcome(self.briefing.weather_json(args, Some(&self.request.day))),
             "get_menu" => {
                 let Some(id) = self.chosen(args, "placeId") else {
                     return outcome(error("placeId không nằm trong các điểm đã chọn"));
@@ -482,7 +633,7 @@ impl ScheduleContext<'_> {
             "compute_cost" => outcome(self.compute_cost(args)),
             "validate_plan" => match parse_draft(args) {
                 Ok(draft) => {
-                    let checked = check(self.request, &draft, self.allowed, self.data);
+                    let checked = self.check(&draft);
                     ToolOutcome {
                         result: checked_json(&checked),
                         draft: Some(checked),
@@ -535,8 +686,157 @@ impl ScheduleContext<'_> {
             "perPersonVnd": per_person,
             "people": self.request.people,
             "totalVnd": clamp(per_person.saturating_mul(self.request.people.max(0))),
-            "budgetPerPersonVnd": clamp(self.request.budget_per_person_vnd),
+            "budgetPerPersonVnd": clamp(self.request.per_person_limit()),
+            "groupBudgetVnd": self.request.group_budget_vnd.map(clamp),
             "ignored": unknown,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::weather::{DayView, HolidayView};
+
+    fn outlook(day: &str, days_ahead: usize, wet_hours: &[usize]) -> DayOutlook {
+        let mut rain_by_hour = [10u8; 24];
+        for h in wet_hours {
+            rain_by_hour[*h] = 80;
+        }
+        DayOutlook {
+            date: NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap(),
+            days_ahead,
+            view: DayView {
+                day: day.into(),
+                weather_code: 61,
+                summary: "Mưa nhẹ",
+                rain_probability_max: 80,
+                precipitation_mm: 4.2,
+                temp_max_c: Some(31.5),
+                temp_min_c: Some(24.1),
+                rainy: true,
+                holiday: (days_ahead == 0).then(|| HolidayView {
+                    name: "Ngày lễ thử".into(),
+                    name_en: "Test holiday".into(),
+                }),
+            },
+            rain_by_hour,
+        }
+    }
+
+    fn briefing() -> Briefing {
+        Briefing {
+            interests: Some(vec!["history".into(), "cafe".into()]),
+            weather: vec![
+                outlook("2026-12-10", 0, &[13, 14]),
+                outlook("2026-12-16", 6, &[]),
+                outlook("2026-12-17", 7, &[9]),
+            ],
+        }
+    }
+
+    fn names(specs: &[Value]) -> Vec<&str> {
+        specs
+            .iter()
+            .filter_map(|s| s["function"]["name"].as_str())
+            .collect()
+    }
+
+    /// Contract section 4.4: seven tools, each offered where the table says.
+    #[test]
+    fn the_seven_tools_are_offered_where_the_contract_says() {
+        assert_eq!(
+            names(&suggest_specs()),
+            [
+                "get_profile",
+                "search_places",
+                "get_menu",
+                "get_travel_time",
+                "get_weather"
+            ]
+        );
+        assert_eq!(
+            names(&schedule_specs()),
+            [
+                "get_menu",
+                "get_travel_time",
+                "get_weather",
+                "compute_cost",
+                "validate_plan"
+            ]
+        );
+        let mut all: Vec<&str> = Vec::new();
+        let (suggest, schedule) = (suggest_specs(), schedule_specs());
+        all.extend(names(&suggest));
+        all.extend(names(&schedule));
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 7);
+    }
+
+    #[test]
+    fn get_profile_gives_interests_and_visited_places_and_nothing_about_the_person() {
+        let answer = briefing().answer("get_profile", &json!({}), None).unwrap();
+        assert_eq!(
+            answer,
+            json!({ "interests": ["history", "cafe"], "visitedPlaceIds": [] })
+        );
+        let unread = Briefing::default()
+            .answer("get_profile", &json!({}), None)
+            .unwrap();
+        assert!(unread["error"].is_string());
+    }
+
+    #[test]
+    fn get_weather_answers_for_the_day_asked_or_the_day_of_the_trip() {
+        let b = briefing();
+        let asked = b
+            .answer("get_weather", &json!({ "day": "2026-12-10" }), None)
+            .unwrap();
+        assert_eq!(asked["rainyHours"], json!(["13:00", "14:00"]));
+        assert_eq!(asked["rainPercentByHour"].as_array().unwrap().len(), 24);
+        assert_eq!(asked["holiday"], json!("Ngày lễ thử"));
+        assert_eq!(asked["rainRuleApplies"], json!(true));
+        let trip = b
+            .answer("get_weather", &json!({}), Some("2026-12-17"))
+            .unwrap();
+        assert_eq!(trip["rainyHours"], json!(["09:00"]));
+        assert_eq!(trip["rainRuleApplies"], json!(false));
+        assert_eq!(trip["holiday"], Value::Null);
+    }
+
+    #[test]
+    fn get_weather_tells_the_model_when_it_has_nothing() {
+        let b = briefing();
+        for (args, day) in [
+            (json!({}), None),
+            (json!({ "day": "tomorrow" }), None),
+            (json!({ "day": "2027-01-01" }), None),
+        ] {
+            let answer = b.answer("get_weather", &args, day).unwrap();
+            assert!(answer["error"].is_string(), "{args}");
+        }
+        assert!(b.answer("search_places", &json!({}), None).is_none());
+    }
+
+    /// Section 4.5: the rain rule reads only the 7 days from today.
+    #[test]
+    fn the_rain_rule_reads_only_seven_days_of_forecast() {
+        let b = briefing();
+        assert_eq!(b.rain("2026-12-10").unwrap().by_hour[13], 80);
+        assert!(b.rain("2026-12-16").is_some());
+        assert!(b.rain("2026-12-17").is_none());
+        assert!(b.rain("2026-12-25").is_none());
+        assert!(Briefing::default().rain("2026-12-10").is_none());
+        assert_eq!(
+            b.rain_line("2026-12-10").unwrap(),
+            "mưa trên 60% vào các giờ 13:00, 14:00"
+        );
+        assert_eq!(
+            b.rain_line("2026-12-16").unwrap(),
+            "không giờ nào mưa trên 60%"
+        );
     }
 }

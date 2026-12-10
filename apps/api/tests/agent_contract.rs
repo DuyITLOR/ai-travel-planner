@@ -3477,3 +3477,218 @@ fn s4_7_selection_text_cuts_each_name_to_60_characters() {
     // Section 4.1: a user message is at most 2000 characters, whatever the user chose.
     assert!(text.chars().count() <= 2000);
 }
+
+// ---------- 4.4 / 4.5: the profile, the forecast, the rain rule and the group amounts ----------
+
+/// 16 forecast days from `first`: every day `percent` rain at 11:00 and 5% in every other hour.
+fn wet_at_eleven(first: chrono::NaiveDate, percent: u64) -> Vec<u8> {
+    let days: Vec<String> = first
+        .iter_days()
+        .take(16)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .collect();
+    let mut time = Vec::new();
+    let mut rain = Vec::new();
+    for d in &days {
+        for h in 0..24 {
+            time.push(format!("{d}T{h:02}:00"));
+            rain.push(if h == 11 { percent } else { 5 });
+        }
+    }
+    json!({
+        "daily": {
+            "time": days,
+            "weather_code": vec![61; 16],
+            "precipitation_probability_max": vec![percent; 16],
+            "precipitation_sum": vec![4.2; 16],
+            "temperature_2m_max": vec![31.5; 16],
+            "temperature_2m_min": vec![24.1; 16],
+        },
+        "hourly": { "time": time, "precipitation_probability": rain },
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// `app_with`, on 2026-12-05 with `percent` rain at 11:00, and LINH's profile of two interests.
+async fn app_briefed(model: &Arc<Scripted>, percent: u64) -> Router {
+    use atp_api::{
+        travel_profile::{
+            model::TravelProfileInput,
+            store::{InMemoryTravelProfileStore, TravelProfileStore},
+        },
+        weather::source::FixedWeatherSource,
+    };
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+    let now = today.and_hms_opt(1, 0, 0).unwrap().and_utc();
+    let profiles = InMemoryTravelProfileStore::default();
+    profiles.insert_account(LINH);
+    profiles
+        .put(
+            LINH,
+            TravelProfileInput {
+                interests: vec!["history", "cafe"],
+                pace: None,
+                daily_budget: None,
+                free_times: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_travel_profiles(Arc::new(profiles))
+            .with_weather(
+                Arc::new(FixedWeatherSource::new(Ok(wet_at_eleven(today, percent)))),
+                Arc::new(move || now),
+            ),
+    )
+}
+
+#[tokio::test]
+async fn s4_4_get_profile_and_get_weather_answer_from_what_the_server_read() {
+    let model = Scripted::new(vec![
+        calls("get_profile", json!({})),
+        calls("get_weather", json!({})),
+        // Away from the wet hour: p091 is outdoors.
+        says(json!({ "stops": [
+            { "placeId": "p091", "start": "13:00", "end": "13:45", "items": [] }
+        ]})),
+    ]);
+    let plan = scheduled(
+        &app_briefed(&model, 85).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true, "{plan}");
+
+    // `get_profile` is a tool of 4.1 only: in 4.2 the model is told there is no such tool.
+    let sent = model.request(2);
+    let profile = tool_results(&sent, "call-get_profile");
+    assert!(profile[0].contains("error"), "{}", profile[0]);
+    let weather: Value = serde_json::from_str(tool_results(&sent, "call-get_weather")[0]).unwrap();
+    assert_eq!(weather["day"], "2026-12-05");
+    assert_eq!(weather["rainyHours"], json!(["11:00"]));
+    assert_eq!(weather["rainRuleApplies"], true);
+    // The brief already names the wet hours, so the model needs no call for them.
+    let Some(Message::User(brief)) = sent.get(1) else {
+        panic!("no schedule brief");
+    };
+    assert!(brief.contains("mưa trên 60% vào các giờ 11:00"), "{brief}");
+    assert!(brief.contains("\"indoorOutdoor\":\"outdoor\""), "{brief}");
+}
+
+#[tokio::test]
+async fn s4_4_suggest_reads_the_callers_profile_through_get_profile() {
+    let model = Scripted::new(vec![
+        calls("get_profile", json!({})),
+        calls("get_weather", json!({ "day": "2026-12-05" })),
+        says(json!({ "kind": "question", "text": "Bạn đi mấy người?" })),
+    ]);
+    let app = app_briefed(&model, 85).await;
+    let turn = turn(&app, ask("Thứ Bảy này đi đâu")).await;
+    assert_eq!(turn.reply["kind"], "question", "{}", turn.reply);
+    let sent = model.request(2);
+    let profile: Value = serde_json::from_str(tool_results(&sent, "call-get_profile")[0]).unwrap();
+    // Interests and visited places only: nothing that names the person.
+    assert_eq!(
+        profile,
+        json!({ "interests": ["history", "cafe"], "visitedPlaceIds": [] })
+    );
+    let weather: Value = serde_json::from_str(tool_results(&sent, "call-get_weather")[0]).unwrap();
+    assert_eq!(weather["rainyHours"], json!(["11:00"]));
+}
+
+#[tokio::test]
+async fn s4_5_an_outdoor_stop_in_the_rain_is_sent_back_for_repair() {
+    // The section 3 example has the outdoor p091 at 11:00–11:45, the wet hour.
+    let moved = json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] },
+        { "placeId": "p091", "start": "12:00", "end": "12:45", "items": [{ "itemId": "p091-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(example_answer()), says(moved)]);
+    let plan = scheduled(
+        &app_briefed(&model, 85).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["stops"][1]["start"], "12:00");
+    let Some(Message::User(feedback)) = model.request(1).last().cloned() else {
+        panic!("the repair round did not tell the model what was wrong");
+    };
+    assert!(feedback.contains("rain-outdoor"), "{feedback}");
+}
+
+#[tokio::test]
+async fn s4_5_rain_of_exactly_60_percent_is_allowed() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_briefed(&model, 60).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn s4_5_a_schedule_over_the_group_total_or_a_member_cap_is_a_draft() {
+    // The example costs 166.000 each, 664.000 for the four of them.
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(600_000);
+    request["memberCapsVnd"] = json!([400_000, 150_000]);
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let plan = scheduled(
+        &app_with(&model),
+        schedule_body(&request, &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], false);
+    let rules: Vec<&str> = plan["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["rule"].as_str())
+        .collect();
+    assert_eq!(rules, ["over-budget", "over-group-budget"]);
+    assert_eq!(plan["violations"][0]["limitVnd"], 150_000);
+    assert_eq!(plan["violations"][1]["amountVnd"], 664_000);
+    assert_eq!(plan["violations"][1]["limitVnd"], 600_000);
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 150_000);
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 600_000);
+}
+
+#[tokio::test]
+async fn s4_4_the_limits_are_those_of_the_contract() {
+    // Section 4.4, as the course brief fixes them: 12 tool calls, 2 repair rounds, 90 seconds.
+    let doc = contract();
+    let limits = &doc[doc.find("### 4.4").unwrap()..doc.find("### 4.5").unwrap()];
+    assert!(limits.contains(&format!(
+        "**{} lần gọi tool**",
+        atp_api::agent::run::MAX_TOOL_CALLS
+    )));
+    assert!(limits.contains(&format!(
+        "**{} giây**",
+        atp_api::agent::run::DEADLINE.as_secs()
+    )));
+    assert!(limits.contains(&format!("**{} vòng**", atp_api::agent::run::REPAIR_ROUNDS)));
+    assert_eq!(atp_api::agent::run::DEADLINE.as_secs(), 90);
+    // And the seven tools of its table are the ones the model is offered.
+    let mut offered: Vec<String> = atp_api::agent::tools::suggest_specs()
+        .into_iter()
+        .chain(atp_api::agent::tools::schedule_specs())
+        .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+        .collect();
+    offered.sort();
+    offered.dedup();
+    assert_eq!(offered.len(), 7);
+    for name in &offered {
+        assert!(
+            limits.contains(&format!("| `{name}`")),
+            "{name} is not in the table of 4.4"
+        );
+    }
+}

@@ -153,9 +153,35 @@ pub struct TripRequest {
     pub people: i64,
     pub budget_per_person_vnd: i64,
     pub interests: Vec<String>,
+    /// The group's total for the day; absent for one person or a group without a total.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_budget_vnd: Option<i64>,
+    /// The personal caps of the members who set one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub member_caps_vnd: Vec<i64>,
 }
 
 impl TripRequest {
+    /// Section 3: the per-person amount in force, the lowest of the budget and the caps. One
+    /// schedule costs every member the same, so the lowest cap decides.
+    pub fn per_person_limit(&self) -> i64 {
+        self.member_caps_vnd
+            .iter()
+            .copied()
+            .fold(self.budget_per_person_vnd, i64::min)
+            .max(0)
+    }
+
+    /// `per_person_limit` with the group total folded in (total / people, rounded down): the
+    /// one amount a saved itinerary keeps (docs/contract/itineraries.md section 3.2).
+    pub fn folded_limit(&self) -> i64 {
+        let limit = self.per_person_limit();
+        match self.group_budget_vnd {
+            Some(total) if self.people > 0 => limit.min(total.max(0) / self.people),
+            _ => limit,
+        }
+    }
+
     /// Minutes since midnight of `start` and `end`; the rules guarantee both parse.
     pub fn window(&self) -> (u32, u32) {
         (
@@ -257,6 +283,42 @@ pub fn parse_trip_request(value: Option<&Value>, prefix: &str) -> Result<TripReq
         }
     };
 
+    let amount = |v: &Value| v.as_i64().filter(|n| (0..=MAX_VND).contains(n));
+    let group_budget_vnd = match obj.get("groupBudgetVnd") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let n = amount(v);
+            if n.is_none() {
+                errors.push(field_error(
+                    &ptr("groupBudgetVnd"),
+                    "must be an integer from 0 to 9007199254740991",
+                ));
+            }
+            n
+        }
+    };
+    let mut member_caps_vnd = Vec::new();
+    match obj.get("memberCapsVnd") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list))
+            if i64::try_from(list.len()).is_ok_and(|n| n <= people.unwrap_or(PEOPLE_MAX)) =>
+        {
+            for (i, v) in list.iter().enumerate() {
+                match amount(v) {
+                    Some(n) => member_caps_vnd.push(n),
+                    None => errors.push(field_error(
+                        &format!("{prefix}/memberCapsVnd/{i}"),
+                        "must be an integer from 0 to 9007199254740991",
+                    )),
+                }
+            }
+        }
+        Some(_) => errors.push(field_error(
+            &ptr("memberCapsVnd"),
+            "must be an array of amounts, no longer than people",
+        )),
+    }
+
     match (day, start, end, people, budget, interests) {
         (Some(day), Some(start), Some(end), Some(people), Some(budget), Some(interests))
             if errors.is_empty() =>
@@ -268,6 +330,8 @@ pub fn parse_trip_request(value: Option<&Value>, prefix: &str) -> Result<TripReq
                 people,
                 budget_per_person_vnd: budget,
                 interests,
+                group_budget_vnd,
+                member_caps_vnd,
             })
         }
         _ => Err(errors),
@@ -821,7 +885,10 @@ pub struct CostView {
     pub per_person_vnd: i64,
     pub people: i64,
     pub total_vnd: i64,
+    /// The per-person amount in force (`TripRequest::per_person_limit`).
     pub budget_per_person_vnd: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_budget_vnd: Option<i64>,
 }
 
 /// Section 3 Violation. `placeId`, `amountVnd` and `limitVnd` are absent, never `null`,

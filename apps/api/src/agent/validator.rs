@@ -111,17 +111,52 @@ pub fn cost(stops: &[StopView], request: &TripRequest) -> CostView {
         per_person_vnd: per_person,
         people: request.people,
         total_vnd: clamp(per_person.saturating_mul(request.people.max(0))),
-        budget_per_person_vnd: clamp(request.budget_per_person_vnd),
+        budget_per_person_vnd: clamp(request.per_person_limit()),
+        group_budget_vnd: request.group_budget_vnd.map(clamp),
     }
 }
 
-/// Section 4.5. `allowed` is the request's `placeIds`. Stops come back in time order; places
-/// and items the data does not have are dropped and reported.
+/// Rain probability of each hour 00..23 of the trip day, for `rain-outdoor`. The caller hands
+/// it over only for a day inside the 7-day forecast (section 4.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rain {
+    pub by_hour: [u8; 24],
+}
+
+/// `rain-outdoor` fires above this probability.
+pub const RAIN_LIMIT_PERCENT: u8 = 60;
+
+impl Rain {
+    /// The first hour touched by `start`..`end` (minutes) with rain above the limit.
+    fn wet_hour(&self, start: u32, end: u32) -> Option<(u32, u8)> {
+        let last = end.saturating_sub(1).max(start) / 60;
+        (start / 60..=last)
+            .filter_map(|h| {
+                let p = *self.by_hour.get(usize::try_from(h).ok()?)?;
+                (p > RAIN_LIMIT_PERCENT).then_some((h, p))
+            })
+            .next()
+    }
+}
+
+/// Section 4.5 without a forecast: `rain-outdoor` does not run.
 pub fn check(
     request: &TripRequest,
     draft: &[DraftStop],
     allowed: &HashSet<String>,
     data: &PlaceData,
+) -> Checked {
+    check_with(request, draft, allowed, data, None)
+}
+
+/// Section 4.5. `allowed` is the request's `placeIds`. Stops come back in time order; places
+/// and items the data does not have are dropped and reported.
+pub fn check_with(
+    request: &TripRequest,
+    draft: &[DraftStop],
+    allowed: &HashSet<String>,
+    data: &PlaceData,
+    rain: Option<&Rain>,
 ) -> Checked {
     let (trip_start, trip_end) = request.window();
     let (today, yesterday) = request.weekday_keys().unwrap_or(("", ""));
@@ -244,6 +279,23 @@ pub fn check(
             }
         }
 
+        if place.indoor_outdoor == "outdoor"
+            && d.end > d.start
+            && let Some((hour, percent)) = rain.and_then(|r| r.wet_hour(d.start, d.end))
+        {
+            violations.push(violation(
+                "rain-outdoor",
+                format!(
+                    "{} ở ngoài trời, mà lúc {} khả năng mưa là {}% (trên {}%).",
+                    place.name,
+                    format_hhmm(hour * 60),
+                    percent,
+                    RAIN_LIMIT_PERCENT
+                ),
+                pid,
+            ));
+        }
+
         let cost_per_person_vnd = stop_cost(&items);
         stops.push(StopView {
             place_id: place.id.clone(),
@@ -262,14 +314,38 @@ pub fn check(
     if cost.per_person_vnd > cost.budget_per_person_vnd {
         violations.push(Violation {
             rule: "over-budget",
-            message: format!(
-                "Mỗi người chi {}, vượt mức {}.",
-                vnd(cost.per_person_vnd),
-                vnd(cost.budget_per_person_vnd)
-            ),
+            message: if cost.budget_per_person_vnd < request.budget_per_person_vnd {
+                format!(
+                    "Mỗi người chi {}, vượt mức trần thấp nhất trong nhóm là {}.",
+                    vnd(cost.per_person_vnd),
+                    vnd(cost.budget_per_person_vnd)
+                )
+            } else {
+                format!(
+                    "Mỗi người chi {}, vượt mức {}.",
+                    vnd(cost.per_person_vnd),
+                    vnd(cost.budget_per_person_vnd)
+                )
+            },
             place_id: None,
             amount_vnd: Some(cost.per_person_vnd),
             limit_vnd: Some(cost.budget_per_person_vnd),
+        });
+    }
+    if let Some(group) = cost.group_budget_vnd
+        && cost.total_vnd > group
+    {
+        violations.push(Violation {
+            rule: "over-group-budget",
+            message: format!(
+                "Cả nhóm {} người chi {}, vượt tổng của nhóm là {}.",
+                cost.people,
+                vnd(cost.total_vnd),
+                vnd(group)
+            ),
+            place_id: None,
+            amount_vnd: Some(cost.total_vnd),
+            limit_vnd: Some(group),
         });
     }
 
@@ -338,6 +414,8 @@ mod tests {
             people: 4,
             budget_per_person_vnd: budget,
             interests: vec![],
+            group_budget_vnd: None,
+            member_caps_vnd: vec![],
         }
     }
 
@@ -580,5 +658,162 @@ mod tests {
         }
         assert_eq!(vnd(520_000), "520.000đ");
         assert_eq!(vnd(1_234_567), "1.234.567đ");
+    }
+
+    // ---------- rain-outdoor and the group amounts (section 4.5) ----------
+
+    /// `data()` with p001 outdoors.
+    fn outdoor_data() -> PlaceData {
+        let mut data = data();
+        data.places.get_mut("p001").unwrap().indoor_outdoor = "outdoor".into();
+        data
+    }
+
+    /// Rain of `percent` in the hours given, dry otherwise.
+    fn rain(hours: &[usize], percent: u8) -> Rain {
+        let mut by_hour = [0u8; 24];
+        for h in hours {
+            by_hour[*h] = percent;
+        }
+        Rain { by_hour }
+    }
+
+    fn rules(
+        request: &TripRequest,
+        data: &PlaceData,
+        draft: &[DraftStop],
+        r: Option<&Rain>,
+    ) -> Vec<&'static str> {
+        check_with(request, draft, &all(), data, r).rule_codes()
+    }
+
+    #[test]
+    fn an_outdoor_stop_in_an_hour_above_60_percent_is_rain_outdoor() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        let wet = rain(&[14], 61);
+        let checked = check_with(&req, &draft, &all(), &outdoor_data(), Some(&wet));
+        assert_eq!(checked.rule_codes(), ["rain-outdoor"]);
+        assert_eq!(checked.violations[0].place_id.as_deref(), Some("p001"));
+        assert!(checked.violations[0].message.contains("14:00"));
+        // The stop stays in the schedule: the rule reports, it does not drop.
+        assert_eq!(checked.stops.len(), 1);
+    }
+
+    #[test]
+    fn exactly_60_percent_is_allowed() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        assert!(rules(&req, &outdoor_data(), &draft, Some(&rain(&[13, 14], 60))).is_empty());
+    }
+
+    #[test]
+    fn rain_outside_the_stop_or_on_an_indoor_stop_is_no_violation() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        // 15:00 is when the stop ends: that hour is not touched; 12:00 is before it starts.
+        assert!(rules(&req, &outdoor_data(), &draft, Some(&rain(&[12, 15], 90))).is_empty());
+        // The same wet hour, but the place is indoors.
+        assert!(rules(&req, &data(), &draft, Some(&rain(&[14], 90))).is_empty());
+    }
+
+    #[test]
+    fn a_stop_that_ends_inside_an_hour_touches_that_hour() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:01", &[])];
+        assert_eq!(
+            rules(&req, &outdoor_data(), &draft, Some(&rain(&[15], 90))),
+            ["rain-outdoor"]
+        );
+    }
+
+    #[test]
+    fn without_a_forecast_the_rain_rule_does_not_run() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        assert!(rules(&req, &outdoor_data(), &draft, None).is_empty());
+        assert!(
+            check(&req, &draft, &all(), &outdoor_data())
+                .violations
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rain_outdoor_comes_before_the_amounts() {
+        let req = request("08:00", "21:00", 10_000);
+        let draft = [stop("p001", "13:00", "15:00", &[("p001-m1", 1)])];
+        assert_eq!(
+            rules(&req, &outdoor_data(), &draft, Some(&rain(&[13], 80))),
+            ["rain-outdoor", "over-budget"]
+        );
+    }
+
+    #[test]
+    fn the_lowest_member_cap_is_the_per_person_limit() {
+        let mut req = request("08:00", "21:00", 500_000);
+        req.member_caps_vnd = vec![200_000, 50_000];
+        let draft = [stop("p001", "09:00", "10:00", &[("p001-m1", 1)])];
+        let checked = check(&req, &draft, &all(), &data());
+        assert_eq!(checked.rule_codes(), ["over-budget"]);
+        assert_eq!(checked.cost.budget_per_person_vnd, 50_000);
+        assert_eq!(checked.violations[0].amount_vnd, Some(60_000));
+        assert_eq!(checked.violations[0].limit_vnd, Some(50_000));
+        // A cap equal to the cost is allowed.
+        req.member_caps_vnd = vec![60_000];
+        assert!(check(&req, &draft, &all(), &data()).violations.is_empty());
+    }
+
+    #[test]
+    fn a_cap_above_the_budget_does_not_raise_the_limit() {
+        let mut req = request("08:00", "21:00", 50_000);
+        req.member_caps_vnd = vec![900_000];
+        let draft = [stop("p001", "09:00", "10:00", &[("p001-m1", 1)])];
+        let checked = check(&req, &draft, &all(), &data());
+        assert_eq!(checked.rule_codes(), ["over-budget"]);
+        assert_eq!(checked.cost.budget_per_person_vnd, 50_000);
+    }
+
+    #[test]
+    fn a_total_above_the_group_budget_is_over_group_budget() {
+        // 4 people at 60.000 each: 240.000 in all.
+        let mut req = request("08:00", "21:00", 500_000);
+        req.group_budget_vnd = Some(239_999);
+        let draft = [stop("p001", "09:00", "10:00", &[("p001-m1", 1)])];
+        let checked = check(&req, &draft, &all(), &data());
+        assert_eq!(checked.rule_codes(), ["over-group-budget"]);
+        assert_eq!(checked.cost.group_budget_vnd, Some(239_999));
+        assert_eq!(checked.violations[0].amount_vnd, Some(240_000));
+        assert_eq!(checked.violations[0].limit_vnd, Some(239_999));
+        // Equal is allowed, and without a group total the cost has no such member.
+        req.group_budget_vnd = Some(240_000);
+        assert!(check(&req, &draft, &all(), &data()).violations.is_empty());
+        req.group_budget_vnd = None;
+        assert_eq!(
+            check(&req, &draft, &all(), &data()).cost.group_budget_vnd,
+            None
+        );
+    }
+
+    #[test]
+    fn over_group_budget_is_the_last_violation() {
+        let mut req = request("08:00", "21:00", 10_000);
+        req.group_budget_vnd = Some(1);
+        let draft = [stop("p001", "09:00", "10:00", &[("p001-m1", 1)])];
+        assert_eq!(
+            check(&req, &draft, &all(), &data()).rule_codes(),
+            ["over-budget", "over-group-budget"]
+        );
+    }
+
+    #[test]
+    fn the_folded_limit_keeps_all_three_amounts() {
+        let mut req = request("08:00", "21:00", 500_000);
+        assert_eq!(req.folded_limit(), 500_000);
+        req.member_caps_vnd = vec![300_000];
+        assert_eq!(req.folded_limit(), 300_000);
+        // 4 people, 1.000.003 in all: 250.000 each, rounded down.
+        req.group_budget_vnd = Some(1_000_003);
+        assert_eq!(req.folded_limit(), 250_000);
     }
 }

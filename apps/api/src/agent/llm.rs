@@ -2,7 +2,7 @@
 //! an OpenAI-compatible gateway (`POST {base}/chat/completions` with `tools`), tests inject a
 //! scripted model with `AppState::with_model`. Contract: docs/contract/agent.md section 4.4.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use serde_json::{Value, json};
 
@@ -96,6 +96,59 @@ pub struct GatewayModel {
     api_key: String,
     model: String,
     send_timeout: bool,
+    /// `extra_content` of the tool calls this gateway answered, by call id. Gemini's
+    /// OpenAI-compat endpoint puts a `thought_signature` there and answers 400 to a later
+    /// request whose assistant tool call comes back without it; other gateways send none.
+    extras: Mutex<HashMap<String, Value>>,
+}
+
+/// `extras` is emptied past this many calls: a run makes at most 12, and a call whose
+/// signature is gone only fails the one run still using it.
+const EXTRAS_MAX: usize = 4096;
+
+/// The `extra_content` of each tool call in a chat completion, by call id.
+pub fn tool_call_extras(answer: &Value) -> Vec<(String, Value)> {
+    answer
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|c| c.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(Value::as_array)
+        .map(|calls| {
+            calls
+                .iter()
+                .filter_map(|c| {
+                    let id = c.get("id")?.as_str().filter(|s| !s.is_empty())?;
+                    let extra = c.get("extra_content").filter(|e| !e.is_null())?;
+                    Some((id.to_string(), extra.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Puts each remembered `extra_content` back on the assistant tool call with its id.
+pub fn restore_tool_call_extras(body: &mut Value, extras: &HashMap<String, Value>) {
+    if extras.is_empty() {
+        return;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for call in messages
+        .iter_mut()
+        .filter_map(|m| m.get_mut("tool_calls").and_then(Value::as_array_mut))
+        .flatten()
+    {
+        let extra = call
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| extras.get(id));
+        if let (Some(extra), Some(obj)) = (extra.cloned(), call.as_object_mut()) {
+            obj.insert("extra_content".into(), extra);
+        }
+    }
 }
 
 impl GatewayModel {
@@ -114,6 +167,7 @@ impl GatewayModel {
             api_key: config.api_key.clone(),
             model: config.model.clone(),
             send_timeout: config.send_timeout,
+            extras: Mutex::new(HashMap::new()),
         })
     }
 
@@ -144,7 +198,11 @@ impl GatewayModel {
         choice: ToolChoice,
         timeout: Duration,
     ) -> Result<Reply, ModelError> {
-        let body = self.body(messages, tools, choice, timeout);
+        let mut body = self.body(messages, tools, choice, timeout);
+        {
+            let extras = self.extras.lock().unwrap_or_else(|e| e.into_inner());
+            restore_tool_call_extras(&mut body, &extras);
+        }
         let bytes = serde_json::to_vec(&body)
             .map_err(|e| ModelError::BadResponse(format!("encoding the request: {e}")))?;
         let res = self
@@ -171,6 +229,14 @@ impl GatewayModel {
         let bytes = read_capped(res).await?;
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|e| ModelError::BadResponse(format!("gateway answer is not JSON: {e}")))?;
+        let new = tool_call_extras(&value);
+        if !new.is_empty() {
+            let mut extras = self.extras.lock().unwrap_or_else(|e| e.into_inner());
+            if extras.len().saturating_add(new.len()) > EXTRAS_MAX {
+                extras.clear();
+            }
+            extras.extend(new);
+        }
         parse_reply(&value)
     }
 }
@@ -400,5 +466,54 @@ mod tests {
             completion_tokens: 1,
         };
         assert_eq!(u.total(), u64::MAX);
+    }
+
+    /// Gemini's OpenAI-compat endpoint: the signature of a tool call must come back with it.
+    #[test]
+    fn a_tool_calls_extra_content_goes_back_with_the_same_call() {
+        let answer = json!({ "choices": [{ "message": { "tool_calls": [
+            { "id": "call_1", "type": "function",
+              "function": { "name": "get_menu", "arguments": "{}" },
+              "extra_content": { "google": { "thought_signature": "sig-1" } } },
+            { "id": "call_2", "type": "function",
+              "function": { "name": "get_menu", "arguments": "{}" } }
+        ]}}]});
+        let found = tool_call_extras(&answer);
+        assert_eq!(found.len(), 1);
+        let extras: HashMap<String, Value> = found.into_iter().collect();
+
+        let call = |id: &str| ToolCall {
+            id: id.into(),
+            name: "get_menu".into(),
+            arguments: "{}".into(),
+        };
+        let mut body = request_body(
+            "m",
+            &[
+                Message::User("hi".into()),
+                Message::Assistant {
+                    content: None,
+                    tool_calls: vec![call("call_1"), call("call_2")],
+                },
+            ],
+            &[],
+        );
+        restore_tool_call_extras(&mut body, &extras);
+        let calls = &body["messages"][1]["tool_calls"];
+        assert_eq!(
+            calls[0]["extra_content"]["google"]["thought_signature"],
+            "sig-1"
+        );
+        assert!(calls[1].get("extra_content").is_none());
+        assert_eq!(calls[0]["function"]["name"], "get_menu");
+    }
+
+    #[test]
+    fn an_answer_without_tool_calls_has_no_extras() {
+        assert!(
+            tool_call_extras(&json!({ "choices": [{ "message": { "content": "hi" } }] }))
+                .is_empty()
+        );
+        assert!(tool_call_extras(&json!({})).is_empty());
     }
 }
