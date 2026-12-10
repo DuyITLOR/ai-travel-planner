@@ -55,13 +55,15 @@
   --r-xl: 24px;
   --r-pill: 999px;
   --chat-col: 768px;
-  --sidebar-w: 256px;
+  --sidebar-w: 272px;
+  --sidebar-w-collapsed: 80px;
   --gutter: 32px;
 
   color-scheme: light;
   min-height: 100vh;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  transition: grid-template-columns 220ms var(--ease-out);
   background: var(--page-bg);
   color: var(--ink);
   line-height: 1.5;
@@ -145,6 +147,52 @@
   font-weight: 700;
 }
 
+/* Hàng đầu thanh bên: logo + tên bên trái, nút đóng/mở bên phải. */
+.sideHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  /* Lấn vào lề thanh bên để tên app và nút đóng/mở vừa một hàng. */
+  margin-inline: -4px;
+}
+
+.sideHead .brand {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.brandText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sideToggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--sidebar-ink);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.sideToggle:hover {
+  background: var(--sidebar-hover);
+}
+
+.sideToggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
 /* LogoMark tô ô vuông bằng currentColor, phần khoét lộ nền xanh phía sau. */
 .brandMark {
   flex: none;
@@ -190,6 +238,49 @@
 .sidebar .navLink:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+/* Thanh bên thu gọn (màn rộng): chỉ còn icon. Chữ ẩn bằng cách thu nhỏ chứ không `display: none`
+   để trình đọc màn hình vẫn đọc được tên mục. */
+@media (min-width: 901px) {
+  .shell[data-sidebar='collapsed'] {
+    grid-template-columns: var(--sidebar-w-collapsed) minmax(0, 1fr);
+  }
+
+  .shell[data-sidebar='collapsed'] .sidebar {
+    padding-inline: 12px;
+  }
+
+  .shell[data-sidebar='collapsed'] .sideHead {
+    margin-inline: 0;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .shell[data-sidebar='collapsed'] .sideHead .brand {
+    flex: none;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell[data-sidebar='collapsed'] .brandText,
+  .shell[data-sidebar='collapsed'] .navLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shell[data-sidebar='collapsed'] .navLink {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell[data-sidebar='collapsed'] .sideArt {
+    display: none;
+  }
 }
 
 /* ---------- Vùng nội dung ---------- */
@@ -1309,7 +1400,8 @@
     height: 20px;
   }
 
-  .sideArt {
+  .sideArt,
+  .sideToggle {
     display: none;
   }
 
@@ -1397,6 +1489,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .shell,
+  .sideToggle,
   .navLink,
   .primaryButton,
   .toggle,
