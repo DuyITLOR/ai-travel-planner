@@ -51,13 +51,19 @@ export type Trip = z.infer<typeof Trip>;
 export const TripList = z.object({ trips: z.array(Trip) }).passthrough();
 export type TripList = z.infer<typeof TripList>;
 
-/** Số tiền gõ trong form: chuỗi chữ số, đổi ra số nguyên VND. */
+/**
+ * Số tiền gõ trong form: chữ số liền (`20000000`) hoặc có dấu chấm phân cách hàng nghìn kiểu
+ * Việt Nam (`20.000.000`, như ô nhập hiện ra). Dấu chấm chỉ hợp lệ giữa các nhóm đúng 3 chữ số,
+ * nên `1.5` là lỗi chứ không thành 15. Không có phần lẻ: tiền là số nguyên VND.
+ */
+const AMOUNT_TEXT = /^(\d{1,3}(\.\d{3})+|\d{1,16})$/;
+
 const amountText = (message: string) =>
   z
     .string()
     .trim()
-    .regex(/^\d{1,16}$/, message)
-    .transform(Number)
+    .regex(AMOUNT_TEXT, message)
+    .transform((v) => Number(v.replaceAll('.', '')))
     .pipe(Vnd.refine(Number.isSafeInteger, message));
 
 /** Form tạo trip (body của `POST /trips` sau khi parse). */

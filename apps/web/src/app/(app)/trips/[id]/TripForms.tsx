@@ -4,6 +4,7 @@ import { TRIP_NAME_MAX } from '@atp/shared';
 import { useActionState, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { TripFormState } from '../actions';
+import { MoneyInput } from '../MoneyInput';
 import styles from '../trips.module.css';
 
 type Action = (prev: TripFormState, form: FormData) => Promise<TripFormState>;
@@ -46,15 +47,13 @@ export function CapForm({ action, capVnd }: { action: Action; capVnd: number | n
         <label htmlFor="my-cap" className={styles.label}>
           Mức chi tối đa của bạn (đồng)
         </label>
-        <input
+        <MoneyInput
           id="my-cap"
           name="capVnd"
-          className={styles.input}
-          inputMode="numeric"
           placeholder="Để trống: không giới hạn riêng"
           defaultValue={state.values?.capVnd ?? (capVnd === null ? '' : String(capVnd))}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? 'my-cap-error' : 'my-cap-hint'}
+          invalid={Boolean(error)}
+          describedBy={error ? 'my-cap-error' : 'my-cap-hint'}
         />
         {error ? (
           <p id="my-cap-error" className={styles.fieldError}>
@@ -111,14 +110,12 @@ export function TripSettingsForm({
         <label htmlFor="edit-budget" className={styles.label}>
           Tổng ngân sách cả nhóm (đồng)
         </label>
-        <input
+        <MoneyInput
           id="edit-budget"
           name="budgetVnd"
-          className={styles.input}
-          inputMode="numeric"
           defaultValue={state.values?.budgetVnd ?? String(budgetVnd)}
-          aria-invalid={fe.budgetVnd ? true : undefined}
-          aria-describedby={fe.budgetVnd ? 'edit-budget-error' : undefined}
+          invalid={Boolean(fe.budgetVnd)}
+          describedBy={fe.budgetVnd ? 'edit-budget-error' : undefined}
         />
         {fe.budgetVnd ? (
           <p id="edit-budget-error" className={styles.fieldError}>

@@ -4,6 +4,7 @@ import { TRIP_NAME_MAX } from '@atp/shared';
 import { useActionState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { type TripFormState, createTripAction } from './actions';
+import { MoneyInput } from './MoneyInput';
 import styles from './trips.module.css';
 
 function Submit() {
@@ -50,16 +51,13 @@ export function CreateTripForm() {
         <label htmlFor="trip-budget" className={styles.label}>
           Tổng ngân sách cả nhóm (đồng)
         </label>
-        <input
+        <MoneyInput
           id="trip-budget"
           name="budgetVnd"
-          className={styles.input}
-          inputMode="numeric"
-          placeholder="4000000"
+          placeholder="4.000.000"
           defaultValue={state.values?.budgetVnd ?? ''}
-          aria-invalid={fe.budgetVnd ? true : undefined}
-          aria-describedby={fe.budgetVnd ? 'trip-budget-error' : undefined}
-          required
+          invalid={Boolean(fe.budgetVnd)}
+          describedBy={fe.budgetVnd ? 'trip-budget-error' : undefined}
         />
         {fe.budgetVnd ? (
           <p id="trip-budget-error" className={styles.fieldError}>

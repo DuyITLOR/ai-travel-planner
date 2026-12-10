@@ -67,12 +67,24 @@ describe('NewTripInput (form tạo trip)', () => {
     });
   });
 
+  it('nhận số có dấu chấm phân cách hàng nghìn, như ô nhập hiện ra', () => {
+    for (const budgetVnd of ['20.000.000', '1.000', '999', '0']) {
+      expect(NewTripInput.parse({ name: 'Đi', budgetVnd }).budgetVnd).toBe(
+        Number(budgetVnd.replaceAll('.', '')),
+      );
+    }
+  });
+
   it('báo lỗi tiếng Việt cho tên rỗng, tên quá dài và ngân sách sai', () => {
     for (const [input, path] of [
       [{ name: '   ', budgetVnd: '1' }, 'name'],
       [{ name: 'x'.repeat(81), budgetVnd: '1' }, 'name'],
       [{ name: 'Đi', budgetVnd: '-1' }, 'budgetVnd'],
+      // Dấu chấm chỉ là phân cách hàng nghìn: nhóm nào cũng đúng 3 chữ số.
       [{ name: 'Đi', budgetVnd: '1.5' }, 'budgetVnd'],
+      [{ name: 'Đi', budgetVnd: '20.00.000' }, 'budgetVnd'],
+      [{ name: 'Đi', budgetVnd: '.000' }, 'budgetVnd'],
+      [{ name: 'Đi', budgetVnd: '1,5' }, 'budgetVnd'],
       [{ name: 'Đi', budgetVnd: '' }, 'budgetVnd'],
     ] as const) {
       const r = NewTripInput.safeParse(input);
@@ -87,6 +99,7 @@ describe('CapInput (form cap của mình)', () => {
   it('để trống là bỏ cap, số là cap', () => {
     expect(CapInput.parse({ capVnd: '  ' })).toEqual({ capVnd: null });
     expect(CapInput.parse({ capVnd: '800000' })).toEqual({ capVnd: 800000 });
+    expect(CapInput.parse({ capVnd: '800.000' })).toEqual({ capVnd: 800000 });
     expect(CapInput.safeParse({ capVnd: '-5' }).success).toBe(false);
     expect(CapInput.safeParse({ capVnd: '99999999999999999' }).success).toBe(false);
   });
