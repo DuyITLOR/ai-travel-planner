@@ -1,5 +1,6 @@
 mod agent;
 mod health;
+mod itineraries;
 mod plans;
 mod posts;
 mod travel_profile;
@@ -84,6 +85,24 @@ pub fn router() -> Router<AppState> {
         .route(
             "/agent/conversations/{id}",
             get(agent::conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Lịch trình đã lưu: docs/contract/itineraries.md.
+        .route(
+            "/itineraries/check",
+            post(itineraries::check).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/itineraries",
+            get(itineraries::list)
+                .post(itineraries::create)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, POST")),
+        )
+        .route(
+            "/itineraries/{id}",
+            get(itineraries::read)
+                .put(itineraries::replace)
+                .delete(itineraries::delete)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, PUT, DELETE")),
         )
         // Thời tiết: docs/contract/weather.md.
         .route(

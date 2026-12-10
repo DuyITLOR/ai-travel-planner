@@ -2,6 +2,7 @@ pub mod agent;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod itineraries;
 pub mod plans;
 pub mod posts;
 pub mod problem;
@@ -34,6 +35,7 @@ use crate::{
     auth::JwtVerifier,
     config::Config,
     db::Db,
+    itineraries::{pg::PgItineraryStore, store::ItineraryStore},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
@@ -52,6 +54,8 @@ pub struct AppState {
     pub plans: Arc<dyn PlanStore>,
     pub posts: Arc<dyn PostStore>,
     pub travel_profiles: Arc<dyn TravelProfileStore>,
+    /// Saved itineraries (docs/contract/itineraries.md).
+    pub itineraries: Arc<dyn ItineraryStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -59,9 +63,9 @@ pub struct AppState {
     pub conversations: Arc<dyn ConversationStore>,
     /// The agent's model; `None` until `LLM_GATEWAY_*` is configured (`503 agent-unavailable`).
     pub model: Option<Arc<dyn ChatModel>>,
-    /// Time one agent request may take: 90 s (contract section 4.4). Tests shorten it.
+    /// Time one agent request may take: 300 s (contract section 4.4). Tests shorten it.
     pub agent_deadline: Duration,
-    /// Time one background turn of `/agent/suggest` may take in all: 120 s (contract
+    /// Time one background turn of `/agent/suggest` may take in all: 330 s (contract
     /// section 4.1). Tests shorten it.
     pub agent_turn_timeout: Duration,
     /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
@@ -83,6 +87,7 @@ impl AppState {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
             travel_profiles: Arc::new(PgTravelProfileStore::new(db.clone())),
+            itineraries: Arc::new(PgItineraryStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
@@ -116,6 +121,11 @@ impl AppState {
         self
     }
 
+    pub fn with_itineraries(mut self, itineraries: Arc<dyn ItineraryStore>) -> Self {
+        self.itineraries = itineraries;
+        self
+    }
+
     pub fn with_auth(mut self, auth: JwtVerifier) -> Self {
         self.auth = auth;
         self
@@ -142,13 +152,13 @@ impl AppState {
         self
     }
 
-    /// Only for tests of the deadline; production keeps the contract's 90 s.
+    /// Only for tests of the deadline; production keeps the contract's 300 s.
     pub fn with_agent_deadline(mut self, deadline: Duration) -> Self {
         self.agent_deadline = deadline;
         self
     }
 
-    /// Only for tests of the turn limit; production keeps the contract's 120 s.
+    /// Only for tests of the turn limit; production keeps the contract's 330 s.
     pub fn with_agent_turn_timeout(mut self, timeout: Duration) -> Self {
         self.agent_turn_timeout = timeout;
         self

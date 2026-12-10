@@ -1,0 +1,770 @@
+//! Contract tests for `/itineraries`, following docs/contract/itineraries.md. Section numbers
+//! in the test names point at that file. Itineraries live in `InMemoryItineraryStore`, place
+//! data in `InMemoryPlaceStore` and tokens are checked against a fixed secret: these tests
+//! reach no network.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
+
+use atp_api::{
+    AppState,
+    agent::{
+        model::{MenuItem, Place, TravelTime},
+        store::InMemoryPlaceStore,
+    },
+    auth::{AUDIENCE, JwtVerifier},
+    build_app,
+    config::Config,
+    db::Db,
+    itineraries::store::InMemoryItineraryStore,
+    problem::{ProblemType, TYPE_BASE},
+};
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Method, Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+// ---------- fixture ----------
+
+const SECRET: &str = "itineraries-contract-test-secret-not-a-real-one";
+
+const LINH: Uuid = Uuid::from_u128(0x6f1c_2f9e_4f7b_4c8e_9a51_0f8a_2a3b_1c22);
+const MINH: Uuid = Uuid::from_u128(0x0b7e_1d2c_1111_4222_8333_9444_5555_6666);
+/// A valid token whose account has no `profiles` row.
+const NO_PROFILE: Uuid = Uuid::from_u128(0x99);
+const LINH_CHAT: Uuid = Uuid::from_u128(0xc0de_0000_0000_4000_8000_0000_0000_0001);
+const MINH_CHAT: Uuid = Uuid::from_u128(0xc0de_0000_0000_4000_8000_0000_0000_0002);
+
+/// Open 08:00–22:00 every day.
+fn place(id: &str, name: &str) -> Place {
+    let hours: HashMap<String, Vec<Vec<String>>> =
+        ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            .into_iter()
+            .map(|d| (d.to_string(), vec![vec!["08:00".into(), "22:00".into()]]))
+            .collect();
+    Place {
+        id: id.into(),
+        name: name.into(),
+        category: "cafe".into(),
+        district: "Quận 1".into(),
+        indoor_outdoor: "indoor".into(),
+        ticket_price_vnd: None,
+        price_level: 1,
+        typical_duration_min: 60,
+        opening_hours: hours,
+        interests: vec![],
+    }
+}
+
+fn item(place: &str, id: &str, name: &str, price: i64) -> MenuItem {
+    MenuItem {
+        item_id: id.into(),
+        place_id: place.into(),
+        name: name.into(),
+        kind: "drink".into(),
+        price_vnd: price,
+    }
+}
+
+/// Two places 20 minutes apart.
+fn places() -> InMemoryPlaceStore {
+    let travel = |a: &str, b: &str, minutes| TravelTime {
+        from_place_id: a.into(),
+        to_place_id: b.into(),
+        minutes,
+    };
+    InMemoryPlaceStore {
+        places: vec![place("p001", "Quán Một"), place("p002", "Quán Hai")],
+        menu: vec![
+            item("p001", "p001-a", "Cà phê sữa", 30_000),
+            item("p002", "p002-a", "Trà đào", 45_000),
+        ],
+        travel: vec![
+            travel("p001", "p001", 0),
+            travel("p002", "p002", 0),
+            travel("p001", "p002", 20),
+            travel("p002", "p001", 20),
+        ],
+        unavailable: false,
+    }
+}
+
+fn config() -> Config {
+    Config {
+        port: 0,
+        web_origins: vec!["http://localhost:3000".into()],
+        database_url: None,
+    }
+}
+
+fn app_with(store: Arc<InMemoryItineraryStore>) -> Router {
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(store)
+        .with_places(Arc::new(places()))
+        .with_auth(JwtVerifier::new(Some(SECRET)));
+    build_app(&config(), state)
+}
+
+fn store() -> Arc<InMemoryItineraryStore> {
+    let store = InMemoryItineraryStore::default();
+    store.insert_account(LINH);
+    store.insert_account(MINH);
+    store.insert_conversation(LINH, LINH_CHAT);
+    store.insert_conversation(MINH, MINH_CHAT);
+    Arc::new(store)
+}
+
+fn app() -> Router {
+    app_with(store())
+}
+
+fn token_expiring(user: Uuid, exp_offset: i64) -> String {
+    let exp = chrono::Utc::now().timestamp() + exp_offset;
+    encode(
+        &Header::default(),
+        &json!({ "sub": user, "aud": AUDIENCE, "exp": exp, "role": "authenticated" }),
+        &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn token(user: Uuid) -> String {
+    token_expiring(user, 3600)
+}
+
+fn request() -> Value {
+    // 2026-12-12 is a Saturday.
+    json!({ "day": "2026-12-12", "start": "08:00", "end": "21:00", "people": 2,
+            "budgetPerPersonVnd": 500000, "interests": ["cafe"] })
+}
+
+/// A valid ItineraryInput (section 3.2): two stops, 30 minutes between them for 20 of travel.
+fn example() -> Value {
+    json!({
+        "title": "  Thứ Bảy cà phê  ",
+        "source": "manual",
+        "origin": "227 Nguyễn Văn Cừ, Quận 5",
+        "request": request(),
+        "stops": [
+            { "placeId": "p002", "start": "10:30", "end": "11:30",
+              "items": [{ "itemId": "p002-a", "quantity": 1 }], "note": "Ngồi tầng 2" },
+            { "placeId": "p001", "start": "09:00", "end": "10:00",
+              "items": [{ "itemId": "p001-a", "quantity": 2 }] },
+        ],
+    })
+}
+
+/// As `example`, but the second stop starts 5 minutes after the first ends: `travel-too-long`.
+fn rushed() -> Value {
+    let mut body = example();
+    body["stops"][0]["start"] = json!("10:05");
+    body
+}
+
+// ---------- request helper ----------
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    json: Value,
+}
+
+async fn send_raw(app: &Router, req: Request<Body>) -> Res {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let (parts, body) = res.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    Res {
+        status: parts.status,
+        headers: parts.headers,
+        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+async fn send(app: &Router, method: Method, path: &str, user: Uuid, body: Option<Value>) -> Res {
+    let mut b = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {}", token(user)));
+    let body = match body {
+        Some(v) => {
+            b = b.header("content-type", "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    send_raw(app, b.body(body).unwrap()).await
+}
+
+async fn create(app: &Router, user: Uuid, body: Value) -> Res {
+    send(app, Method::POST, "/itineraries", user, Some(body)).await
+}
+
+/// Creates `example()` for `user` and returns its id.
+async fn saved(app: &Router, user: Uuid) -> String {
+    let res = create(app, user, example()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    res.json["id"].as_str().unwrap().to_string()
+}
+
+// ---------- section 2: problems ----------
+
+#[derive(Debug, Clone)]
+struct Row {
+    slug: String,
+    status: u16,
+    title: String,
+    extra: Option<String>,
+}
+
+/// The problem table of section 2, read from the contract file itself.
+fn contract_table() -> &'static Vec<Row> {
+    static TABLE: OnceLock<Vec<Row>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/contract/itineraries.md"
+        );
+        let doc = std::fs::read_to_string(path).expect("docs/contract/itineraries.md exists");
+        doc.lines()
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+                // | `slug` | 400 | Title | When | Extra |
+                let slug = cells.get(1)?.strip_prefix('`')?.strip_suffix('`')?;
+                let status: u16 = cells.get(2)?.parse().ok()?;
+                let extra = cells
+                    .get(5)
+                    .and_then(|c| c.strip_prefix('`'))
+                    .and_then(|c| c.split('`').next())
+                    .map(str::to_string);
+                Some(Row {
+                    slug: slug.to_string(),
+                    status,
+                    title: cells.get(3)?.to_string(),
+                    extra,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Status and title come from the **contract**, not from `ProblemType`.
+fn assert_problem(res: &Res, kind: ProblemType) {
+    let slug = kind.slug();
+    let row = contract_table()
+        .iter()
+        .find(|r| r.slug == slug)
+        .unwrap_or_else(|| panic!("`{slug}` is not in the contract's problem table"));
+    assert_eq!(
+        res.status.as_u16(),
+        row.status,
+        "status for {slug}: {}",
+        res.json
+    );
+    assert_eq!(res.headers["content-type"], "application/problem+json");
+    assert_eq!(res.json["type"], format!("{TYPE_BASE}{slug}"));
+    assert_eq!(res.json["title"], row.title.as_str());
+    assert_eq!(res.json["status"], row.status);
+    assert!(!res.json["detail"].as_str().expect("detail").is_empty());
+    let mut allowed = vec!["type", "title", "status", "detail"];
+    if let Some(extra) = &row.extra {
+        allowed.push(extra.as_str());
+        assert!(res.json.get(extra).is_some(), "{slug} must carry `{extra}`");
+    }
+    for k in res.json.as_object().unwrap().keys() {
+        assert!(allowed.contains(&k.as_str()), "{slug} must not carry `{k}`");
+    }
+}
+
+fn pointers(res: &Res) -> Vec<String> {
+    res.json["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["pointer"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn rules(body: &Value) -> Vec<String> {
+    body["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["rule"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn s2_problem_table_matches_the_code() {
+    let mut in_doc: Vec<(String, u16, String)> = contract_table()
+        .iter()
+        .map(|r| (r.slug.clone(), r.status, r.title.clone()))
+        .collect();
+    let mut in_code: Vec<(String, u16, String)> = ProblemType::ITINERARIES
+        .iter()
+        .map(|k| (k.slug().into(), k.status().as_u16(), k.title().into()))
+        .collect();
+    in_doc.sort();
+    in_code.sort();
+    assert_eq!(
+        in_doc, in_code,
+        "section 2 of the contract and problem.rs disagree"
+    );
+}
+
+#[tokio::test]
+async fn s2_every_endpoint_needs_a_valid_token() {
+    let store = store();
+    let app = app_with(store.clone());
+    let id = saved(&app, LINH).await;
+    let one = format!("/itineraries/{id}");
+    let calls = [
+        (Method::POST, "/itineraries/check"),
+        (Method::POST, "/itineraries"),
+        (Method::GET, "/itineraries"),
+        (Method::GET, one.as_str()),
+        (Method::PUT, one.as_str()),
+        (Method::DELETE, one.as_str()),
+    ];
+    let tokens = [
+        None,
+        Some(token_expiring(LINH, -10)),
+        Some("not-a-jwt".to_string()),
+    ];
+    for (method, path) in calls {
+        for token in &tokens {
+            let mut b = Request::builder()
+                .method(&method)
+                .uri(path)
+                .header("content-type", "application/json");
+            if let Some(t) = token {
+                b = b.header("authorization", format!("Bearer {t}"));
+            }
+            let res = send_raw(&app, b.body(Body::from(example().to_string())).unwrap()).await;
+            assert_problem(&res, ProblemType::Unauthenticated);
+            assert_eq!(res.headers["www-authenticate"], "Bearer");
+        }
+    }
+    // Nothing was added or removed by the refused requests.
+    assert_eq!(store.len(), 1);
+}
+
+#[tokio::test]
+async fn s2_405_names_the_allowed_methods() {
+    let app = app();
+    let id = saved(&app, LINH).await;
+    let one = format!("/itineraries/{id}");
+    for (method, path, allow) in [
+        (Method::GET, "/itineraries/check", "POST"),
+        (Method::DELETE, "/itineraries", "GET, HEAD, POST"),
+        (Method::POST, one.as_str(), "GET, HEAD, PUT, DELETE"),
+    ] {
+        let res = send(&app, method, path, LINH, None).await;
+        assert_problem(&res, ProblemType::MethodNotAllowed);
+        assert_eq!(res.headers["allow"], allow);
+    }
+}
+
+#[tokio::test]
+async fn s2_body_checks_run_in_order_content_type_size_json_fields() {
+    let app = app();
+    let post = |content_type: Option<&str>, body: String| {
+        let mut b = Request::post("/itineraries")
+            .header("authorization", format!("Bearer {}", token(LINH)));
+        if let Some(ct) = content_type {
+            b = b.header("content-type", ct);
+        }
+        b.body(Body::from(body)).unwrap()
+    };
+    // 3. Content-Type comes before the size and the JSON.
+    let res = send_raw(&app, post(None, "x".repeat(20_000))).await;
+    assert_problem(&res, ProblemType::UnsupportedMediaType);
+    let res = send_raw(&app, post(Some("text/plain"), "{".into())).await;
+    assert_problem(&res, ProblemType::UnsupportedMediaType);
+    // 4. Size comes before the JSON.
+    let res = send_raw(&app, post(Some("application/json"), "x".repeat(20_000))).await;
+    assert_problem(&res, ProblemType::BodyTooLarge);
+    // 5. JSON comes before the fields.
+    let res = send_raw(&app, post(Some("application/json"), "{".into())).await;
+    assert_problem(&res, ProblemType::InvalidJson);
+    let res = send_raw(
+        &app,
+        post(Some("Application/JSON; charset=utf-8"), "[]".into()),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), [""]);
+}
+
+// ---------- section 3.2: the input ----------
+
+#[tokio::test]
+async fn s3_2_every_broken_field_is_reported_with_its_pointer() {
+    let store = store();
+    let app = app_with(store.clone());
+    let body = json!({
+        "title": "   ",
+        "source": "imported",
+        "conversationId": "not-a-uuid",
+        "origin": "x".repeat(121),
+        "request": { "day": "2026-02-31", "start": "08:00", "end": "07:00", "people": 0,
+                     "budgetPerPersonVnd": 1.5 },
+        "stops": [
+            { "placeId": "q001", "start": "9h", "end": "10:00", "note": "n".repeat(201) },
+            { "placeId": "p001", "start": "12:00", "end": "11:00",
+              "items": [{ "itemId": "", "quantity": 21 }] },
+        ],
+    });
+    let res = create(&app, LINH, body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(
+        pointers(&res),
+        [
+            "/title",
+            "/source",
+            "/conversationId",
+            "/origin",
+            "/request/day",
+            "/request/end",
+            "/request/people",
+            "/request/budgetPerPersonVnd",
+            "/stops/0/placeId",
+            "/stops/0/start",
+            "/stops/0/note",
+            "/stops/1/end",
+            "/stops/1/items/0/itemId",
+            "/stops/1/items/0/quantity",
+        ]
+    );
+    assert!(store.is_empty());
+}
+
+#[tokio::test]
+async fn s3_2_a_save_needs_one_to_twelve_stops_but_a_check_takes_none() {
+    let app = app();
+    let mut body = example();
+    body["stops"] = json!([]);
+    let res = create(&app, LINH, body.clone()).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/stops"]);
+
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["stops"], json!([]));
+    assert_eq!(res.json["complete"], true);
+
+    let stop = json!({ "placeId": "p001", "start": "09:00", "end": "09:05" });
+    let mut body = example();
+    body["stops"] = Value::Array(vec![stop; 13]);
+    let res = create(&app, LINH, body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/stops"]);
+}
+
+// ---------- section 4.1: check ----------
+
+#[tokio::test]
+async fn s4_1_check_fills_names_prices_and_travel_and_saves_nothing() {
+    let store = store();
+    let app = app_with(store.clone());
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(example()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.headers["content-type"], "application/json");
+    // Stops come back in time order, whatever order they were sent in.
+    let stops = res.json["stops"].as_array().unwrap();
+    assert_eq!(stops[0]["placeId"], "p001");
+    assert_eq!(stops[0]["name"], "Quán Một");
+    assert_eq!(stops[0]["travelMinutesFromPrevious"], Value::Null);
+    assert_eq!(stops[0]["items"][0]["unitPriceVnd"], 30_000);
+    assert_eq!(stops[0]["costPerPersonVnd"], 60_000);
+    assert_eq!(stops[1]["placeId"], "p002");
+    assert_eq!(stops[1]["travelMinutesFromPrevious"], 20);
+    assert_eq!(
+        res.json["cost"],
+        json!({ "perPersonVnd": 105000, "people": 2, "totalVnd": 210000,
+                "budgetPerPersonVnd": 500000 })
+    );
+    assert_eq!(res.json["violations"], json!([]));
+    assert_eq!(res.json["complete"], true);
+    assert!(store.is_empty());
+}
+
+#[tokio::test]
+async fn s4_1_violations_are_part_of_the_200() {
+    let app = app();
+    let mut body = rushed();
+    // The unknown item is dropped, so only the 45 000 of the other stop count against the cap.
+    body["request"]["budgetPerPersonVnd"] = json!(40_000);
+    body["stops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "placeId": "p999", "start": "13:00", "end": "14:00" }));
+    body["stops"][1]["items"] = json!([{ "itemId": "p002-a", "quantity": 1 }]);
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let mut found = rules(&res.json);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "over-budget",
+            "travel-too-long",
+            "unknown-item",
+            "unknown-place"
+        ]
+    );
+    assert_eq!(res.json["complete"], false);
+}
+
+// ---------- section 4.2: create ----------
+
+#[tokio::test]
+async fn s4_2_create_answers_201_with_the_saved_itinerary() {
+    let app = app();
+    let mut body = example();
+    body["conversationId"] = json!(LINH_CHAT);
+    body["source"] = json!("agent");
+    // Amounts a client sends are ignored: the server computes them.
+    body["cost"] = json!({ "perPersonVnd": 1 });
+    let res = create(&app, LINH, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    let id = res.json["id"].as_str().unwrap();
+    assert_eq!(res.headers["location"], format!("/itineraries/{id}"));
+    assert_eq!(res.json["title"], "Thứ Bảy cà phê");
+    assert_eq!(res.json["source"], "agent");
+    assert_eq!(res.json["conversationId"], json!(LINH_CHAT));
+    assert_eq!(res.json["origin"], "227 Nguyễn Văn Cừ, Quận 5");
+    assert_eq!(res.json["request"], request());
+    let stops = res.json["stops"].as_array().unwrap();
+    assert_eq!(stops.len(), 2);
+    assert_eq!(stops[0]["placeId"], "p001");
+    assert_eq!(stops[0]["note"], Value::Null);
+    assert_eq!(stops[1]["note"], "Ngồi tầng 2");
+    assert_eq!(res.json["cost"]["perPersonVnd"], 105_000);
+    assert_eq!(res.json["violations"], json!([]));
+    assert_eq!(res.json["complete"], true);
+    assert_eq!(res.json["createdAt"], res.json["updatedAt"]);
+
+    // 4.4 reads back the same itinerary.
+    let read = send(&app, Method::GET, &format!("/itineraries/{id}"), LINH, None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.json, res.json);
+}
+
+#[tokio::test]
+async fn s4_2_source_defaults_to_manual_and_a_foreign_conversation_is_not_kept() {
+    let app = app();
+    let mut body = example();
+    body.as_object_mut().unwrap().remove("source");
+    body["conversationId"] = json!(MINH_CHAT);
+    body["origin"] = json!("   ");
+    let res = create(&app, LINH, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["source"], "manual");
+    assert_eq!(res.json["conversationId"], Value::Null);
+    assert_eq!(res.json["origin"], Value::Null);
+}
+
+#[tokio::test]
+async fn s4_2_an_itinerary_with_a_violation_is_422_and_is_not_saved() {
+    let store = store();
+    let app = app_with(store.clone());
+    let res = create(&app, LINH, rushed()).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert_eq!(rules(&res.json), ["travel-too-long"]);
+    assert_eq!(res.json["violations"][0]["placeId"], "p002");
+    assert!(store.is_empty());
+}
+
+#[tokio::test]
+async fn s4_2_fields_are_checked_before_the_rules() {
+    let app = app();
+    let mut body = rushed();
+    body["title"] = json!("");
+    let res = create(&app, LINH, body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/title"]);
+}
+
+#[tokio::test]
+async fn s4_2_an_account_without_a_profile_is_404_after_the_rules() {
+    let store = store();
+    let app = app_with(store.clone());
+    // The rules run first: a broken itinerary is 422 even for this account.
+    let res = create(&app, NO_PROFILE, rushed()).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    let res = create(&app, NO_PROFILE, example()).await;
+    assert_problem(&res, ProblemType::ProfileNotFound);
+    assert!(store.is_empty());
+}
+
+// ---------- sections 4.3 and 4.4: read ----------
+
+#[tokio::test]
+async fn s4_3_lists_only_the_callers_itineraries_last_saved_first() {
+    let app = app();
+    let first = saved(&app, LINH).await;
+    let second = saved(&app, LINH).await;
+    saved(&app, MINH).await;
+    let res = send(&app, Method::GET, "/itineraries", LINH, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let list = res.json["itineraries"].as_array().unwrap();
+    let ids: Vec<&str> = list.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [second.as_str(), first.as_str()]);
+    let mut summary = list[0].clone();
+    assert!(summary["updatedAt"].as_str().unwrap().ends_with('Z'));
+    summary.as_object_mut().unwrap().remove("updatedAt");
+    assert_eq!(
+        summary,
+        json!({ "id": second, "title": "Thứ Bảy cà phê", "source": "manual",
+                "day": "2026-12-12", "start": "08:00", "end": "21:00", "people": 2,
+                "stopCount": 2 })
+    );
+}
+
+#[tokio::test]
+async fn s4_4_someone_elses_itinerary_a_missing_one_and_a_malformed_id_are_the_same_404() {
+    let app = app();
+    let id = saved(&app, LINH).await;
+    let braces = format!("/itineraries/{{{id}}}");
+    let simple = format!("/itineraries/{}", id.replace('-', ""));
+    let missing = format!("/itineraries/{}", Uuid::from_u128(7));
+    let mut bodies = Vec::new();
+    for (user, path) in [
+        (MINH, format!("/itineraries/{id}")),
+        (LINH, missing),
+        (LINH, "/itineraries/abc".to_string()),
+        (LINH, simple),
+        (LINH, braces.replace('{', "%7B").replace('}', "%7D")),
+    ] {
+        let res = send(&app, Method::GET, &path, user, None).await;
+        assert_problem(&res, ProblemType::ItineraryNotFound);
+        bodies.push(res.json);
+    }
+    assert!(bodies.windows(2).all(|w| w[0] == w[1]));
+}
+
+// ---------- section 4.5: replace ----------
+
+#[tokio::test]
+async fn s4_5_put_replaces_the_whole_itinerary_and_keeps_created_at() {
+    let app = app();
+    let id = saved(&app, LINH).await;
+    let path = format!("/itineraries/{id}");
+    let before = send(&app, Method::GET, &path, LINH, None).await.json;
+
+    let body = json!({
+        "title": "Chỉ một quán",
+        "request": request(),
+        "stops": [{ "placeId": "p002", "start": "14:00", "end": "15:00" }],
+    });
+    let res = send(&app, Method::PUT, &path, LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["id"], id.as_str());
+    assert_eq!(res.json["title"], "Chỉ một quán");
+    assert_eq!(res.json["origin"], Value::Null);
+    assert_eq!(res.json["stops"].as_array().unwrap().len(), 1);
+    assert_eq!(res.json["cost"]["perPersonVnd"], 0);
+    assert_eq!(res.json["createdAt"], before["createdAt"]);
+    assert_ne!(res.json["updatedAt"], before["updatedAt"]);
+
+    let after = send(&app, Method::GET, &path, LINH, None).await.json;
+    assert_eq!(after, res.json);
+}
+
+#[tokio::test]
+async fn s4_5_a_rejected_put_leaves_the_saved_itinerary_as_it_was() {
+    let app = app();
+    let id = saved(&app, LINH).await;
+    let path = format!("/itineraries/{id}");
+    let before = send(&app, Method::GET, &path, LINH, None).await.json;
+    let res = send(&app, Method::PUT, &path, LINH, Some(rushed())).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    let after = send(&app, Method::GET, &path, LINH, None).await.json;
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn s4_5_existence_is_checked_after_the_fields_and_before_the_rules() {
+    let app = app();
+    let id = saved(&app, LINH).await;
+    let path = format!("/itineraries/{id}");
+    // 6 before 7: a broken body is `validation` even on someone else's itinerary.
+    let res = send(&app, Method::PUT, &path, MINH, Some(json!({}))).await;
+    assert_problem(&res, ProblemType::Validation);
+    // 7 before 8: someone else's itinerary is 404 even when the body breaks a rule.
+    let res = send(&app, Method::PUT, &path, MINH, Some(rushed())).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+    // 2 before 3: a malformed id is 404 whatever the body is.
+    let req = Request::put("/itineraries/abc")
+        .header("authorization", format!("Bearer {}", token(LINH)))
+        .body(Body::from("{"))
+        .unwrap();
+    assert_problem(&send_raw(&app, req).await, ProblemType::ItineraryNotFound);
+    // Nothing changed for the owner.
+    let read = send(&app, Method::GET, &path, LINH, None).await;
+    assert_eq!(read.json["title"], "Thứ Bảy cà phê");
+}
+
+// ---------- section 4.6: delete ----------
+
+#[tokio::test]
+async fn s4_6_delete_is_204_then_the_id_is_404_and_only_the_owner_may() {
+    let store = store();
+    let app = app_with(store.clone());
+    let id = saved(&app, LINH).await;
+    let path = format!("/itineraries/{id}");
+
+    let res = send(&app, Method::DELETE, &path, MINH, None).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+    assert_eq!(store.len(), 1);
+
+    let res = send(&app, Method::DELETE, &path, LINH, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    assert_eq!(res.json, Value::Null);
+    assert!(store.is_empty());
+
+    for method in [Method::GET, Method::DELETE] {
+        let res = send(&app, method, &path, LINH, None).await;
+        assert_problem(&res, ProblemType::ItineraryNotFound);
+    }
+}
+
+// ---------- section 2: the database ----------
+
+#[tokio::test]
+async fn s2_503_when_place_data_cannot_be_read() {
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(store())
+        .with_places(Arc::new(InMemoryPlaceStore {
+            unavailable: true,
+            ..places()
+        }))
+        .with_auth(JwtVerifier::new(Some(SECRET)));
+    let app = build_app(&config(), state);
+    let res = create(&app, LINH, example()).await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+}
+
+#[tokio::test]
+async fn s2_503_when_no_database_is_configured() {
+    // The default stores are the Postgres ones, and `Db::disabled()` has no pool.
+    let state = AppState::new(Db::disabled()).with_auth(JwtVerifier::new(Some(SECRET)));
+    let app = build_app(&config(), state);
+    let res = send(&app, Method::GET, "/itineraries", LINH, None).await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+}

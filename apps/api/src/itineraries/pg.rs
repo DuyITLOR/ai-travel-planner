@@ -1,0 +1,495 @@
+//! Saved itineraries in Supabase Postgres.
+//!
+//! Every call runs in one transaction acting as the caller (`db::begin_as`), so the RLS
+//! policies and column grants of `supabase/migrations/*_create_itineraries.sql` still decide
+//! what a user may read and write. An itinerary and its stops are written in that one
+//! transaction: a reader never sees one without the other.
+
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use super::{
+    model::{Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
+    store::{ItineraryStore, StoreError, StoreFuture, StoreResult},
+};
+use crate::{
+    agent::{
+        model::{TripRequest, format_hhmm, parse_hhmm},
+        validator::DraftItem,
+    },
+    db::{Db, begin_as},
+};
+
+pub struct PgItineraryStore {
+    db: Db,
+}
+
+impl PgItineraryStore {
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+}
+
+/// Connection trouble is 503; anything else is a bug or a refusal we did not foresee.
+fn db_error(err: sqlx::Error) -> StoreError {
+    match err {
+        sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::Io(_)
+        | sqlx::Error::Tls(_) => {
+            tracing::error!(%err, "database unreachable");
+            StoreError::Unavailable
+        }
+        other => StoreError::Internal(other.to_string()),
+    }
+}
+
+/// A failed write of the `itineraries` row. Its only foreign key the caller can break is
+/// `user_id` → `profiles`: `conversation_id` is looked up by the statement itself.
+fn write_error(err: sqlx::Error) -> StoreError {
+    let state = err.as_database_error().and_then(|d| d.code());
+    match state.as_deref() {
+        Some("23503") => StoreError::ProfileNotFound,
+        Some("23514") => StoreError::Rejected,
+        _ => db_error(err),
+    }
+}
+
+/// A failed write of the stops: an unknown place (foreign key) or a value a check refuses.
+/// The validator ran first, so this only happens when place data changed in between.
+fn stop_error(err: sqlx::Error) -> StoreError {
+    let state = err.as_database_error().and_then(|d| d.code());
+    match state.as_deref() {
+        Some("23503" | "23514") => StoreError::Rejected,
+        _ => db_error(err),
+    }
+}
+
+// Every statement is a fixed literal; values reach it only through `.bind()`. sqlx is built
+// without its uuid, chrono and json features, so those travel as text and are cast in SQL.
+
+macro_rules! ts {
+    ($col:literal) => {
+        concat!(
+            "to_char(",
+            $col,
+            r#" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#
+        )
+    };
+}
+
+/// `$1` user, `$2` title, `$3` day, `$4` start, `$5` end, `$6` people, `$7` budget,
+/// `$8` interests, `$9` origin, `$10` source, `$11` conversation. A conversation that is not
+/// the caller's is stored as null (contract section 3.2).
+const INSERT_SQL: &str = concat!(
+    "insert into public.itineraries
+       (user_id, title, day, start_time, end_time, people, budget_per_person_vnd, interests,
+        origin, source, conversation_id)
+     values ($1::uuid, $2, $3::date, $4, $5, $6, $7, $8, $9, $10,
+        (select c.id from public.agent_conversations c
+          where c.id = $11::uuid and c.user_id = $1::uuid))
+     returning id::text, ",
+    ts!("created_at"),
+    ", ",
+    ts!("updated_at"),
+    ", conversation_id::text"
+);
+
+/// As `INSERT_SQL`, plus `$12` the itinerary id.
+const UPDATE_SQL: &str = concat!(
+    "update public.itineraries
+        set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
+            budget_per_person_vnd = $7, interests = $8, origin = $9, source = $10,
+            conversation_id = (select c.id from public.agent_conversations c
+                                where c.id = $11::uuid and c.user_id = $1::uuid)
+      where id = $12::uuid and user_id = $1::uuid
+     returning id::text, ",
+    ts!("created_at"),
+    ", ",
+    ts!("updated_at"),
+    ", conversation_id::text"
+);
+
+/// `$1` the itinerary id.
+const DELETE_STOPS_SQL: &str = "delete from public.itinerary_stops where itinerary_id = $1::uuid";
+
+/// `$1` the itinerary id, then one array per column: all stops in a single statement.
+const INSERT_STOPS_SQL: &str = "insert into public.itinerary_stops
+       (itinerary_id, position, place_id, start_time, end_time, items, note)
+     select $1::uuid, t.position, t.place_id, t.start_time, t.end_time, t.items::jsonb, t.note
+       from unnest($2::smallint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+         as t(position, place_id, start_time, end_time, items, note)";
+
+/// `$1` the itinerary id, `$2` the caller.
+const GET_SQL: &str = concat!(
+    "select i.id::text, i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
+            i.people::bigint, i.budget_per_person_vnd, i.interests, i.origin, i.source,
+            i.conversation_id::text, ",
+    ts!("i.created_at"),
+    ", ",
+    ts!("i.updated_at"),
+    ",
+            coalesce((select jsonb_agg(jsonb_build_object(
+                        'placeId', s.place_id, 'start', s.start_time, 'end', s.end_time,
+                        'items', s.items, 'note', s.note) order by s.position)
+                        from public.itinerary_stops s where s.itinerary_id = i.id),
+                     '[]'::jsonb)::text
+       from public.itineraries i
+      where i.id = $1::uuid and i.user_id = $2::uuid"
+);
+
+/// `$1` the caller, `$2` the limit.
+const LIST_SQL: &str = concat!(
+    "select i.id::text, i.title, i.source, to_char(i.day, 'YYYY-MM-DD'), i.start_time,
+            i.end_time, i.people::bigint,
+            (select count(*) from public.itinerary_stops s where s.itinerary_id = i.id),
+            ",
+    ts!("i.updated_at"),
+    "
+       from public.itineraries i
+      where i.user_id = $1::uuid
+      order by i.updated_at desc, i.id
+      limit $2"
+);
+
+/// `$1` the itinerary id, `$2` the caller.
+const DELETE_SQL: &str =
+    "delete from public.itineraries where id = $1::uuid and user_id = $2::uuid";
+
+/// Id, `created_at`, `updated_at`, and the conversation that was kept.
+type WrittenRow = (String, String, String, Option<String>);
+type GetRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    Vec<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+);
+type ListRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    String,
+);
+
+fn internal(what: &str) -> StoreError {
+    StoreError::Internal(format!("stored itinerary has an unreadable {what}"))
+}
+
+fn parse_time(text: &str, what: &str) -> StoreResult<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .map(|t| t.to_utc())
+        .map_err(|e| StoreError::Internal(format!("decoding {what}: {e}")))
+}
+
+fn parse_uuid(text: &str, what: &str) -> StoreResult<Uuid> {
+    Uuid::parse_str(text).map_err(|_| internal(what))
+}
+
+fn items_json(items: &[DraftItem]) -> String {
+    Value::Array(
+        items
+            .iter()
+            .map(|i| json!({ "itemId": i.item_id, "quantity": i.quantity }))
+            .collect(),
+    )
+    .to_string()
+}
+
+/// The stops as `GET_SQL` aggregates them.
+fn stops_from_json(text: &str) -> StoreResult<Vec<StoredStop>> {
+    let value: Value = serde_json::from_str(text).map_err(|_| internal("stop list"))?;
+    let list = value.as_array().ok_or_else(|| internal("stop list"))?;
+    list.iter()
+        .map(|s| {
+            let text_of = |name: &str| s.get(name).and_then(Value::as_str);
+            let items = s
+                .get("items")
+                .and_then(Value::as_array)
+                .ok_or_else(|| internal("item list"))?
+                .iter()
+                .map(|i| {
+                    Some(DraftItem {
+                        item_id: i.get("itemId")?.as_str()?.to_string(),
+                        quantity: i.get("quantity")?.as_i64()?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| internal("item"))?;
+            Ok(StoredStop {
+                place_id: text_of("placeId")
+                    .ok_or_else(|| internal("place id"))?
+                    .to_string(),
+                start: text_of("start")
+                    .and_then(parse_hhmm)
+                    .ok_or_else(|| internal("start time"))?,
+                end: text_of("end")
+                    .and_then(parse_hhmm)
+                    .ok_or_else(|| internal("end time"))?,
+                items,
+                note: text_of("note").map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+fn from_row(row: GetRow) -> StoreResult<Itinerary> {
+    let (
+        id,
+        title,
+        day,
+        start,
+        end,
+        people,
+        budget,
+        interests,
+        origin,
+        source,
+        conversation,
+        created,
+        updated,
+        stops,
+    ) = row;
+    Ok(Itinerary {
+        id: parse_uuid(&id, "id")?,
+        input: ItineraryInput {
+            title,
+            source: Source::parse(&source).ok_or_else(|| internal("source"))?,
+            conversation_id: conversation
+                .map(|c| parse_uuid(&c, "conversation id"))
+                .transpose()?,
+            origin,
+            request: TripRequest {
+                day,
+                start,
+                end,
+                people,
+                budget_per_person_vnd: budget,
+                interests,
+            },
+            stops: stops_from_json(&stops)?,
+        },
+        created_at: parse_time(&created, "created_at")?,
+        updated_at: parse_time(&updated, "updated_at")?,
+    })
+}
+
+/// Writes `stops` for `id`; the caller has already removed the old ones.
+async fn insert_stops(
+    tx: &mut Transaction<'static, Postgres>,
+    id: &str,
+    stops: &[StoredStop],
+) -> StoreResult<()> {
+    if stops.is_empty() {
+        return Ok(());
+    }
+    let positions: Vec<i16> = (0..stops.len())
+        .map(|i| i16::try_from(i).unwrap_or(i16::MAX))
+        .collect();
+    let places: Vec<String> = stops.iter().map(|s| s.place_id.clone()).collect();
+    let starts: Vec<String> = stops.iter().map(|s| format_hhmm(s.start)).collect();
+    let ends: Vec<String> = stops.iter().map(|s| format_hhmm(s.end)).collect();
+    let items: Vec<String> = stops.iter().map(|s| items_json(&s.items)).collect();
+    let notes: Vec<Option<String>> = stops.iter().map(|s| s.note.clone()).collect();
+    sqlx::query(INSERT_STOPS_SQL)
+        .bind(id)
+        .bind(positions)
+        .bind(places)
+        .bind(starts)
+        .bind(ends)
+        .bind(items)
+        .bind(notes)
+        .execute(&mut **tx)
+        .await
+        .map_err(stop_error)?;
+    Ok(())
+}
+
+fn saved(row: WrittenRow, mut input: ItineraryInput) -> StoreResult<Itinerary> {
+    let (id, created, updated, conversation) = row;
+    // What was stored for the conversation: the caller's own, or none.
+    input.conversation_id = conversation
+        .map(|c| parse_uuid(&c, "conversation id"))
+        .transpose()?;
+    Ok(Itinerary {
+        id: parse_uuid(&id, "id")?,
+        input,
+        created_at: parse_time(&created, "created_at")?,
+        updated_at: parse_time(&updated, "updated_at")?,
+    })
+}
+
+impl PgItineraryStore {
+    /// The itinerary row of `sql` (`INSERT_SQL`, or `UPDATE_SQL` with `id`), then its stops.
+    async fn write(
+        &self,
+        user: Uuid,
+        id: Option<Uuid>,
+        input: ItineraryInput,
+    ) -> StoreResult<Itinerary> {
+        let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+        let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+        let r = &input.request;
+        let query = sqlx::query_as(if id.is_some() { UPDATE_SQL } else { INSERT_SQL })
+            .bind(user.to_string())
+            .bind(&input.title)
+            .bind(&r.day)
+            .bind(&r.start)
+            .bind(&r.end)
+            .bind(i16::try_from(r.people).unwrap_or(i16::MAX))
+            .bind(r.budget_per_person_vnd)
+            .bind(&r.interests)
+            .bind(&input.origin)
+            .bind(input.source.as_str())
+            .bind(input.conversation_id.map(|c| c.to_string()));
+        let row: Option<WrittenRow> = match id {
+            Some(id) => query.bind(id.to_string()),
+            None => query,
+        }
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(write_error)?;
+        // No row: the update matched nothing, so the itinerary is not the caller's.
+        let row = row.ok_or(StoreError::NotFound)?;
+        if id.is_some() {
+            sqlx::query(DELETE_STOPS_SQL)
+                .bind(&row.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+        insert_stops(&mut tx, &row.0, &input.stops).await?;
+        tx.commit().await.map_err(db_error)?;
+        saved(row, input)
+    }
+}
+
+impl ItineraryStore for PgItineraryStore {
+    fn create(&self, user: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
+        Box::pin(self.write(user, None, input))
+    }
+
+    fn list(&self, user: Uuid) -> StoreFuture<'_, Vec<Summary>> {
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let rows: Vec<ListRow> = sqlx::query_as(LIST_SQL)
+                .bind(user.to_string())
+                .bind(LIST_MAX)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            rows.into_iter()
+                .map(
+                    |(id, title, source, day, start, end, people, stop_count, updated)| {
+                        Ok(Summary {
+                            id: parse_uuid(&id, "id")?,
+                            title,
+                            source: Source::parse(&source).ok_or_else(|| internal("source"))?,
+                            day,
+                            start,
+                            end,
+                            people,
+                            stop_count,
+                            updated_at: parse_time(&updated, "updated_at")?,
+                        })
+                    },
+                )
+                .collect()
+        })
+    }
+
+    fn get(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, Itinerary> {
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let row: Option<GetRow> = sqlx::query_as(GET_SQL)
+                .bind(id.to_string())
+                .bind(user.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            row.map_or(Err(StoreError::NotFound), from_row)
+        })
+    }
+
+    fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
+        Box::pin(self.write(user, Some(id), input))
+    }
+
+    fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let done = sqlx::query(DELETE_SQL)
+                .bind(id.to_string())
+                .bind(user.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            if done.rows_affected() == 0 {
+                Err(StoreError::NotFound)
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape `GET_SQL` aggregates, with a note and without.
+    #[test]
+    fn stops_are_read_back_from_the_aggregated_json() {
+        let stops = stops_from_json(
+            r#"[{"placeId":"p001","start":"08:30","end":"10:00",
+                 "items":[{"itemId":"p001-ticket","quantity":2}],"note":"Cổng chính"},
+                {"placeId":"p002","start":"10:30","end":"11:00","items":[],"note":null}]"#,
+        )
+        .expect("readable stops");
+        assert_eq!(stops.len(), 2);
+        assert_eq!(stops[0].start, 510);
+        assert_eq!(stops[0].items[0].quantity, 2);
+        assert_eq!(stops[0].note.as_deref(), Some("Cổng chính"));
+        assert_eq!(stops[1].note, None);
+    }
+
+    /// A stored value this build cannot read is a server fault, not a silently dropped stop.
+    #[test]
+    fn an_unreadable_stored_stop_is_an_internal_error() {
+        assert!(matches!(
+            stops_from_json(r#"[{"placeId":"p001","start":"8h","end":"10:00","items":[]}]"#),
+            Err(StoreError::Internal(_))
+        ));
+    }
+
+    #[test]
+    fn items_are_written_as_the_json_the_table_expects() {
+        let text = items_json(&[DraftItem {
+            item_id: "p001-ticket".into(),
+            quantity: 1,
+        }]);
+        assert_eq!(text, r#"[{"itemId":"p001-ticket","quantity":1}]"#);
+    }
+}
