@@ -1,0 +1,28 @@
+# Dev set run, 10 Dec 2026
+
+The agent CLI (`apps/api/src/bin/agent_eval.rs`) on `eval/dev-set/requests.jsonl`, with the product
+owners' `data/` and the dev set's frozen `weather.json` copied into it. Model: `gemini-3.5-flash`
+through the OpenAI-compatible gateway (`LLM_GATEWAY_*` in `apps/api/.env`), one ranking call per
+request; the model only orders the candidate places, code calls the tools in a fixed order and a
+greedy scheduler places the times (brief section 5, fallback architecture).
+
+| File | What it is |
+|---|---|
+| `plans.jsonl` | one plan per request, as the CLI wrote it |
+| `tool-log.jsonl` | every tool call, in order |
+| `eval-report.txt` | the output of `eval.mjs` on those two files, ends in `PASS` |
+| `eval-summary.json` | the same, from `--json` |
+
+Result: 12 plans, 0 violations, 75/75 tool calls with the correct structure, p90 28 s, at most 10
+tool calls in a plan.
+
+```bash
+cd apps/api
+cargo run --release --bin agent_eval -- \
+  --data ../../data --requests ../../eval/dev-set/requests.jsonl --out ../../runs/dev
+cd ../..
+node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl \
+  --plans runs/dev/plans.jsonl --tools runs/dev/tool-log.jsonl --json runs/dev/eval-summary.json
+```
+
+`--no-model` ranks the places by shared interests without calling a model; it also passes.
