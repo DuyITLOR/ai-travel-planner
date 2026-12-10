@@ -6,7 +6,13 @@ export const DEFAULT_AFTER_SIGN_IN = '/';
 export const TRAVEL_PROFILE_PATH = '/profile/travel';
 
 /** Route cần đăng nhập. Thêm tiền tố khi làm trang mới (lịch trình, nhóm, sổ địa điểm...). */
-export const PROTECTED_PREFIXES = ['/trips', '/groups', '/notebook', '/profile'] as const;
+export const PROTECTED_PREFIXES = [
+  '/trips',
+  '/itinerary',
+  '/groups',
+  '/notebook',
+  '/profile',
+] as const;
 
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));

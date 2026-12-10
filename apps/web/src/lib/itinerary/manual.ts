@@ -1,0 +1,189 @@
+import {
+  ITINERARY_NOTE_MAX,
+  ITINERARY_QUANTITY_MAX,
+  ITINERARY_STOPS_MAX,
+  ITINERARY_TITLE_MAX,
+  type ItineraryStopInput,
+  type TripRequest,
+} from '@atp/shared';
+import { matchesQuery } from '@/lib/places/search';
+import { CATEGORY_LABEL, type Category, type MenuItem } from '@/lib/places/types';
+import { weekdayName } from './request';
+
+// Xếp lịch thủ công: các phép sửa một bản nháp trên trình duyệt. Bản nháp chỉ giữ id địa điểm,
+// giờ, món và ghi chú; tên, giá, thời gian đi lại và vi phạm do api trả về
+// (docs/contract/itineraries.md 4.1), không tính ở đây.
+
+/** Một địa điểm trong danh sách chọn của màn xếp thủ công. */
+export type PlannerPlace = {
+  id: string;
+  name: string;
+  category: Category;
+  district: string;
+  typical_duration_min: number;
+  menu_items: MenuItem[];
+};
+
+/** Một điểm dừng đang sửa. `key` chỉ để React phân biệt các dòng, không gửi đi. */
+export type DraftStop = {
+  key: string;
+  placeId: string;
+  start: string;
+  end: string;
+  items: { itemId: string; quantity: number }[];
+  note: string;
+};
+
+/** Khoảng nghỉ mặc định giữa hai điểm khi thêm điểm mới, đủ cho phần lớn chặng trong nội thành. */
+export const DEFAULT_GAP_MIN = 30;
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const LAST_MINUTE = 23 * 60 + 59;
+
+export function toMinutes(time: string): number | null {
+  if (!TIME.test(time)) return null;
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
+export function toTime(minutes: number): string {
+  const m = Math.min(Math.max(Math.round(minutes), 0), LAST_MINUTE);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Theo giờ bắt đầu rồi giờ kết thúc; dòng chưa có giờ hợp lệ nằm cuối, giữ thứ tự cũ. */
+export function sortStops(stops: DraftStop[]): DraftStop[] {
+  const rank = (s: DraftStop) => [
+    toMinutes(s.start) ?? Number.MAX_SAFE_INTEGER,
+    toMinutes(s.end) ?? Number.MAX_SAFE_INTEGER,
+  ];
+  return stops
+    .map((stop, index) => ({ stop, index, rank: rank(stop) }))
+    .sort(
+      (a, b) =>
+        (a.rank[0] ?? 0) - (b.rank[0] ?? 0) ||
+        (a.rank[1] ?? 0) - (b.rank[1] ?? 0) ||
+        a.index - b.index,
+    )
+    .map((x) => x.stop);
+}
+
+/**
+ * Giờ cho một điểm mới: sau điểm kết thúc muộn nhất một khoảng nghỉ (hoặc từ đầu chuyến), dài
+ * bằng thời lượng thường gặp của địa điểm, không vượt quá 23:59.
+ */
+export function nextSlot(
+  stops: DraftStop[],
+  tripStart: string,
+  durationMin: number,
+): { start: string; end: string } {
+  const ends = stops.flatMap((s) => toMinutes(s.end) ?? []);
+  const from = ends.length > 0 ? Math.max(...ends) + DEFAULT_GAP_MIN : (toMinutes(tripStart) ?? 0);
+  const start = Math.min(from, LAST_MINUTE - 1);
+  const length = Number.isFinite(durationMin) && durationMin > 0 ? durationMin : 60;
+  return { start: toTime(start), end: toTime(Math.min(start + length, LAST_MINUTE)) };
+}
+
+export const canAddStop = (stops: DraftStop[]) => stops.length < ITINERARY_STOPS_MAX;
+
+/** Thêm `place` vào cuối ngày. Đủ 12 điểm thì giữ nguyên. */
+export function addStop(
+  stops: DraftStop[],
+  place: Pick<PlannerPlace, 'id' | 'typical_duration_min'>,
+  tripStart: string,
+  key: string,
+): DraftStop[] {
+  if (!canAddStop(stops)) return stops;
+  const slot = nextSlot(stops, tripStart, place.typical_duration_min);
+  return sortStops([...stops, { key, placeId: place.id, ...slot, items: [], note: '' }]);
+}
+
+/** Đặt số lượng một món của một điểm; 0 là bỏ món. Số lượng được kẹp trong 0 tới 20. */
+export function setQuantity(stop: DraftStop, itemId: string, quantity: number): DraftStop {
+  const q = Number.isFinite(quantity)
+    ? Math.min(Math.max(Math.trunc(quantity), 0), ITINERARY_QUANTITY_MAX)
+    : 0;
+  const rest = stop.items.filter((i) => i.itemId !== itemId);
+  return { ...stop, items: q > 0 ? [...rest, { itemId, quantity: q }] : rest };
+}
+
+export const quantityOf = (stop: DraftStop, itemId: string) =>
+  stop.items.find((i) => i.itemId === itemId)?.quantity ?? 0;
+
+/** Lỗi gõ của một dòng, hoặc `null` khi dòng gửi được. */
+export function stopError(stop: DraftStop): string | null {
+  const start = toMinutes(stop.start);
+  const end = toMinutes(stop.end);
+  if (start === null || end === null) return 'Chọn giờ đến và giờ đi.';
+  if (end <= start) return 'Giờ đi phải sau giờ đến.';
+  return null;
+}
+
+/** Bản nháp thành `stops` của ItineraryInput (mục 3.2); `null` khi còn dòng gõ sai. */
+export function toStopInputs(stops: DraftStop[]): ItineraryStopInput[] | null {
+  if (stops.some((s) => stopError(s) !== null)) return null;
+  return sortStops(stops).map((s) => ({
+    placeId: s.placeId,
+    start: s.start,
+    end: s.end,
+    items: s.items.filter((i) => i.quantity > 0),
+    note: s.note.trim().slice(0, ITINERARY_NOTE_MAX) || null,
+  }));
+}
+
+/** Các điểm của một lịch có sẵn (lịch đã lưu, hay lịch Agent vừa dựng) thành bản nháp sửa được. */
+export function draftFrom(
+  stops: {
+    placeId: string;
+    start: string;
+    end: string;
+    items: { itemId: string; quantity: number }[];
+    note?: string | null;
+  }[],
+  newKey: () => string,
+): DraftStop[] {
+  return stops.slice(0, ITINERARY_STOPS_MAX).map((s) => ({
+    key: newKey(),
+    placeId: s.placeId,
+    start: s.start,
+    end: s.end,
+    items: s.items.map((i) => ({ itemId: i.itemId, quantity: i.quantity })),
+    note: s.note ?? '',
+  }));
+}
+
+/** Lỗi của phần "Chuyến đi" theo trường, hoặc `{}` khi gửi được. */
+export function requestErrors(request: TripRequest): Partial<Record<string, string>> {
+  const errors: Partial<Record<string, string>> = {};
+  if (weekdayName(request.day) === null) errors.day = 'Chọn ngày đi.';
+  if (!TIME.test(request.start)) errors.start = 'Chọn giờ bắt đầu.';
+  if (!TIME.test(request.end)) errors.end = 'Chọn giờ kết thúc.';
+  else if (TIME.test(request.start) && request.end <= request.start) {
+    errors.end = 'Giờ kết thúc phải sau giờ bắt đầu.';
+  }
+  if (!Number.isInteger(request.people) || request.people < 1 || request.people > 20) {
+    errors.people = 'Số người từ 1 tới 20.';
+  }
+  if (!Number.isSafeInteger(request.budgetPerPersonVnd) || request.budgetPerPersonVnd < 0) {
+    errors.budget = 'Nhập trần chi mỗi người.';
+  }
+  return errors;
+}
+
+/** Tên gợi ý cho một lịch mới, trong giới hạn 80 ký tự. */
+export function defaultTitle(day: string): string {
+  const name = weekdayName(day);
+  return (name ? `Đi chơi ${name} ${day}` : 'Lịch đi chơi').slice(0, ITINERARY_TITLE_MAX);
+}
+
+/** Địa điểm khớp từ khoá (không dấu) và loại; từ khoá rỗng khớp tất cả. */
+export function findPlaces<T extends Pick<PlannerPlace, 'name' | 'district' | 'category'>>(
+  places: T[],
+  query: string,
+  category: Category | '',
+): T[] {
+  return places.filter(
+    (p) =>
+      (category === '' || p.category === category) &&
+      matchesQuery(`${p.name} ${p.district} ${CATEGORY_LABEL[p.category] ?? ''}`, query),
+  );
+}

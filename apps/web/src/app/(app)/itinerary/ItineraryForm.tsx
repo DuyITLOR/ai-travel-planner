@@ -1,0 +1,362 @@
+'use client';
+
+import { INTERESTS } from '@atp/shared';
+import { useId, useState } from 'react';
+import { PinIcon } from '@/components/icons/PinIcon';
+import { RainIcon } from '@/components/icons/RainIcon';
+import { SparkleIcon } from '@/components/icons/SparkleIcon';
+import {
+  INTERESTS_MAX,
+  ORIGIN_MAX,
+  PEOPLE_MAX,
+  parseVnd,
+  perPersonVnd,
+  validate,
+  weekdayName,
+} from '@/lib/itinerary/request';
+import { interestLabel } from '@/lib/profile/labels';
+import styles from './itinerary.module.css';
+
+export type RainDay = { day: string; rainProbabilityMax: number };
+
+/** Những gì người dùng nhập ở bước 1; wizard giữ lại để "Sửa yêu cầu" mở lại đúng như cũ. */
+export type FormValues = {
+  day: string;
+  start: string;
+  end: string;
+  origin: string;
+  who: 'solo' | 'group';
+  /** Số người khi đi nhóm (2 tới 20). */
+  groupSize: number;
+  budgetTotalVnd: number;
+  /** Mã sở thích đã chọn (bộ tag của hồ sơ du lịch). */
+  interests: string[];
+  /** Để Agent lập, hay tự xếp tay (màn xếp thủ công). */
+  mode: 'agent' | 'manual';
+};
+
+export const peopleOf = (v: FormValues) => (v.who === 'solo' ? 1 : v.groupSize);
+
+const money = new Intl.NumberFormat('vi-VN');
+
+/**
+ * Bước 1 (artboard W07 "Tạo lịch trình"): ngày, giờ, điểm xuất phát, ai đi, tổng tiền, sở thích.
+ * Thay cho lời nhắn tự do của trang chat; wizard viết các ô này thành tin gửi Agent. Artboard lấy
+ * sở thích từ hồ sơ; ở đây chọn ngay trong form (hồ sơ chọn sẵn) vì thiếu thì Agent hỏi lại.
+ */
+export function ItineraryForm({
+  today,
+  rainDays,
+  initial,
+  onSubmit,
+}: {
+  today: string;
+  rainDays: RainDay[];
+  initial: FormValues;
+  onSubmit: (values: FormValues) => void;
+}) {
+  const ids = useId();
+  const f = (name: string) => `${ids}-${name}`;
+  const [v, setV] = useState<FormValues>(initial);
+  const [submitted, setSubmitted] = useState(false);
+  const set = (patch: Partial<FormValues>) => setV((prev) => ({ ...prev, ...patch }));
+
+  // Mã lạ từ hồ sơ (contract cho phép thêm tag) vẫn hiện để bỏ chọn được.
+  const options = [...INTERESTS, ...v.interests.filter((i) => !INTERESTS.some((k) => k === i))];
+  const toggleInterest = (code: string) =>
+    set({
+      interests: v.interests.includes(code)
+        ? v.interests.filter((i) => i !== code)
+        : [...v.interests, code],
+    });
+
+  const people = peopleOf(v);
+  const each = perPersonVnd(v.budgetTotalVnd, people);
+  const dayName = weekdayName(v.day);
+  const rain = rainDays.find((r) => r.day === v.day);
+  const errors = validate(
+    {
+      day: v.day,
+      start: v.start,
+      end: v.end,
+      origin: v.origin,
+      people,
+      budgetTotalVnd: v.budgetTotalVnd,
+      interests: v.interests,
+    },
+    today,
+  );
+  // Tự xếp tay không cần sở thích: không có Agent nào đọc chúng để chọn điểm.
+  if (v.mode === 'manual') delete errors.interests;
+  const valid = Object.keys(errors).length === 0;
+  // Lỗi giờ hiện ngay vì dễ gõ nhầm; các lỗi khác chờ tới lần bấm gửi đầu tiên.
+  const shown = (field: string) =>
+    submitted || (field === 'end' && v.start && v.end) ? errors[field] : undefined;
+  const fieldError = (field: string) => {
+    const message = shown(field);
+    return message ? (
+      <span id={f(`${field}-error`)} className={styles.error}>
+        {message}
+      </span>
+    ) : null;
+  };
+  const invalid = (field: string) =>
+    shown(field) ? { 'aria-invalid': true, 'aria-describedby': f(`${field}-error`) } : {};
+
+  const submitLabel =
+    v.mode === 'manual' ? (
+      'Bắt đầu xếp lịch'
+    ) : (
+      <>
+        <SparkleIcon size={18} />
+        Bắt đầu với Agent
+      </>
+    );
+
+  return (
+    <div className={styles.layout}>
+      <form
+        id={f('form')}
+        className={styles.card}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          setSubmitted(true);
+          if (valid) onSubmit(v);
+        }}
+      >
+        <div className={styles.row3}>
+          <div className={styles.field}>
+            <label htmlFor={f('day')} className={styles.label}>
+              Ngày đi
+            </label>
+            <input
+              id={f('day')}
+              type="date"
+              className={styles.input}
+              value={v.day}
+              min={today}
+              onChange={(e) => set({ day: e.target.value })}
+              {...invalid('day')}
+            />
+            {fieldError('day') ?? (dayName && <span className={styles.help}>{dayName}</span>)}
+          </div>
+          <div className={styles.field}>
+            <label htmlFor={f('start')} className={styles.label}>
+              Bắt đầu
+            </label>
+            <input
+              id={f('start')}
+              type="time"
+              className={styles.input}
+              value={v.start}
+              onChange={(e) => set({ start: e.target.value })}
+              {...invalid('start')}
+            />
+            {fieldError('start')}
+          </div>
+          <div className={styles.field}>
+            <label htmlFor={f('end')} className={styles.label}>
+              Kết thúc
+            </label>
+            <input
+              id={f('end')}
+              type="time"
+              className={styles.input}
+              value={v.end}
+              onChange={(e) => set({ end: e.target.value })}
+              {...invalid('end')}
+            />
+            {fieldError('end')}
+          </div>
+        </div>
+
+        <div className={styles.field}>
+          <label htmlFor={f('origin')} className={styles.label}>
+            Điểm xuất phát
+          </label>
+          <div className={styles.inputIcon}>
+            <PinIcon size={18} />
+            <input
+              id={f('origin')}
+              type="text"
+              className={styles.input}
+              placeholder="Ví dụ: 227 Nguyễn Văn Cừ, Quận 5"
+              value={v.origin}
+              maxLength={ORIGIN_MAX}
+              autoComplete="street-address"
+              aria-describedby={f('origin-help')}
+              onChange={(e) => set({ origin: e.target.value })}
+            />
+          </div>
+          <span id={f('origin-help')} className={styles.help}>
+            Không bắt buộc. Agent đọc địa chỉ này như một gợi ý về khu vực.
+          </span>
+        </div>
+
+        <div className={styles.row2}>
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.label}>Ai đi?</legend>
+            <div className={styles.segment}>
+              <button
+                type="button"
+                aria-pressed={v.who === 'solo'}
+                onClick={() => set({ who: 'solo' })}
+              >
+                Một mình
+              </button>
+              <button
+                type="button"
+                aria-pressed={v.who === 'group'}
+                onClick={() => set({ who: 'group' })}
+              >
+                Cả nhóm
+              </button>
+            </div>
+            {v.who === 'group' && (
+              <div className={styles.field}>
+                <label htmlFor={f('people')} className={styles.help}>
+                  Số người (kể cả bạn)
+                </label>
+                <input
+                  id={f('people')}
+                  type="number"
+                  inputMode="numeric"
+                  className={styles.input}
+                  min={2}
+                  max={PEOPLE_MAX}
+                  step={1}
+                  value={Number.isFinite(v.groupSize) ? v.groupSize : ''}
+                  onChange={(e) => set({ groupSize: e.target.valueAsNumber })}
+                  {...invalid('people')}
+                />
+                {fieldError('people')}
+              </div>
+            )}
+          </fieldset>
+
+          <div className={styles.field}>
+            <label htmlFor={f('budget')} className={styles.label}>
+              {v.who === 'group' ? 'Tổng tiền nhóm cho ngày này' : 'Tiền cho ngày này'}
+            </label>
+            <div className={styles.inputSuffix}>
+              <input
+                id={f('budget')}
+                type="text"
+                inputMode="numeric"
+                className={styles.input}
+                placeholder={v.who === 'group' ? '2.000.000' : '500.000'}
+                value={v.budgetTotalVnd > 0 ? money.format(v.budgetTotalVnd) : ''}
+                onChange={(e) => set({ budgetTotalVnd: parseVnd(e.target.value) })}
+                {...invalid('budget')}
+              />
+              <span aria-hidden="true">đ</span>
+            </div>
+            {fieldError('budget') ??
+              (each > 0 && people > 1 && (
+                <span className={styles.help}>
+                  Mỗi người tối đa <strong>{money.format(each)}đ</strong>, chia đều cho {people}{' '}
+                  người.
+                </span>
+              ))}
+          </div>
+        </div>
+
+        <fieldset
+          className={styles.fieldset}
+          aria-describedby={shown('interests') ? f('interests-error') : undefined}
+        >
+          <legend className={styles.label}>Sở thích cho ngày này</legend>
+          <div className={styles.chips}>
+            {options.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={styles.chip}
+                aria-pressed={v.interests.includes(code)}
+                onClick={() => toggleInterest(code)}
+              >
+                {interestLabel(code)}
+              </button>
+            ))}
+          </div>
+          {fieldError('interests') ?? (
+            <span className={styles.help}>
+              Đã chọn {v.interests.length}/{INTERESTS_MAX}. Hồ sơ du lịch của bạn được chọn sẵn.
+            </span>
+          )}
+        </fieldset>
+
+        <fieldset className={styles.fieldset}>
+          <legend className={styles.label}>Cách lập</legend>
+          <div className={styles.modes}>
+            <label className={styles.mode}>
+              <input
+                type="radio"
+                name="mode"
+                value="agent"
+                checked={v.mode === 'agent'}
+                onChange={() => set({ mode: 'agent' })}
+              />
+              <span>
+                <strong>
+                  Để Agent lập <em className={styles.badge}>Khuyên dùng</em>
+                </strong>
+                <span>Khoảng 1–5 phút. Bạn xác nhận 2 lần: chọn điểm, rồi xem lại lịch.</span>
+              </span>
+            </label>
+            <label className={styles.mode}>
+              <input
+                type="radio"
+                name="mode"
+                value="manual"
+                checked={v.mode === 'manual'}
+                onChange={() => set({ mode: 'manual' })}
+              />
+              <span>
+                <strong>Tự lập thủ công</strong>
+                <span>Tự chọn điểm, giờ và món. Vẫn được kiểm tra luật trước khi lưu.</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        {/* Nút gửi nằm ở cột phải trên màn rộng; bản này hiện khi cột phải xuống dưới. */}
+        <button type="submit" className={`${styles.submit} ${styles.submitInline}`}>
+          {submitLabel}
+        </button>
+      </form>
+
+      <aside className={styles.aside}>
+        <section className={styles.panel} aria-labelledby={f('summary')}>
+          <h2 id={f('summary')} className={styles.panelTitle}>
+            {v.mode === 'manual' ? 'Lịch sẽ được kiểm tra' : 'Agent sẽ tính đến'}
+          </h2>
+          {rain && (
+            <p className={styles.rainNote}>
+              <RainIcon size={18} />
+              Dự báo mưa {rain.rainProbabilityMax}% ngày này. Nên ưu tiên điểm trong nhà khi chọn
+              điểm.
+            </p>
+          )}
+          <ul className={styles.plainList}>
+            {v.mode === 'agent' && (
+              <li>
+                {v.interests.length > 0
+                  ? `Sở thích: ${v.interests.map(interestLabel).join(', ')}`
+                  : 'Sở thích bạn chọn ở form'}
+              </li>
+            )}
+            <li>Giờ mở cửa {dayName ? `của ${dayName}` : 'trong ngày'}</li>
+            <li>Thời gian đi xe máy giữa các điểm</li>
+            {each > 0 && <li>Trần chi {money.format(each)}đ mỗi người</li>}
+          </ul>
+        </section>
+        <button type="submit" form={f('form')} className={`${styles.submit} ${styles.submitAside}`}>
+          {submitLabel}
+        </button>
+        <p className={styles.footNote}>Chưa có gì được lưu cho tới khi bạn bấm Lưu lịch.</p>
+      </aside>
+    </div>
+  );
+}

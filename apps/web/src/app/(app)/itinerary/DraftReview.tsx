@@ -1,0 +1,109 @@
+import type { ScheduleReply } from '@atp/shared';
+import Link from 'next/link';
+import styles from './itinerary.module.css';
+import { CostPanel, ScheduleTimeline } from './ScheduleTimeline';
+
+/**
+ * Bước 6, xác nhận lần 2 (artboard W09 "Bản nháp & chi tiêu"): lịch, món, chi phí và vi phạm còn
+ * lại. Mọi số tiền lấy nguyên từ response. "Lưu lịch" gửi lịch này tới `POST /itineraries`
+ * (docs/contract/itineraries.md); lịch còn vi phạm thì không lưu được, phải sửa tay trước.
+ */
+export function DraftReview({
+  plan,
+  chatHref,
+  saving,
+  onSave,
+  onEditManually,
+  onPickAgain,
+  onRebuild,
+}: {
+  plan: ScheduleReply;
+  /** Cuộc chat chứa lịch này (đã nằm trong lịch sử của trang Lập lịch). */
+  chatHref: string;
+  saving: boolean;
+  onSave: () => void;
+  /** Mở lịch này trong màn xếp thủ công để sửa giờ, món, thêm bớt điểm. */
+  onEditManually: () => void;
+  onPickAgain: () => void;
+  onRebuild: () => void;
+}) {
+  const broken = !plan.complete || plan.violations.length > 0;
+  const savable = !broken && plan.stops.length > 0;
+
+  return (
+    <>
+      {broken ? (
+        <div role="alert" className={styles.alert}>
+          <strong>
+            {plan.violations.length > 0
+              ? `Còn ${plan.violations.length} vi phạm, đây chỉ là bản nháp`
+              : 'Lịch chưa hoàn chỉnh, đây chỉ là bản nháp'}
+          </strong>
+          {plan.violations.length > 0 && (
+            <ul>
+              {plan.violations.map((v, i) => (
+                <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>{v.message}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div role="status" className={styles.ok}>
+          <strong>Lịch đạt mọi luật kiểm tra</strong>
+          <span>Giờ mở cửa · không chồng giờ · đường đi xe máy · ngân sách</span>
+        </div>
+      )}
+
+      <div className={styles.layout}>
+        <section className={styles.card} aria-labelledby="draft-title">
+          <h2 id="draft-title" className={styles.sr}>
+            Lịch trong ngày
+          </h2>
+          <p className={styles.agentLine}>{plan.text}</p>
+          {plan.warnings.length > 0 && (
+            <ul className={styles.notes}>
+              {plan.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+          <ScheduleTimeline stops={plan.stops} />
+        </section>
+
+        <aside className={styles.aside}>
+          <CostPanel cost={plan.cost} />
+
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={styles.submit}
+              disabled={!savable || saving}
+              onClick={onSave}
+            >
+              {saving ? 'Đang lưu…' : 'Lưu lịch'}
+            </button>
+            {!savable && (
+              <p className={styles.footNote}>
+                Lịch còn vi phạm thì chưa lưu được. Sửa thủ công để gỡ rồi lưu.
+              </p>
+            )}
+            <button type="button" className={styles.secondary} onClick={onEditManually}>
+              Sửa thủ công
+            </button>
+            <div className={styles.actionRow}>
+              <button type="button" className={styles.secondary} onClick={onPickAgain}>
+                Chọn lại điểm
+              </button>
+              <button type="button" className={styles.secondary} onClick={onRebuild}>
+                Dựng lại
+              </button>
+            </div>
+            <p className={styles.footNote}>
+              Xác nhận lần 2/2 · Lịch này đã nằm trong <Link href={chatHref}>lịch sử Lập lịch</Link>
+            </p>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
