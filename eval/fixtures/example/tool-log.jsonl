@@ -1,0 +1,9 @@
+{"requestId":"r01","seq":1,"tool":"get_profile","args":{"member":"me"}}
+{"requestId":"r01","seq":2,"tool":"search_places","args":{"date":"2026-12-12","time":"09:00","setting":"indoor"}}
+{"requestId":"r01","seq":3,"tool":"get_menu","args":{"place":"p02"}}
+{"requestId":"r01","seq":4,"tool":"get_weather","args":{"date":"2026-12-12"}}
+{"requestId":"r01","seq":5,"tool":"get_travel_time","args":{"from":"start-a","to":"p02"}}
+{"requestId":"r01","seq":6,"tool":"get_menu","args":{"place":"p03"}}
+{"requestId":"r01","seq":7,"tool":"get_travel_time","args":{"from":"p02","to":"p03"}}
+{"requestId":"r01","seq":8,"tool":"compute_cost","args":{"stops":[{"date":"2026-12-12","place":"p02","start":"09:00","end":"10:30","items":[{"item":"p02-1"}]},{"date":"2026-12-12","place":"p03","start":"11:00","end":"12:00","items":[{"item":"p03-1"},{"item":"p03-3"}]},{"date":"2026-12-12","place":"p04","start":"12:30","end":"13:30","items":[{"item":"p04-1"}]},{"date":"2026-12-12","place":"p01","start":"14:00","end":"15:30","items":[{"item":"p01-1"}]},{"date":"2026-12-12","place":"p08","start":"16:30","end":"18:00","items":[{"item":"p08-3"}]}]}}
+{"requestId":"r01","seq":9,"tool":"validate_plan","args":{"stops":[{"date":"2026-12-12","place":"p02","start":"09:00","end":"10:30","items":[{"item":"p02-1"}]},{"date":"2026-12-12","place":"p03","start":"11:00","end":"12:00","items":[{"item":"p03-1"},{"item":"p03-3"}]},{"date":"2026-12-12","place":"p04","start":"12:30","end":"13:30","items":[{"item":"p04-1"}]},{"date":"2026-12-12","place":"p01","start":"14:00","end":"15:30","items":[{"item":"p01-1"}]},{"date":"2026-12-12","place":"p08","start":"16:30","end":"18:00","items":[{"item":"p08-3"}]}]}}
