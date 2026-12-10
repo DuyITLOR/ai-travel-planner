@@ -8,3 +8,5 @@ apps/api/target/
 .mcp.json
 skills-lock.json
 data/
+# The class eval and dev set, byte for byte as published.
+eval/

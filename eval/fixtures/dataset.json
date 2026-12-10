@@ -1,0 +1,5 @@
+{
+  "name": "FIXTURE: fictional data for testing eval.mjs. NOT the dev set.",
+  "fictional": true,
+  "notes": "Every place, price, hour, travel time and rain figure in this folder is invented."
+}
