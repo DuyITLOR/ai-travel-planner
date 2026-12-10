@@ -19,6 +19,8 @@ import { type Failure, describeFailure, describeTurnError } from '@/lib/itinerar
 import { type PlannerPlace, defaultTitle, draftFrom } from '@/lib/itinerary/manual';
 import {
   INTERESTS_MAX,
+  addDays,
+  evenShare,
   groupFields,
   perPersonVnd,
   requestMessage,
@@ -36,6 +38,9 @@ import { type BuilderInitial, ManualBuilder } from './ManualBuilder';
 import { RideScene } from './RideScene';
 import { SavedList } from './SavedList';
 import { StepBar } from './StepBar';
+
+/** Một ngày đã chốt của chuyến nhiều ngày: lịch Agent dựng cho ngày đó. */
+type DoneDay = NonNullable<Resume['done']>[number];
 
 type Offer = {
   conversationId: string;
@@ -104,6 +109,7 @@ export function ItineraryWizard({
   const router = useRouter();
   const [values, setValues] = useState<FormValues>({
     day: today,
+    days: 1,
     start: '08:00',
     end: '21:00',
     origin: '',
@@ -127,6 +133,11 @@ export function ItineraryWizard({
   const [resume, setResume] = useState<Resume | null>(null);
   /** Đổi khi form cần mở lại với giá trị khác (ItineraryForm chỉ đọc `initial` lúc mount). */
   const [formKey, setFormKey] = useState(0);
+  /**
+   * Chuyến nhiều ngày: form của chuyến và các ngày đã chốt, theo thứ tự. Agent lập từng ngày một;
+   * ngày đang lập là `done.length`. Gửi form khác đi thì bắt đầu lại từ ngày 1.
+   */
+  const [trip, setTrip] = useState<{ values: FormValues; done: DoneDay[] } | null>(null);
 
   function remember(next: Resume | null) {
     setResume(next);
@@ -139,7 +150,9 @@ export function ItineraryWizard({
     const kept = loadResume(window.sessionStorage);
     if (!kept) return;
     setResume(kept);
-    setValues(kept.values);
+    const keptValues = { ...kept.values, days: kept.values.days ?? 1 };
+    setValues(keptValues);
+    setTrip({ values: keptValues, done: kept.done ?? [] });
     setFormKey((k) => k + 1);
   }, []);
   // Đổi bước: đưa focus về tiêu đề để bàn phím và trình đọc màn hình theo kịp.
@@ -162,7 +175,9 @@ export function ItineraryWizard({
   function reopen(r: Resume, at: 'picking' | 'review') {
     setFailure(null);
     setAsked(null);
-    setValues(r.values);
+    const kept = { ...r.values, days: r.values.days ?? 1 };
+    setValues(kept);
+    setTrip({ values: kept, done: r.done ?? [] });
     if (at === 'review' && r.review) {
       setStage({
         name: 'review',
@@ -176,23 +191,52 @@ export function ItineraryWizard({
     }
   }
 
-  /** `fresh`: "Tạo lại" luôn gọi Agent; bấm gửi với form y như cũ thì mở lại kết quả đã có. */
-  async function score(v: FormValues, fresh = false) {
-    if (!fresh && resume && sameRequest(resume.values, v)) {
+  /**
+   * Agent chấm điểm cho ngày kế tiếp của chuyến. `fresh`: "Tạo lại" luôn gọi Agent; bấm gửi với
+   * form y như cũ thì mở lại kết quả đã có. `prior`: các ngày đã chốt; thiếu thì lấy của chuyến
+   * đang lập nếu form không đổi, không thì bắt đầu từ ngày 1.
+   */
+  async function score(v: FormValues, fresh = false, prior?: DoneDay[]) {
+    const before = prior ?? (trip && sameRequest(trip.values, v) ? trip.done : []);
+    if (
+      !fresh &&
+      resume &&
+      sameRequest(resume.values, v) &&
+      (resume.done ?? []).length === before.length
+    ) {
       reopen(resume, 'picking');
       return;
     }
     setValues(v);
+    setTrip({ values: v, done: before });
     setStage({ name: 'scoring' });
     const signal = begin();
+    const people = peopleOf(v);
+    // Ngày thứ k nhận phần chia đều của số tiền còn lại cho các ngày chưa lập.
+    const index = before.length;
+    const daysLeft = Math.max(v.days - index, 1);
+    const spentTotal = before.reduce((n, d) => n + d.plan.cost.totalVnd, 0);
+    const spentEach = before.reduce((n, d) => n + d.plan.cost.perPersonVnd, 0);
+    const dayTotal =
+      v.days > 1 ? evenShare(v.budgetTotalVnd - spentTotal, daysLeft) : v.budgetTotalVnd;
+    const dayCap =
+      v.days > 1 && v.lowestCapVnd > 0
+        ? evenShare(v.lowestCapVnd - spentEach, daysLeft)
+        : v.lowestCapVnd;
+    const day = addDays(v.day, index);
     const text = requestMessage({
-      day: v.day,
+      day,
       start: v.start,
       end: v.end,
       origin: v.origin,
-      people: peopleOf(v),
-      budgetTotalVnd: v.budgetTotalVnd,
+      people,
+      budgetTotalVnd: dayTotal,
       interests: v.interests.map(interestLabel),
+      trip: {
+        dayIndex: index,
+        dayCount: v.days,
+        avoid: before.flatMap((d) => d.plan.stops.map((s) => s.name)),
+      },
     });
     try {
       const accepted = await suggest([{ role: 'user', text }], signal);
@@ -205,12 +249,16 @@ export function ItineraryWizard({
           ...reply.payload,
           // Tổng của nhóm và mức trần là số người dùng nhập ở form: gắn vào yêu cầu để server
           // kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại.
+          // Ngày và mức chi của ngày này cũng lấy từ form: Agent lập từng ngày của chuyến.
           request: {
             ...reply.payload.request,
-            ...groupFields(reply.payload.request.people, v.budgetTotalVnd, v.lowestCapVnd),
+            ...(v.days > 1
+              ? { day, budgetPerPersonVnd: perPersonVnd(dayTotal, reply.payload.request.people) }
+              : {}),
+            ...groupFields(reply.payload.request.people, dayTotal, dayCap),
           },
         };
-        remember({ values: v, offer, choices: {} });
+        remember({ values: v, offer, choices: {}, done: before });
         setStage({ name: 'picking', offer, choices: {} });
         return;
       }
@@ -259,27 +307,44 @@ export function ItineraryWizard({
     setValues(v);
     setFailure(null);
     setAsked(null);
-    const people = peopleOf(v);
     setStage({
       name: 'manual',
       source: 'manual',
       conversationId: null,
       back: { name: 'form' },
       initial: {
-        title: defaultTitle(v.day),
+        title: defaultTitle(v.day, v.days),
         origin: v.origin.trim() || null,
-        request: {
-          day: v.day,
-          start: v.start,
-          end: v.end,
-          people,
-          budgetPerPersonVnd: perPersonVnd(v.budgetTotalVnd, people),
-          interests: v.interests,
-          ...groupFields(people, v.budgetTotalVnd, v.lowestCapVnd),
-        },
-        stops: [],
+        request: tripRequest(v, v.interests),
+        days: Array.from({ length: v.days }, () => []),
       },
     });
+  }
+
+  /** TripRequest của cả chuyến: ngày đầu, khung giờ chung, mức tiền cho cả chuyến. */
+  function tripRequest(v: FormValues, interests: string[]): TripRequest {
+    const people = peopleOf(v);
+    return {
+      day: v.day,
+      start: v.start,
+      end: v.end,
+      people,
+      budgetPerPersonVnd: perPersonVnd(v.budgetTotalVnd, people),
+      interests,
+      ...groupFields(people, v.budgetTotalVnd, v.lowestCapVnd),
+    };
+  }
+
+  /** Các ngày đã chốt cộng ngày đang xem lại. */
+  const tripDays = (plan: ScheduleReply) => [...(trip?.done ?? []).map((d) => d.plan), plan];
+
+  /** Chuyến nhiều ngày, chưa tới ngày cuối: chốt ngày này rồi để Agent lập ngày sau. */
+  function nextDay(offer: Offer, plan: ScheduleReply) {
+    const done = [
+      ...(trip?.done ?? []),
+      { conversationId: offer.conversationId, request: offer.request, plan },
+    ];
+    void score(values, true, done);
   }
 
   /** Bước 6: lưu nguyên lịch Agent vừa dựng rồi mở trang của lịch đó. */
@@ -287,22 +352,29 @@ export function ItineraryWizard({
     setSaving(true);
     setFailure(null);
     try {
+      const plans = tripDays(plan);
+      const multi = plans.length > 1;
       const itinerary = await createItinerary({
-        title: defaultTitle(offer.request.day),
+        title: defaultTitle(multi ? values.day : offer.request.day, plans.length),
         source: 'agent',
-        conversationId: offer.conversationId,
+        // Chuyến nhiều ngày: cuộc chat của ngày đầu; mỗi ngày còn lại nằm trong lịch sử Lập lịch.
+        conversationId: trip?.done[0]?.conversationId ?? offer.conversationId,
         origin: values.origin.trim() || null,
-        request: offer.request,
-        stops: plan.stops.map((s) => ({
-          placeId: s.placeId,
-          start: s.start,
-          end: s.end,
-          items: s.items.map((i) => ({ itemId: i.itemId, quantity: i.quantity })),
-          note: null,
+        // Mức tiền khi lưu là của cả chuyến: server so tổng mọi ngày với nó.
+        request: multi ? tripRequest(values, offer.request.interests) : offer.request,
+        days: plans.map((p) => ({
+          stops: p.stops.map((s) => ({
+            placeId: s.placeId,
+            start: s.start,
+            end: s.end,
+            items: s.items.map((i) => ({ itemId: i.itemId, quantity: i.quantity })),
+            note: null,
+          })),
         })),
       });
       // Đã lưu: lần sau mở tab Lịch trình là một yêu cầu mới.
       remember(null);
+      setTrip(null);
       router.push(itineraryHref(itinerary.id));
     } catch (e) {
       setFailure(describeFailure(e));
@@ -317,8 +389,14 @@ export function ItineraryWizard({
 
   const request = 'offer' in stage ? stage.offer.request : null;
   const manual = stage.name === 'manual';
+  const dayCount = trip?.values.days ?? values.days;
+  const dayIndex = trip?.done.length ?? 0;
+  const multi = dayCount > 1;
+  /** Điểm đã có ở các ngày trước: không đề xuất lại ở bước chọn điểm. */
+  const used = new Set((trip?.done ?? []).flatMap((d) => d.plan.stops.map((s) => s.placeId)));
   const subtitle = request
     ? [
+        ...(multi ? [`Ngày ${dayIndex + 1}/${dayCount}`] : []),
         `${weekdayName(request.day) ?? ''} ${request.day}`.trim(),
         `${request.start}–${request.end}`,
         `${request.people} người`,
@@ -352,10 +430,44 @@ export function ItineraryWizard({
         </div>
       )}
 
+      {trip && trip.done.length > 0 && stage.name === 'form' && (
+        <div role="status" className={`${styles.asked} ${styles.resume}`}>
+          <strong>
+            Đã chốt {trip.done.length}/{trip.values.days} ngày của chuyến từ {trip.values.day}
+          </strong>
+          <span>
+            Lập tiếp ngày {trip.done.length + 1} với yêu cầu cũ, hoặc gửi một yêu cầu khác để lập
+            lại từ ngày 1.
+          </span>
+          <div className={styles.resumeActions}>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => void score(trip.values, true, trip.done)}
+            >
+              Lập tiếp ngày {trip.done.length + 1}
+            </button>
+            <button
+              type="button"
+              className={styles.linkButton}
+              onClick={() => {
+                setTrip(null);
+                remember(null);
+              }}
+            >
+              Bỏ các ngày đã chốt
+            </button>
+          </div>
+        </div>
+      )}
+
       {resume && stage.name === 'form' && (
         <div role="status" className={`${styles.asked} ${styles.resume}`}>
           <strong>
             Agent đã chấm {resume.offer.candidates.length} điểm cho{' '}
+            {(resume.values.days ?? 1) > 1
+              ? `ngày ${(resume.done ?? []).length + 1}/${resume.values.days}, `
+              : ''}
             {weekdayName(resume.offer.request.day) ?? ''} {resume.offer.request.day},{' '}
             {resume.offer.request.start}–{resume.offer.request.end}
           </strong>
@@ -411,8 +523,15 @@ export function ItineraryWizard({
       {stage.name === 'scoring' && (
         <AgentWorking
           scene={<JourneyScene />}
-          title="Agent đang lọc và chấm điểm các địa điểm"
+          title={
+            multi
+              ? `Agent đang chấm điểm cho ngày ${dayIndex + 1}/${dayCount}`
+              : 'Agent đang lọc và chấm điểm các địa điểm'
+          }
           lines={[
+            ...(multi && dayIndex > 0
+              ? [`Bỏ qua ${used.size} điểm đã có ở ${dayIndex} ngày trước`]
+              : []),
             'Đọc yêu cầu: ngày, khung giờ, số người, trần chi',
             'Tìm trong các địa điểm của TP.HCM',
             'Chấm từng điểm theo sở thích của bạn',
@@ -424,7 +543,7 @@ export function ItineraryWizard({
         <CandidatePicker
           agentText={stage.offer.text}
           request={stage.offer.request}
-          candidates={stage.offer.candidates}
+          candidates={stage.offer.candidates.filter((c) => !used.has(c.placeId))}
           warnings={stage.offer.warnings}
           initialChoices={stage.choices}
           onConfirm={(chosen, choices) => void build(stage.offer, chosen, choices)}
@@ -454,7 +573,41 @@ export function ItineraryWizard({
           plan={stage.plan}
           chatHref={conversationHref(stage.offer.conversationId)}
           saving={saving}
-          onSave={() => void saveAgentPlan(stage.offer, stage.plan)}
+          saveLabel={
+            dayIndex + 1 < dayCount
+              ? `Chốt ngày ${dayIndex + 1}, sang ngày ${dayIndex + 2}`
+              : multi
+                ? `Lưu cả chuyến ${dayCount} ngày`
+                : 'Lưu lịch'
+          }
+          progress={
+            multi ? (
+              <section className={styles.panel} aria-label="Các ngày của chuyến">
+                <h2 className={styles.panelTitle}>
+                  Ngày {dayIndex + 1}/{dayCount}
+                </h2>
+                <ul className={styles.dayDone}>
+                  {(trip?.done ?? []).map((d, i) => (
+                    <li key={d.request.day}>
+                      Ngày {i + 1} · {d.request.day}: đã chốt {d.plan.stops.length} điểm,{' '}
+                      {new Intl.NumberFormat('vi-VN').format(d.plan.cost.perPersonVnd)}đ mỗi người
+                    </li>
+                  ))}
+                  <li>
+                    Ngày {dayIndex + 1} · {stage.offer.request.day}: đang xem lại
+                  </li>
+                </ul>
+                <p className={styles.help}>
+                  Lúc lưu, server kiểm tra tổng tiền của cả {dayCount} ngày.
+                </p>
+              </section>
+            ) : undefined
+          }
+          onSave={() =>
+            dayIndex + 1 < dayCount
+              ? nextDay(stage.offer, stage.plan)
+              : void saveAgentPlan(stage.offer, stage.plan)
+          }
           onEditManually={() => {
             setFailure(null);
             setStage({
@@ -462,12 +615,24 @@ export function ItineraryWizard({
               source: 'agent',
               conversationId: stage.offer.conversationId,
               back: stage,
-              initial: {
-                title: defaultTitle(stage.offer.request.day),
-                origin: values.origin.trim() || null,
-                request: stage.offer.request,
-                stops: draftFrom(stage.plan.stops, newKey),
-              },
+              initial: multi
+                ? {
+                    title: defaultTitle(values.day, dayCount),
+                    origin: values.origin.trim() || null,
+                    request: tripRequest(values, stage.offer.request.interests),
+                    // Các ngày đã chốt, ngày đang xem, rồi các ngày chưa lập để tự xếp.
+                    days: Array.from({ length: dayCount }, (_, i) => {
+                      const plan = tripDays(stage.plan)[i];
+                      return plan ? draftFrom(plan.stops, newKey) : [];
+                    }),
+                    activeDay: dayIndex,
+                  }
+                : {
+                    title: defaultTitle(stage.offer.request.day),
+                    origin: values.origin.trim() || null,
+                    request: stage.offer.request,
+                    days: [draftFrom(stage.plan.stops, newKey)],
+                  },
             });
           }}
           onPickAgain={() =>

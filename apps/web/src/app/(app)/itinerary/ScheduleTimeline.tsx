@@ -58,7 +58,10 @@ export function ScheduleTimeline({ stops }: { stops: Stop[] }) {
 /** "Kế hoạch chi tiêu": tiền mỗi người so với trần chi, và tổng cả nhóm. */
 export function CostPanel({
   cost,
+  dayCount = 1,
 }: {
+  /** Số ngày của chuyến: hơn 1 thì số tiền là của cả chuyến. */
+  dayCount?: number;
   cost: {
     perPersonVnd: number;
     people: number;
@@ -71,7 +74,7 @@ export function CostPanel({
   return (
     <section className={styles.panel} aria-labelledby="cost-title">
       <h2 id="cost-title" className={styles.panelTitle}>
-        Kế hoạch chi tiêu
+        {dayCount > 1 ? `Chi tiêu cả chuyến ${dayCount} ngày` : 'Kế hoạch chi tiêu'}
       </h2>
       <div className={styles.costRow}>
         <label htmlFor="cost-each">Mỗi người</label>

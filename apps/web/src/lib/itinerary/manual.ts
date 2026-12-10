@@ -118,6 +118,17 @@ export function stopError(stop: DraftStop): string | null {
   return null;
 }
 
+/** Mọi ngày của bản nháp thành `days` của ItineraryInput (mục 3.2); `null` khi còn dòng sai. */
+export function toDayInputs(days: DraftStop[][]): ItineraryStopInput[][] | null {
+  const out: ItineraryStopInput[][] = [];
+  for (const day of days) {
+    const inputs = toStopInputs(day);
+    if (!inputs) return null;
+    out.push(inputs);
+  }
+  return out;
+}
+
 /** Bản nháp thành `stops` của ItineraryInput (mục 3.2); `null` khi còn dòng gõ sai. */
 export function toStopInputs(stops: DraftStop[]): ItineraryStopInput[] | null {
   if (stops.some((s) => stopError(s) !== null)) return null;
@@ -170,8 +181,14 @@ export function requestErrors(request: TripRequest): Partial<Record<string, stri
 }
 
 /** Tên gợi ý cho một lịch mới, trong giới hạn 80 ký tự. */
-export function defaultTitle(day: string): string {
+export function defaultTitle(day: string, dayCount = 1): string {
   const name = weekdayName(day);
+  if (dayCount > 1) {
+    return (name ? `Chuyến ${dayCount} ngày từ ${name} ${day}` : `Chuyến ${dayCount} ngày`).slice(
+      0,
+      ITINERARY_TITLE_MAX,
+    );
+  }
   return (name ? `Đi chơi ${name} ${day}` : 'Lịch đi chơi').slice(0, ITINERARY_TITLE_MAX);
 }
 

@@ -20,15 +20,16 @@ async function accessToken(): Promise<string | null> {
 
 export const itineraryHref = (id: string) => `/itinerary/${id}`;
 
-/** 4.1: tên, giá, thời gian đi lại, chi phí và vi phạm của một bản nháp. Không lưu gì. */
+/** 4.1: tên, giá, thời gian đi lại, chi phí và vi phạm của một bản nháp. Không lưu gì. Ngày
+ * thứ `d` của `days` là `request.day` cộng `d` ngày. */
 export async function checkItinerary(
   request: TripRequest,
-  stops: ItineraryStopInput[],
+  days: ItineraryStopInput[][],
   signal?: AbortSignal,
 ) {
   return apiCall('POST', '/itineraries/check', ItineraryCheck, {
     token: await accessToken(),
-    body: { request, stops },
+    body: { request, days: days.map((stops) => ({ stops })) },
     signal,
   });
 }

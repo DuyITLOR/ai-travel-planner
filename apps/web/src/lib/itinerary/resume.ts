@@ -4,6 +4,7 @@ import { WizardResume } from '@atp/shared';
 // Bấm "Sửa yêu cầu" hay rời trang rồi quay lại vẫn mở lại được nó, không phải chờ Agent chạy lại.
 // Chỉ giữ trong sessionStorage của tab: không có gì ở đây được lưu hay chia sẻ (brief mục 3).
 
+/** Thiếu `values.days` là chuyến 1 ngày; thiếu `done` là chưa chốt ngày nào. */
 export type Resume = WizardResume;
 
 const KEY = 'atp:itinerary:resume:v1';
@@ -35,6 +36,7 @@ export function sameRequest(a: Resume['values'], b: Resume['values']): boolean {
   const key = (v: Resume['values']) =>
     JSON.stringify({
       day: v.day,
+      days: v.days ?? 1,
       start: v.start,
       end: v.end,
       origin: v.origin.trim(),

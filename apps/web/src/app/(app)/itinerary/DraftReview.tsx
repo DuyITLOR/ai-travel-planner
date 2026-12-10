@@ -1,4 +1,5 @@
 import type { ScheduleReply } from '@atp/shared';
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import styles from './itinerary.module.css';
 import { CostPanel, ScheduleTimeline } from './ScheduleTimeline';
@@ -12,6 +13,8 @@ export function DraftReview({
   plan,
   chatHref,
   saving,
+  saveLabel = 'Lưu lịch',
+  progress,
   onSave,
   onEditManually,
   onPickAgain,
@@ -21,6 +24,10 @@ export function DraftReview({
   /** Cuộc chat chứa lịch này (đã nằm trong lịch sử của trang Lập lịch). */
   chatHref: string;
   saving: boolean;
+  /** Chuyến nhiều ngày, chưa tới ngày cuối: nút chính chốt ngày này rồi sang ngày sau. */
+  saveLabel?: string;
+  /** Các ngày đã chốt của chuyến nhiều ngày, hiện trên cột phải. */
+  progress?: ReactNode;
   onSave: () => void;
   /** Mở lịch này trong màn xếp thủ công để sửa giờ, món, thêm bớt điểm. */
   onEditManually: () => void;
@@ -73,6 +80,7 @@ export function DraftReview({
         </section>
 
         <aside className={styles.aside}>
+          {progress}
           <CostPanel cost={plan.cost} />
 
           <div className={styles.actions}>
@@ -82,7 +90,7 @@ export function DraftReview({
               disabled={!savable || saving}
               onClick={onSave}
             >
-              {saving ? 'Đang lưu…' : 'Lưu lịch'}
+              {saving ? 'Đang lưu…' : saveLabel}
             </button>
             {!savable && (
               <p className={styles.footNote}>

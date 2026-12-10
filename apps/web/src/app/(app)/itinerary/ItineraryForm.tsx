@@ -6,9 +6,11 @@ import { PinIcon } from '@/components/icons/PinIcon';
 import { RainIcon } from '@/components/icons/RainIcon';
 import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import {
+  DAYS_MAX,
   INTERESTS_MAX,
   ORIGIN_MAX,
   PEOPLE_MAX,
+  addDays,
   parseVnd,
   perPersonVnd,
   validate,
@@ -21,7 +23,10 @@ export type RainDay = { day: string; rainProbabilityMax: number };
 
 /** Những gì người dùng nhập ở bước 1; wizard giữ lại để "Sửa yêu cầu" mở lại đúng như cũ. */
 export type FormValues = {
+  /** Ngày đầu tiên của chuyến. */
   day: string;
+  /** Số ngày liền nhau, 1 tới 7; mọi ngày dùng chung khung giờ. */
+  days: number;
   start: string;
   end: string;
   origin: string;
@@ -75,7 +80,14 @@ export function ItineraryForm({
   const people = peopleOf(v);
   const each = perPersonVnd(v.budgetTotalVnd, people);
   const dayName = weekdayName(v.day);
-  const rain = rainDays.find((r) => r.day === v.day);
+  const multi = v.days > 1;
+  const lastDay = addDays(v.day, v.days - 1);
+  const lastName = weekdayName(lastDay);
+  const range = Array.from({ length: v.days }, (_, i) => addDays(v.day, i));
+  // Ngày mưa nhiều nhất trong chuyến, trong các ngày có dự báo.
+  const rain = rainDays
+    .filter((r) => range.includes(r.day))
+    .sort((a, b) => b.rainProbabilityMax - a.rainProbabilityMax)[0];
   const errors = validate(
     {
       day: v.day,
@@ -85,6 +97,7 @@ export function ItineraryForm({
       people,
       budgetTotalVnd: v.budgetTotalVnd,
       interests: v.interests,
+      trip: { dayIndex: 0, dayCount: v.days, avoid: [] },
     },
     today,
   );
@@ -130,7 +143,7 @@ export function ItineraryForm({
         <div className={styles.row3}>
           <div className={styles.field}>
             <label htmlFor={f('day')} className={styles.label}>
-              Ngày đi
+              {multi ? 'Ngày đầu' : 'Ngày đi'}
             </label>
             <input
               id={f('day')}
@@ -171,6 +184,34 @@ export function ItineraryForm({
             />
             {fieldError('end')}
           </div>
+        </div>
+
+        <div className={styles.field}>
+          <label htmlFor={f('days')} className={styles.label}>
+            Số ngày
+          </label>
+          <select
+            id={f('days')}
+            className={styles.input}
+            value={v.days}
+            aria-describedby={f('days-help')}
+            onChange={(e) => set({ days: Number(e.target.value) })}
+          >
+            {Array.from({ length: DAYS_MAX }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? '1 ngày' : `${n} ngày liền nhau`}
+              </option>
+            ))}
+          </select>
+          <span id={f('days-help')} className={styles.help}>
+            {multi
+              ? `Từ ${dayName ?? ''} ${v.day} tới ${lastName ?? ''} ${lastDay}, mỗi ngày ${v.start}–${v.end}. ${
+                  v.mode === 'agent'
+                    ? 'Agent lập từng ngày một: bạn chọn điểm và xem lại từng ngày, điểm đã đi không lặp lại.'
+                    : 'Bạn xếp từng ngày trong cùng một lịch.'
+                }`
+              : 'Đi nhiều ngày thì Agent lập từng ngày một, tiền là tổng cả chuyến.'}
+          </span>
         </div>
 
         <div className={styles.field}>
@@ -239,7 +280,9 @@ export function ItineraryForm({
 
           <div className={styles.field}>
             <label htmlFor={f('budget')} className={styles.label}>
-              {v.who === 'group' ? 'Tổng tiền nhóm cho ngày này' : 'Tiền cho ngày này'}
+              {v.who === 'group'
+                ? `Tổng tiền nhóm cho ${multi ? 'cả chuyến' : 'ngày này'}`
+                : `Tiền cho ${multi ? 'cả chuyến' : 'ngày này'}`}
             </label>
             <div className={styles.inputSuffix}>
               <input
@@ -255,18 +298,22 @@ export function ItineraryForm({
               <span aria-hidden="true">đ</span>
             </div>
             {fieldError('budget') ??
-              (each > 0 && people > 1 && (
+              (each > 0 && people > 1 ? (
                 <span className={styles.help}>
-                  Mỗi người tối đa <strong>{money.format(each)}đ</strong>, chia đều cho {people}{' '}
-                  người.
+                  Mỗi người tối đa <strong>{money.format(each)}đ</strong>
+                  {multi ? ` cho cả ${v.days} ngày` : ''}, chia đều cho {people} người.
                 </span>
-              ))}
+              ) : each > 0 && multi ? (
+                <span className={styles.help}>
+                  Cho cả {v.days} ngày. Agent chia đều phần còn lại cho các ngày chưa lập.
+                </span>
+              ) : null)}
           </div>
 
           {v.who === 'group' && (
             <div className={styles.field}>
               <label htmlFor={f('cap')} className={styles.label}>
-                Mức trần thấp nhất của một thành viên
+                Mức trần thấp nhất của một thành viên{multi ? ' (cả chuyến)' : ''}
               </label>
               <div className={styles.inputSuffix}>
                 <input
@@ -293,7 +340,7 @@ export function ItineraryForm({
           className={styles.fieldset}
           aria-describedby={shown('interests') ? f('interests-error') : undefined}
         >
-          <legend className={styles.label}>Sở thích cho ngày này</legend>
+          <legend className={styles.label}>Sở thích cho {multi ? 'chuyến này' : 'ngày này'}</legend>
           <div className={styles.chips}>
             {options.map((code) => (
               <button
@@ -362,8 +409,8 @@ export function ItineraryForm({
           {rain && (
             <p className={styles.rainNote}>
               <RainIcon size={18} />
-              Dự báo mưa {rain.rainProbabilityMax}% ngày này. Nên ưu tiên điểm trong nhà khi chọn
-              điểm.
+              Dự báo mưa {rain.rainProbabilityMax}% {multi ? `ngày ${rain.day}` : 'ngày này'}. Nên
+              ưu tiên điểm trong nhà khi chọn điểm.
             </p>
           )}
           <ul className={styles.plainList}>
@@ -374,9 +421,21 @@ export function ItineraryForm({
                   : 'Sở thích bạn chọn ở form'}
               </li>
             )}
-            <li>Giờ mở cửa {dayName ? `của ${dayName}` : 'trong ngày'}</li>
+            <li>
+              Giờ mở cửa{' '}
+              {multi
+                ? `của từng ngày trong ${v.days} ngày`
+                : dayName
+                  ? `của ${dayName}`
+                  : 'trong ngày'}
+            </li>
             <li>Thời gian đi xe máy giữa các điểm</li>
-            {each > 0 && <li>Trần chi {money.format(each)}đ mỗi người</li>}
+            {each > 0 && (
+              <li>
+                Trần chi {money.format(each)}đ mỗi người{multi ? ` cho cả ${v.days} ngày` : ''}
+              </li>
+            )}
+            {multi && v.mode === 'agent' && <li>Không lặp lại điểm đã đi ở các ngày trước</li>}
           </ul>
         </section>
         <button type="submit" form={f('form')} className={`${styles.submit} ${styles.submitAside}`}>

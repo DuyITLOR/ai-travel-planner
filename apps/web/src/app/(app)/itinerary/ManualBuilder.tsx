@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ITINERARY_DAYS_MAX,
   ITINERARY_NOTE_MAX,
   ITINERARY_QUANTITY_MAX,
   ITINERARY_STOPS_MAX,
@@ -27,9 +28,9 @@ import {
   setQuantity,
   sortStops,
   stopError,
-  toStopInputs,
+  toDayInputs,
 } from '@/lib/itinerary/manual';
-import { PEOPLE_MAX, parseVnd, weekdayName } from '@/lib/itinerary/request';
+import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
 import styles from './itinerary.module.css';
 import { CostPanel, vnd } from './ScheduleTimeline';
@@ -43,9 +44,16 @@ const CHECK_DELAY_MS = 400;
 export type BuilderInitial = {
   title: string;
   origin: string | null;
+  /** `day` là ngày đầu; mức tiền là cho cả chuyến. */
   request: TripRequest;
-  stops: DraftStop[];
+  /** Các điểm của từng ngày, 1 tới 7 ngày; ngày thứ `d` là `request.day` cộng `d` ngày. */
+  days: DraftStop[][];
+  /** Ngày mở sẵn, từ 0. */
+  activeDay?: number;
 };
+
+/** "12/12" của một ngày `YYYY-MM-DD`. */
+const shortDate = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 
 /**
  * Xếp lịch thủ công: người dùng tự chọn điểm, giờ, món và ghi chú. Sau mỗi lần sửa, bản nháp được
@@ -77,7 +85,19 @@ export function ManualBuilder({
   const f = (name: string) => `${ids}-${name}`;
   const [title, setTitle] = useState(initial.title);
   const [request, setRequest] = useState<TripRequest>(initial.request);
-  const [stops, setStops] = useState<DraftStop[]>(initial.stops);
+  const [days, setDays] = useState<DraftStop[][]>(
+    initial.days.length > 0 ? initial.days.slice(0, ITINERARY_DAYS_MAX) : [[]],
+  );
+  const [active, setActive] = useState(
+    Math.min(Math.max(initial.activeDay ?? 0, 0), Math.max(initial.days.length - 1, 0)),
+  );
+  const stops = days[active] ?? [];
+  /** Sửa các điểm của ngày đang mở. */
+  const setStops = (change: (list: DraftStop[]) => DraftStop[]) =>
+    setDays((all) => all.map((d, i) => (i === active ? change(d) : d)));
+  const multi = days.length > 1;
+  const dates = days.map((_, i) => addDays(request.day, i));
+  const activeDate = dates[active] ?? request.day;
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | ''>('');
   const [shown, setShown] = useState(PAGE);
@@ -93,9 +113,9 @@ export function ManualBuilder({
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   const reqErrors = requestErrors(request);
   const requestValid = Object.keys(reqErrors).length === 0;
-  const inputs = useMemo(() => toStopInputs(stops), [stops]);
+  const inputs = useMemo(() => toDayInputs(days), [days]);
   /** Bản nháp gửi được, dạng chuỗi: effect chỉ chạy lại khi nội dung thật sự đổi. */
-  const draftKey = requestValid && inputs ? JSON.stringify({ request, stops: inputs }) : null;
+  const draftKey = requestValid && inputs ? JSON.stringify({ request, days: inputs }) : null;
 
   useEffect(() => {
     if (draftKey === null) {
@@ -106,9 +126,9 @@ export function ManualBuilder({
     const controller = new AbortController();
     setChecking(true);
     const timer = setTimeout(() => {
-      const draft: { request: TripRequest; stops: NonNullable<typeof inputs> } =
+      const draft: { request: TripRequest; days: NonNullable<typeof inputs> } =
         JSON.parse(draftKey);
-      checkItinerary(draft.request, draft.stops, controller.signal)
+      checkItinerary(draft.request, draft.days, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
           setChecked(result);
@@ -147,7 +167,7 @@ export function ManualBuilder({
       conversationId,
       origin: initial.origin,
       request,
-      stops: inputs,
+      days: inputs.map((dayStops) => ({ stops: dayStops })),
     };
     try {
       const saved = itineraryId
@@ -168,20 +188,39 @@ export function ManualBuilder({
   const dayName = weekdayName(request.day);
   const titleOk = title.trim().length >= 1 && title.trim().length <= ITINERARY_TITLE_MAX;
   const violations = checked?.violations ?? [];
+  /** Kết quả kiểm tra của ngày đang mở; chỉ dùng khi khớp đúng số ngày của bản nháp. */
+  const dayCheck = checked?.days.length === days.length ? checked.days[active] : undefined;
+  const dayViolations = dayCheck?.violations ?? [];
+  /** Vi phạm không hiện được dưới một điểm của ngày đang mở: của ngày khác, hay của cả chuyến. */
   const general = violations.filter(
-    (v) => !v.placeId || !stops.some((s) => s.placeId === v.placeId),
+    (v) =>
+      !v.placeId ||
+      (multi && v.day !== undefined && v.day !== activeDate) ||
+      !stops.some((s) => s.placeId === v.placeId),
   );
+  const dayLabel = (day: string | undefined) => {
+    const i = day === undefined ? -1 : dates.indexOf(day);
+    return multi && i >= 0 ? `Ngày ${i + 1}: ` : '';
+  };
+  const emptyDay = days.findIndex((d) => d.length === 0);
   const canSave =
-    titleOk &&
-    requestValid &&
-    inputs !== null &&
-    stops.length > 0 &&
-    !checking &&
-    !!checked?.complete;
+    titleOk && requestValid && inputs !== null && emptyDay < 0 && !checking && !!checked?.complete;
 
   /** Dòng của api cho một điểm dừng: cùng địa điểm, cùng giờ. */
   const viewOf = (s: DraftStop) =>
-    checked?.stops.find((v) => v.placeId === s.placeId && v.start === s.start && v.end === s.end);
+    dayCheck?.stops.find((v) => v.placeId === s.placeId && v.start === s.start && v.end === s.end);
+
+  function addDay() {
+    if (days.length >= ITINERARY_DAYS_MAX) return;
+    setDays((all) => [...all, []]);
+    setActive(days.length);
+  }
+
+  function removeDay(index: number) {
+    if (days.length <= 1) return;
+    setDays((all) => all.filter((_, i) => i !== index));
+    setActive((a) => Math.min(a > index ? a - 1 : a, days.length - 2));
+  }
 
   const reqError = (field: string) =>
     reqErrors[field] ? (
@@ -193,11 +232,15 @@ export function ManualBuilder({
     reqErrors[field] ? { 'aria-invalid': true, 'aria-describedby': f(`${field}-error`) } : {};
 
   let status: React.ReactNode;
-  if (stops.length === 0) {
+  if (emptyDay >= 0) {
     status = (
       <div role="status" className={styles.asked}>
-        <strong>Chưa có điểm nào</strong>
-        <span>Thêm địa điểm ở danh sách bên dưới để bắt đầu.</span>
+        <strong>{multi ? `Ngày ${emptyDay + 1} chưa có điểm nào` : 'Chưa có điểm nào'}</strong>
+        <span>
+          {multi
+            ? 'Mỗi ngày cần ít nhất một điểm. Chọn ngày đó rồi thêm địa điểm, hoặc bỏ ngày đó đi.'
+            : 'Thêm địa điểm ở danh sách bên dưới để bắt đầu.'}
+        </span>
       </div>
     );
   } else if (!requestValid || inputs === null) {
@@ -235,11 +278,14 @@ export function ManualBuilder({
         {general.length > 0 ? (
           <ul>
             {general.map((v, i) => (
-              <li key={`${v.rule}-${i}`}>{v.message}</li>
+              <li key={`${v.rule}-${i}`}>
+                {dayLabel(v.day)}
+                {v.message}
+              </li>
             ))}
           </ul>
         ) : (
-          <span>Xem dòng đỏ dưới từng điểm.</span>
+          <span>Xem dòng đỏ dưới từng điểm{multi ? ' của từng ngày' : ''}.</span>
         )}
       </div>
     );
@@ -284,7 +330,7 @@ export function ManualBuilder({
           <div className={styles.row3}>
             <div className={styles.field}>
               <label htmlFor={f('day')} className={styles.label}>
-                Ngày đi
+                {multi ? 'Ngày đầu' : 'Ngày đi'}
               </label>
               <input
                 id={f('day')}
@@ -294,7 +340,15 @@ export function ManualBuilder({
                 onChange={(e) => patchRequest({ day: e.target.value })}
                 {...reqInvalid('day')}
               />
-              {reqError('day') ?? (dayName && <span className={styles.help}>{dayName}</span>)}
+              {reqError('day') ??
+                (dayName && (
+                  <span className={styles.help}>
+                    {dayName}
+                    {multi
+                      ? ` → ${weekdayName(dates[dates.length - 1] ?? '') ?? ''} ${shortDate(dates[dates.length - 1] ?? '')}`
+                      : ''}
+                  </span>
+                ))}
             </div>
             <div className={styles.field}>
               <label htmlFor={f('start')} className={styles.label}>
@@ -346,7 +400,7 @@ export function ManualBuilder({
             </div>
             <div className={styles.field}>
               <label htmlFor={f('budget')} className={styles.label}>
-                Trần chi mỗi người
+                Trần chi mỗi người{multi ? ' (cả chuyến)' : ''}
               </label>
               <div className={styles.inputSuffix}>
                 <input
@@ -370,11 +424,44 @@ export function ManualBuilder({
 
         <section className={styles.card} aria-labelledby={f('stops')}>
           <h2 id={f('stops')} className={styles.sectionTitle}>
-            Các điểm trong ngày{' '}
+            {multi ? `Các điểm ngày ${active + 1}` : 'Các điểm trong ngày'}{' '}
             <span className={styles.count}>
               {stops.length}/{ITINERARY_STOPS_MAX}
             </span>
           </h2>
+          <div className={styles.dayTabs} role="group" aria-label="Các ngày của chuyến">
+            {dates.map((day, i) => {
+              const broken = checked?.days[i]?.violations.length ?? 0;
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className={styles.chip}
+                  aria-pressed={i === active}
+                  onClick={() => setActive(i)}
+                >
+                  Ngày {i + 1} · {weekdayName(day) ?? ''} {shortDate(day)}
+                  {broken > 0 && <span className={styles.dayBroken}> · {broken} lỗi</span>}
+                </button>
+              );
+            })}
+            {days.length < ITINERARY_DAYS_MAX && (
+              <button type="button" className={styles.textButton} onClick={addDay}>
+                + Thêm ngày
+              </button>
+            )}
+            {multi && (
+              <button type="button" className={styles.textButton} onClick={() => removeDay(active)}>
+                Bỏ ngày {active + 1}
+              </button>
+            )}
+          </div>
+          {multi && dayCheck && (
+            <p className={styles.help}>
+              {weekdayName(activeDate)} {activeDate} · ngày này mỗi người{' '}
+              {vnd(dayCheck.cost.perPersonVnd)}
+            </p>
+          )}
           {stops.length === 0 ? (
             <p className={styles.help}>
               Lịch đang trống. Chọn địa điểm ở phần &quot;Thêm địa điểm&quot; bên dưới; giờ đến và
@@ -387,7 +474,7 @@ export function ManualBuilder({
                 const view = viewOf(s);
                 const name = view?.name ?? place?.name ?? s.placeId;
                 const error = stopError(s);
-                const own = violations.filter((v) => v.placeId === s.placeId);
+                const own = dayViolations.filter((v) => v.placeId === s.placeId);
                 const menu = place?.menu_items ?? [];
                 const chosen = s.items.reduce((n, it) => n + it.quantity, 0);
                 return (
@@ -605,6 +692,9 @@ export function ManualBuilder({
             <ul className={styles.mResults}>
               {found.slice(0, shown).map((p) => {
                 const times = stops.filter((s) => s.placeId === p.id).length;
+                const elsewhere = days.findIndex(
+                  (d, i) => i !== active && d.some((s) => s.placeId === p.id),
+                );
                 return (
                   <li key={p.id}>
                     <div className={styles.stopMain}>
@@ -614,7 +704,11 @@ export function ManualBuilder({
                       <span className={styles.candMeta}>
                         {CATEGORY_LABEL[p.category] ?? p.category} · {p.district} · khoảng{' '}
                         {p.typical_duration_min} phút
-                        {times > 0 ? ' · đã có trong lịch' : ''}
+                        {times > 0
+                          ? ' · đã có trong ngày này'
+                          : elsewhere >= 0
+                            ? ` · đã có ở ngày ${elsewhere + 1}`
+                            : ''}
                       </span>
                     </div>
                     <button
@@ -645,7 +739,7 @@ export function ManualBuilder({
 
       <aside className={styles.aside}>
         {status}
-        {checked && <CostPanel cost={checked.cost} />}
+        {checked && <CostPanel cost={checked.cost} dayCount={checked.days.length} />}
         {failure && (
           <div role="alert" className={styles.alert}>
             <strong>{failure.text}</strong>

@@ -27,7 +27,8 @@ export function SavedList({ itineraries }: { itineraries: ItinerarySummary[] }) 
                 <strong>{it.title}</strong>
                 <span>
                   {[
-                    `${weekdayName(it.day) ?? ''} ${it.day}`.trim(),
+                    `${weekdayName(it.day) ?? ''} ${it.day}`.trim() +
+                      (it.dayCount > 1 ? ` · ${it.dayCount} ngày` : ''),
                     `${it.start}–${it.end}`,
                     `${it.people} người`,
                     `${it.stopCount} điểm`,

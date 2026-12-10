@@ -12,7 +12,7 @@ import { type PlannerPlace, draftFrom } from '@/lib/itinerary/manual';
 import { weekdayName } from '@/lib/itinerary/request';
 import styles from '../itinerary.module.css';
 import { ManualBuilder } from '../ManualBuilder';
-import { CostPanel, ScheduleTimeline } from '../ScheduleTimeline';
+import { CostPanel, ScheduleTimeline, vnd } from '../ScheduleTimeline';
 
 const LIST_PATH = '/itinerary';
 
@@ -38,8 +38,11 @@ export function SavedItinerary({
   const draftKey = useRef(0);
 
   const { request } = itinerary;
+  const multi = itinerary.days.length > 1;
+  const last = itinerary.days[itinerary.days.length - 1]?.day ?? request.day;
   const subtitle = [
-    `${weekdayName(request.day) ?? ''} ${request.day}`.trim(),
+    `${weekdayName(request.day) ?? ''} ${request.day}`.trim() +
+      (multi ? ` → ${weekdayName(last) ?? ''} ${last} (${itinerary.days.length} ngày)` : ''),
     `${request.start}–${request.end}`,
     `${request.people} người`,
   ].join(' · ');
@@ -82,7 +85,9 @@ export function SavedItinerary({
             title: itinerary.title,
             origin: itinerary.origin,
             request: itinerary.request,
-            stops: draftFrom(itinerary.stops, () => `stop-${(draftKey.current += 1)}`),
+            days: itinerary.days.map((d) =>
+              draftFrom(d.stops, () => `stop-${(draftKey.current += 1)}`),
+            ),
           }}
           backLabel="Huỷ chỉnh sửa"
           onBack={() => setEditing(false)}
@@ -103,7 +108,12 @@ export function SavedItinerary({
               </strong>
               <ul>
                 {itinerary.violations.map((v, i) => (
-                  <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>{v.message}</li>
+                  <li key={`${v.rule}-${v.placeId ?? ''}-${i}`}>
+                    {multi && v.day
+                      ? `Ngày ${itinerary.days.findIndex((d) => d.day === v.day) + 1}: `
+                      : ''}
+                    {v.message}
+                  </li>
                 ))}
               </ul>
             </div>
@@ -125,11 +135,23 @@ export function SavedItinerary({
               {itinerary.origin && (
                 <p className={styles.agentLine}>Xuất phát từ: {itinerary.origin}</p>
               )}
-              <ScheduleTimeline stops={itinerary.stops} />
+              {multi ? (
+                itinerary.days.map((d, i) => (
+                  <section key={d.day} aria-labelledby={`saved-day-${i}`}>
+                    <h3 id={`saved-day-${i}`} className={styles.dayHead}>
+                      Ngày {i + 1} · {weekdayName(d.day)} {d.day}
+                      <small>Mỗi người {vnd(d.cost.perPersonVnd)}</small>
+                    </h3>
+                    <ScheduleTimeline stops={d.stops} />
+                  </section>
+                ))
+              ) : (
+                <ScheduleTimeline stops={itinerary.stops} />
+              )}
             </section>
 
             <aside className={styles.aside}>
-              <CostPanel cost={itinerary.cost} />
+              <CostPanel cost={itinerary.cost} dayCount={itinerary.days.length} />
               <div className={styles.actions}>
                 <button
                   type="button"

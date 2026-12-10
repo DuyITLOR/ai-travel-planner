@@ -1,4 +1,4 @@
-import { AGENT_MESSAGE_MAX } from '@atp/shared';
+import { AGENT_MESSAGE_MAX, ITINERARY_DAYS_MAX } from '@atp/shared';
 
 // Luồng Lịch trình (artboard W07): form thay cho lời nhắn tự do. Api chỉ nhận lời nhắn
 // (docs/contract/agent.md 4.1), nên form được viết thành một tin đủ ngày, giờ, số người, mức chi.
@@ -7,6 +7,8 @@ export const PEOPLE_MAX = 20;
 export const ORIGIN_MAX = 120;
 /** Như giới hạn `interests` của TripRequest (docs/contract/agent.md mục 3). */
 export const INTERESTS_MAX = 10;
+/** Như `days` của docs/contract/itineraries.md mục 3.2. */
+export const DAYS_MAX = ITINERARY_DAYS_MAX;
 
 export type ItineraryInput = {
   /** `YYYY-MM-DD`, giờ TP.HCM. */
@@ -20,6 +22,11 @@ export type ItineraryInput = {
   budgetTotalVnd: number;
   /** Nhãn sở thích tiếng Việt người dùng chọn trong form. */
   interests: string[];
+  /**
+   * Chuyến nhiều ngày: Agent lập từng ngày một. `dayIndex` từ 0; `avoid` là tên các điểm đã có ở
+   * những ngày trước, để Agent không đề xuất lại.
+   */
+  trip?: { dayIndex: number; dayCount: number; avoid: string[] };
 };
 
 const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
@@ -34,6 +41,20 @@ export function weekdayName(day: string): string | null {
   // 2026-02-31 không phải một ngày: Date tự dời sang tháng 3.
   if (date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
   return WEEKDAYS[date.getUTCDay()] ?? null;
+}
+
+/** Ngày `YYYY-MM-DD` sau `day` `n` ngày, tính bằng UTC; `day` sai dạng thì trả nguyên. */
+export function addDays(day: string, n: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m || weekdayName(day) === null) return day;
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n));
+  return date.toISOString().slice(0, 10);
+}
+
+/** Phần tiền cho một ngày: chia đều số còn lại cho số ngày còn lại, làm tròn xuống tới đồng. */
+export function evenShare(remainingVnd: number, daysLeft: number): number {
+  if (!Number.isInteger(daysLeft) || daysLeft < 1) return 0;
+  return Math.floor(Math.max(0, remainingVnd) / daysLeft);
 }
 
 /** Ô tiền chỉ giữ chữ số; trả số nguyên VND (rỗng là 0), tối đa 12 chữ số. */
@@ -80,9 +101,16 @@ export function validate(input: ItineraryInput, today: string): Partial<Record<s
     errors.people = `Số người từ 1 tới ${PEOPLE_MAX}.`;
   }
   if (perPersonVnd(input.budgetTotalVnd, input.people) < 1) {
-    errors.budget = 'Nhập số tiền cho ngày này.';
+    errors.budget =
+      (input.trip?.dayCount ?? 1) > 1
+        ? 'Nhập số tiền cho cả chuyến.'
+        : 'Nhập số tiền cho ngày này.';
   }
   // Thiếu sở thích thì Agent hỏi lại thay vì đề xuất điểm.
+  const days = input.trip?.dayCount ?? 1;
+  if (!Number.isInteger(days) || days < 1 || days > DAYS_MAX) {
+    errors.days = `Chuyến đi từ 1 tới ${DAYS_MAX} ngày.`;
+  }
   if (input.interests.length < 1 || input.interests.length > INTERESTS_MAX) {
     errors.interests = `Chọn từ 1 tới ${INTERESTS_MAX} sở thích.`;
   }
@@ -109,5 +137,18 @@ export function requestMessage(input: ItineraryInput): string {
     .filter(Boolean)
     .slice(0, INTERESTS_MAX);
   if (interests.length > 0) parts.push(`Sở thích: ${interests.join(', ')}.`);
+  const trip = input.trip;
+  if (trip && trip.dayCount > 1) {
+    parts.splice(
+      1,
+      0,
+      `Đây là ngày ${trip.dayIndex + 1}/${trip.dayCount} của một chuyến nhiều ngày.`,
+    );
+    // Đặt cuối: tin quá dài thì phần bị cắt là danh sách này, không phải yêu cầu.
+    const avoid = trip.avoid.map((n) => oneLine(n, 60)).filter(Boolean);
+    if (avoid.length > 0) {
+      parts.push(`Các ngày trước đã đi: ${avoid.join(', ')}. Đừng đề xuất lại những điểm này.`);
+    }
+  }
   return parts.join(' ').slice(0, AGENT_MESSAGE_MAX);
 }
