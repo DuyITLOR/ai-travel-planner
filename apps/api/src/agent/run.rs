@@ -1,5 +1,5 @@
 //! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
-//! final JSON answer, within 12 tool calls and 90 seconds per request; `/agent/schedule`
+//! final JSON answer, within 12 tool calls and 300 seconds per request; `/agent/schedule`
 //! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
 //! model says, the server builds the reply: names, prices and amounts come from the data, and
 //! the rules run a last time on the schedule returned.
@@ -29,7 +29,7 @@ use super::{
 /// Section 4.4: tool calls per request.
 pub const MAX_TOOL_CALLS: usize = 12;
 /// Section 4.4: time per request.
-pub const DEADLINE: Duration = Duration::from_secs(90);
+pub const DEADLINE: Duration = Duration::from_secs(300);
 /// Section 4.4: repair rounds of `/agent/schedule`.
 pub const REPAIR_ROUNDS: usize = 2;
 /// Section 2 `agent-failed`: one reminder after an answer that is not the JSON asked for.
@@ -373,7 +373,7 @@ enum PlanStep {
 }
 
 /// The planning call gets at most this share of the time left, so the loop keeps the rest:
-/// 30 of the contract's 90 s.
+/// 100 of the contract's 300 s.
 const PLAN_SHARE: u32 = 3;
 
 /// One model call without tools that plans the searches (`agent::planner`), bounded by a third
@@ -902,7 +902,7 @@ async fn schedule_inner(
         .await?
         else {
             warnings.push(
-                "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),
+                "Agent đã hết thời gian 300 giây; đây là bản lịch tốt nhất đã có.".to_string(),
             );
             break;
         };

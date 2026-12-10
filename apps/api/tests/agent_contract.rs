@@ -3137,8 +3137,8 @@ async fn s4_1_an_existing_conversation_gets_the_turn() {
 }
 
 #[tokio::test]
-async fn s4_1_past_120_seconds_the_turn_ends_with_agent_failed() {
-    // The agent's own 90 s stay; only the turn's limit is short, so the turn limit decides.
+async fn s4_1_past_330_seconds_the_turn_ends_with_agent_failed() {
+    // The agent's own 300 s stay; only the turn's limit is short, so the turn limit decides.
     let model = Scripted::new(vec![Step::Hang]);
     let app = build_app(
         &config(),
@@ -3153,13 +3153,13 @@ async fn s4_1_past_120_seconds_the_turn_ends_with_agent_failed() {
 }
 
 #[test]
-fn s4_1_the_turn_limit_is_the_contracts_120_seconds() {
+fn s4_1_the_turn_limit_is_the_contracts_330_seconds() {
     let doc = contract();
     let start = doc.find("### 4.1").expect("section 4.1");
     let end = doc.find("### 4.2").expect("section 4.2");
-    assert!(doc[start..end].contains("**120 giây**"));
+    assert!(doc[start..end].contains("**330 giây**"));
     let state = AppState::new(Db::disabled());
-    assert_eq!(state.agent_turn_timeout, Duration::from_secs(120));
+    assert_eq!(state.agent_turn_timeout, Duration::from_secs(330));
 }
 
 // ---------- 4.2 the selection and the background schedule turn ----------
@@ -3375,8 +3375,8 @@ async fn s4_2_a_gateway_error_ends_the_turn_with_agent_unavailable() {
 }
 
 #[tokio::test]
-async fn s4_2_past_120_seconds_the_turn_ends_with_agent_failed() {
-    // The agent's own 90 s stay; only the turn's limit is short, so the turn limit decides.
+async fn s4_2_past_330_seconds_the_turn_ends_with_agent_failed() {
+    // The agent's own 300 s stay; only the turn's limit is short, so the turn limit decides.
     let model = Scripted::new(vec![Step::Hang]);
     let app = build_app(
         &config(),
@@ -3392,11 +3392,11 @@ async fn s4_2_past_120_seconds_the_turn_ends_with_agent_failed() {
 }
 
 #[test]
-fn s4_2_the_turn_limit_is_the_contracts_120_seconds() {
+fn s4_2_the_turn_limit_is_the_contracts_330_seconds() {
     let doc = contract();
     let start = doc.find("### 4.2").expect("section 4.2");
     let end = doc.find("### 4.3").expect("section 4.3");
-    assert!(doc[start..end].contains("**120 giây**"));
+    assert!(doc[start..end].contains("**330 giây**"));
 }
 
 /// The names of these places in the data set (`data/places.json`), in this order.

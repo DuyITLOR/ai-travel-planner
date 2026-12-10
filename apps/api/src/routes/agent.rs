@@ -42,9 +42,9 @@ use crate::{
 /// Section 1: 20 messages of 2000 Vietnamese characters reach about 120 KB.
 pub const MAX_BODY_BYTES: usize = 128 * 1024;
 
-/// Sections 4.1 and 4.2: a background turn ends within 120 s in all, on top of the agent's own
-/// 90 s of section 4.4, so the web (which waits 130 s) always sees a message.
-pub const TURN_TIMEOUT: Duration = Duration::from_secs(120);
+/// Sections 4.1 and 4.2: a background turn ends within 330 s in all, on top of the agent's own
+/// 300 s of section 4.4, so the web (which waits 340 s) always sees a message.
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Asia/Ho_Chi_Minh has no daylight saving time: always UTC+7.
 const VIETNAM_OFFSET_HOURS: i64 = 7;

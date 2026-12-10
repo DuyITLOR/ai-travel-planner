@@ -4,8 +4,8 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 
 // Nhận câu trả lời của Agent qua Supabase Realtime (docs/contract/agent.md mục 4.1, 4.8).
 
-/** 4.1: quá chừng này không thấy tin Agent thì coi lượt là hỏng (server tự dừng ở 120 s). */
-export const REPLY_TIMEOUT_MS = 130_000;
+/** 4.1: quá chừng này không thấy tin Agent thì coi lượt là hỏng (server tự dừng ở 330 s). */
+export const REPLY_TIMEOUT_MS = 340_000;
 
 /**
  * 4.8: trong lúc chờ, đọc lại 4.7 sau mỗi khoảng này. `SUBSCRIBED` không bảo đảm Supabase đã theo
@@ -36,7 +36,7 @@ export function pollReply(
         return;
       }
     } catch {
-      // Mạng chập chờn: lần sau đọc lại; Realtime hay hẹn giờ 130 s vẫn còn.
+      // Mạng chập chờn: lần sau đọc lại; Realtime hay hẹn giờ 340 s vẫn còn.
     }
     if (!stopped) timer = setTimeout(() => void tick(), intervalMs);
   };
@@ -68,7 +68,7 @@ export function watchConversation(
       if (stopped) return;
       await client.realtime.setAuth(data.session?.access_token ?? null);
     } catch {
-      // Không lấy được phiên: vẫn subscribe; GET 4.7 sau SUBSCRIBED và hẹn giờ 130 s lo phần còn lại.
+      // Không lấy được phiên: vẫn subscribe; GET 4.7 sau SUBSCRIBED và hẹn giờ 340 s lo phần còn lại.
     }
     if (stopped) return;
     channel = client

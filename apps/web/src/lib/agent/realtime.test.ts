@@ -105,8 +105,8 @@ describe('replyFor (section 4.1: the message that ends the turn)', () => {
     expect(replyFor([older], 0)).toBeNull();
   });
 
-  it('waits longer than the server turn limit of 120 s', () => {
-    expect(REPLY_TIMEOUT_MS).toBe(130_000);
+  it('waits longer than the server turn limit of 330 s', () => {
+    expect(REPLY_TIMEOUT_MS).toBe(340_000);
   });
 });
 
@@ -237,7 +237,7 @@ describe('pollReply (section 4.8: reread 4.7 while waiting)', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it('polls well inside the 130 s wait', () => {
+  it('polls well inside the 340 s wait', () => {
     expect(POLL_INTERVAL_MS).toBeLessThan(REPLY_TIMEOUT_MS / 10);
   });
 });
