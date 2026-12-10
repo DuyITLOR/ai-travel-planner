@@ -4,6 +4,11 @@
 # `|| true` or `--passWithNoTests`: a check that cannot fail is not a check.
 # The Rust version is pinned in apps/api/rust-toolchain.toml and here, so a re-run of a tag
 # uses the same clippy and rustfmt.
+#
+# Jobs run on the self-hosted runner on the deploy VPS (label `travel`), one at a time, inside a
+# systemd unit capped at 1.8 GB RAM / 1.5 CPU with CARGO_BUILD_JOBS=1. A pull request from a fork
+# never reaches that machine: it runs on a GitHub-hosted runner instead (the repo is public), and
+# fork runs also need a maintainer's approval (Settings → Actions → all outside collaborators).
 name: CI
 
 on:
@@ -22,9 +27,14 @@ permissions:
 jobs:
   lint:
     name: lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # On the VPS, keep cargo's build output outside the workspace (checkout cleans it), so later
+      # runs rebuild only what changed. GitHub-hosted runs use rust-cache instead.
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -35,6 +45,7 @@ jobs:
           toolchain: 1.100.0
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: apps/api
       - run: pnpm install --frozen-lockfile
@@ -42,9 +53,14 @@ jobs:
 
   format:
     name: format
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # On the VPS, keep cargo's build output outside the workspace (checkout cleans it), so later
+      # runs rebuild only what changed. GitHub-hosted runs use rust-cache instead.
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -59,9 +75,14 @@ jobs:
 
   typecheck:
     name: typecheck
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # On the VPS, keep cargo's build output outside the workspace (checkout cleans it), so later
+      # runs rebuild only what changed. GitHub-hosted runs use rust-cache instead.
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -71,6 +92,7 @@ jobs:
         with:
           toolchain: 1.100.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: apps/api
       - run: pnpm install --frozen-lockfile
@@ -78,9 +100,14 @@ jobs:
 
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # On the VPS, keep cargo's build output outside the workspace (checkout cleans it), so later
+      # runs rebuild only what changed. GitHub-hosted runs use rust-cache instead.
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -90,6 +117,7 @@ jobs:
         with:
           toolchain: 1.100.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: apps/api
       - run: pnpm install --frozen-lockfile
@@ -99,9 +127,14 @@ jobs:
 
   build:
     name: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # On the VPS, keep cargo's build output outside the workspace (checkout cleans it), so later
+      # runs rebuild only what changed. GitHub-hosted runs use rust-cache instead.
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -111,6 +144,7 @@ jobs:
         with:
           toolchain: 1.100.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: apps/api
       - run: pnpm install --frozen-lockfile

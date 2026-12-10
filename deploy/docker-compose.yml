@@ -26,6 +26,7 @@ services:
     env_file: .env
     environment:
       PORT: '4000'
+      RENDER_GIT_COMMIT: ${GIT_SHA:-manual}
     mem_limit: 128m
     cpus: 1.0
     stop_grace_period: 5s

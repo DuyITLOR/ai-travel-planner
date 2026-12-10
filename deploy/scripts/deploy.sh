@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and (re)start the "travel" compose project on the shared VPS (docs/vps.md).
+# Build and (re)start the "travel" compose project on the shared VPS. CD (.github/workflows/cd.yml) runs it.
 # Run from anywhere: deploy/scripts/deploy.sh [api|web|all]   (default all)
 # Touches only containers travel-api / travel-web; never another project's on the same host.
 set -euo pipefail
@@ -41,6 +41,7 @@ case "$COMPONENT" in
 esac
 
 SHA="$(git -C "$DEPLOY_DIR" rev-parse --short HEAD 2>/dev/null || echo manual)"
+export GIT_SHA="$SHA" # GET /health reports it as "commit"
 log "building ${services[*]} at $SHA"
 docker compose build "${services[@]}"
 for s in "${services[@]}"; do docker tag "$s:local" "$s:$SHA"; done
