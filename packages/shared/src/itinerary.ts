@@ -3,7 +3,7 @@ import { AgentStop, AgentViolation, Candidate, ScheduleReply, TripRequest } from
 import { Vnd } from './plan';
 
 /**
- * Shapes of `/itineraries` (docs/contract/itineraries.md): a saved one-day schedule, built by
+ * Shapes of `/itineraries` (docs/contract/itineraries.md): a saved schedule of 1 to 7 days, built by
  * the agent or by hand. Matches the views in apps/api/src/itineraries/model.rs;
  * `itinerary.test.ts` checks this file against the contract.
  */
@@ -13,6 +13,8 @@ export const ITINERARY_TITLE_MAX = 80;
 export const ITINERARY_ORIGIN_MAX = 120;
 export const ITINERARY_NOTE_MAX = 200;
 export const ITINERARY_STOPS_MAX = 12;
+/** Section 3.2 `days`. */
+export const ITINERARY_DAYS_MAX = 7;
 export const ITINERARY_ITEMS_MAX = 20;
 export const ITINERARY_QUANTITY_MAX = 20;
 /** Section 4.3. */
@@ -40,6 +42,34 @@ const Cost = z
 export const ItineraryStop = AgentStop.and(z.object({ note: z.string().nullable() }));
 export type ItineraryStop = z.infer<typeof ItineraryStop>;
 
+/** Section 3.1: a violation, with `day` on a trip of more than one day. */
+export const ItineraryViolation = AgentViolation.and(z.object({ day: Day.optional() }));
+export type ItineraryViolation = z.infer<typeof ItineraryViolation>;
+
+const DayCount = z.number().int().min(1).max(ITINERARY_DAYS_MAX);
+
+/** Section 3.1 DayView, with the stops of an itinerary. */
+export const ItineraryDay = z
+  .object({
+    day: Day,
+    stops: z.array(ItineraryStop),
+    cost: Cost,
+    violations: z.array(AgentViolation),
+  })
+  .passthrough();
+export type ItineraryDay = z.infer<typeof ItineraryDay>;
+
+/** Section 3.3: a DayView of a check, stops without notes. */
+export const CheckDay = z
+  .object({
+    day: Day,
+    stops: z.array(AgentStop),
+    cost: Cost,
+    violations: z.array(AgentViolation),
+  })
+  .passthrough();
+export type CheckDay = z.infer<typeof CheckDay>;
+
 /** Section 3.1. */
 export const Itinerary = z
   .object({
@@ -49,9 +79,11 @@ export const Itinerary = z
     conversationId: z.string().uuid().nullable(),
     origin: z.string().nullable(),
     request: TripRequest,
+    dayCount: DayCount,
+    days: z.array(ItineraryDay).min(1).max(ITINERARY_DAYS_MAX),
     stops: z.array(ItineraryStop),
     cost: Cost,
-    violations: z.array(AgentViolation),
+    violations: z.array(ItineraryViolation),
     complete: z.boolean(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -62,9 +94,11 @@ export type Itinerary = z.infer<typeof Itinerary>;
 /** Section 3.3: the `200` of `POST /itineraries/check`. */
 export const ItineraryCheck = z
   .object({
+    dayCount: DayCount,
+    days: z.array(CheckDay).min(1).max(ITINERARY_DAYS_MAX),
     stops: z.array(AgentStop),
     cost: Cost,
-    violations: z.array(AgentViolation),
+    violations: z.array(ItineraryViolation),
     complete: z.boolean(),
   })
   .passthrough();
@@ -80,6 +114,7 @@ export const ItinerarySummary = z
     start: Time,
     end: Time,
     people: z.number().int().min(1).max(20),
+    dayCount: DayCount,
     stopCount: z.number().int().min(0),
     updatedAt: Timestamp,
   })
@@ -101,14 +136,15 @@ export type ItineraryStopInput = {
   note: string | null;
 };
 
-/** Section 3.2: the body of `POST /itineraries` and `PUT /itineraries/{id}`. */
+/** Section 3.2: the body of `POST /itineraries` and `PUT /itineraries/{id}`. The web always
+ * sends `days` (one entry for a one-day trip); day `d` is `request.day` plus `d` days. */
 export type ItineraryInput = {
   title: string;
   source: ItinerarySource;
   conversationId: string | null;
   origin: string | null;
   request: TripRequest;
-  stops: ItineraryStopInput[];
+  days: { stops: ItineraryStopInput[] }[];
 };
 
 /** Section 2 of the contract: every problem type, its status, title and extra member. */
@@ -144,6 +180,8 @@ export const WizardResume = z.object({
     origin: z.string(),
     who: z.enum(['solo', 'group']),
     groupSize: z.number(),
+    /** Số ngày của chuyến; thiếu (bản giữ từ trước khi có chuyến nhiều ngày) là 1. */
+    days: DayCount.optional(),
     budgetTotalVnd: Vnd,
     lowestCapVnd: Vnd,
     interests: z.array(z.string()),
@@ -166,6 +204,17 @@ export const WizardResume = z.object({
       }),
       plan: ScheduleReply,
     })
+    .optional(),
+  /** Các ngày trước của chuyến đã chốt, theo thứ tự; `offer` là ngày kế tiếp. */
+  done: z
+    .array(
+      z.object({
+        conversationId: z.string(),
+        request: TripRequest,
+        plan: ScheduleReply,
+      }),
+    )
+    .max(ITINERARY_DAYS_MAX - 1)
     .optional(),
 });
 export type WizardResume = z.infer<typeof WizardResume>;
