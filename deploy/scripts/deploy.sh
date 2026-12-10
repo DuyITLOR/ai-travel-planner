@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and (re)start the "travel" compose project on the shared VPS (docs/vps.md).
 # Run from anywhere: deploy/scripts/deploy.sh [api|web|all]   (default all)
-# Touches only containers travel-api / travel-web; never SilverGuard's.
+# Touches only containers travel-api / travel-web; never another project's on the same host.
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

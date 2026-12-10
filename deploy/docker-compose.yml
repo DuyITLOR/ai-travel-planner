@@ -1,6 +1,6 @@
-# Compose project "travel" on the shared VPS (docs/vps.md). Run from this folder:
+# Compose project "travel" on a shared VPS (host notes: docs/plans/vps.md, kept out of git). Run from this folder:
 #   docker compose up -d --build        (or scripts/deploy.sh)
-# No database (Supabase cloud) and no reverse proxy: SilverGuard's Caddy owns 80/443 and reaches
+# No database (Supabase cloud) and no reverse proxy: the VPS's existing Caddy owns 80/443 and reaches
 # these containers by name on the external network EDGE_NETWORK.
 
 name: travel
@@ -13,8 +13,8 @@ x-logging: &logging
     max-file: '3'
 
 services:
-  # Service names are DNS names on the shared network too: silverguard_default already has
-  # api and web, so ours must differ or Caddy could send SilverGuard's traffic here.
+  # Service names are DNS names on the shared network too: another project there already has
+  # api and web, so ours must differ or Caddy could send its traffic here.
   travel-api:
     image: travel-api:local
     build:
@@ -63,4 +63,4 @@ services:
 networks:
   edge:
     external: true
-    name: ${EDGE_NETWORK:?set EDGE_NETWORK in deploy/.env (docker network ls, the network of silverguard-caddy-1)}
+    name: ${EDGE_NETWORK:?set EDGE_NETWORK in deploy/.env (docker network ls, the network of the Caddy container)}

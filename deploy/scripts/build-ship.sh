@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Build the travel images for linux/amd64 on this machine and load them on the VPS, so the shared VPS
-# never runs cargo or next build (docs/vps.md rule 2). Same approach as SilverGuard's build-ship.sh.
+# never runs cargo or next build (it is shared with another project's production stack).
 #
 #   deploy/scripts/build-ship.sh <web-env-file> [api|web|all]
 #
 # <web-env-file> holds the public NEXT_PUBLIC_* values (e.g. apps/web/.env.local). Its NEXT_PUBLIC_API_URL
-# and NEXT_PUBLIC_SITE_URL are overridden by API_URL / SITE_URL below, which default to the sslip.io hosts.
+# and NEXT_PUBLIC_SITE_URL are overridden by API_URL / SITE_URL, which must be set (with VPS) in the environment.
 set -euo pipefail
 
 ENV_FILE="${1:?usage: $0 <web-env-file> [api|web|all]}"
 COMPONENT="${2:-all}"
-VPS="${VPS:-ubuntu@139.99.43.0}"
-API_URL="${API_URL:-https://ai-travel-api.139-99-43-0.sslip.io}"
-SITE_URL="${SITE_URL:-https://ai-travel-planner.139-99-43-0.sslip.io}"
+VPS="${VPS:?set VPS=<user>@<host>}"
+API_URL="${API_URL:?set API_URL, e.g. https://ai-travel-api.<a-b-c-d>.sslip.io}"
+SITE_URL="${SITE_URL:?set SITE_URL, e.g. https://ai-travel-planner.<a-b-c-d>.sslip.io}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SHA="$(git -C "$ROOT" rev-parse --short HEAD)"
 
