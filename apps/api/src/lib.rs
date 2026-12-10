@@ -8,6 +8,7 @@ pub mod posts;
 pub mod problem;
 mod routes;
 pub mod travel_profile;
+pub mod trip_eval;
 pub mod weather;
 
 use std::{

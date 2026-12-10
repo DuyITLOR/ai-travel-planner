@@ -10,3 +10,5 @@ skills-lock.json
 data/
 # The class eval and dev set, byte for byte as published.
 eval/
+# Agent runs and their eval report, kept as the CLI and eval.mjs wrote them.
+runs/
