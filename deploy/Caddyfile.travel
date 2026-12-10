@@ -1,0 +1,16 @@
+# Site blocks for the owner of the VPS to paste into SilverGuard's infra/Caddyfile, then reload
+# (docker exec silverguard-caddy-1 caddy reload --config /etc/caddy/Caddyfile). Reload, not restart.
+# Caddy reaches travel-web / travel-api by container name on the shared network (deploy/.env EDGE_NETWORK).
+#
+# Until duyitlor.me exists, the hosts are sslip.io names, which resolve to the IP in them.
+# With the real domain: ai-travel-planner.duyitlor.me and ai-travel-api.duyitlor.me.
+
+ai-travel-planner.139-99-43-0.sslip.io {
+	encode zstd gzip
+	reverse_proxy travel-web:3000
+}
+
+ai-travel-api.139-99-43-0.sslip.io {
+	encode zstd gzip
+	reverse_proxy travel-api:4000
+}
