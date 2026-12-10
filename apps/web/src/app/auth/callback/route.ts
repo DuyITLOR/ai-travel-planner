@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { publicUrl } from '@/lib/auth/public-url';
 import { SIGN_IN_PATH, safeNextPath } from '@/lib/auth/routes';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { supabaseServer } from '@/lib/supabase/server';
@@ -12,12 +13,10 @@ export async function GET(request: NextRequest) {
   const next = safeNextPath(searchParams.get('next'));
   const code = searchParams.get('code');
 
-  const fail = (reason: string) => {
-    const url = request.nextUrl.clone();
-    url.pathname = SIGN_IN_PATH;
-    url.search = new URLSearchParams({ error: reason }).toString();
-    return NextResponse.redirect(url);
-  };
+  const fail = (reason: string) =>
+    NextResponse.redirect(
+      publicUrl(request, SIGN_IN_PATH, new URLSearchParams({ error: reason }).toString()),
+    );
 
   // Người dùng huỷ ở màn Google, hoặc link hết hạn.
   if (searchParams.get('error')) return fail(searchParams.get('error_code') ?? 'oauth_failed');
@@ -27,9 +26,6 @@ export async function GET(request: NextRequest) {
   const { error } = await supabase.auth.exchangeCodeForSession(code);
   if (error) return fail(error.code ?? 'oauth_failed');
 
-  const url = request.nextUrl.clone();
   const [pathname, query = ''] = next.split('?');
-  url.pathname = pathname ?? '/';
-  url.search = query;
-  return NextResponse.redirect(url);
+  return NextResponse.redirect(publicUrl(request, pathname ?? '/', query));
 }
