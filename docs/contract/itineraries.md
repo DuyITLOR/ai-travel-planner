@@ -61,10 +61,43 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     "end": "21:00",
     "people": 2,
     "budgetPerPersonVnd": 500000,
-    "interests": ["street_food", "cafe"]
+    "interests": [
+      "street_food",
+      "cafe"
+    ]
   },
   "dayCount": 1,
-  "days": [{ "day": "2026-12-12", "stops": ["…như stops"], "cost": {"…": "như cost"}, "violations": [] }],
+  "days": [
+    {
+      "day": "2026-12-12",
+      "stops": [
+        {
+          "placeId": "p001",
+          "name": "Dinh Độc Lập",
+          "start": "08:30",
+          "end": "10:00",
+          "travelMinutesFromPrevious": null,
+          "items": [
+            {
+              "itemId": "p001-ticket",
+              "name": "Vé người lớn",
+              "unitPriceVnd": 65000,
+              "quantity": 1
+            }
+          ],
+          "costPerPersonVnd": 65000,
+          "note": "Mua vé ở cổng Nam Kỳ Khởi Nghĩa"
+        }
+      ],
+      "cost": {
+        "perPersonVnd": 65000,
+        "people": 2,
+        "totalVnd": 130000,
+        "budgetPerPersonVnd": 500000
+      },
+      "violations": []
+    }
+  ],
   "stops": [
     {
       "placeId": "p001",
@@ -73,13 +106,23 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
       "end": "10:00",
       "travelMinutesFromPrevious": null,
       "items": [
-        { "itemId": "p001-ticket", "name": "Vé người lớn", "unitPriceVnd": 65000, "quantity": 1 }
+        {
+          "itemId": "p001-ticket",
+          "name": "Vé người lớn",
+          "unitPriceVnd": 65000,
+          "quantity": 1
+        }
       ],
       "costPerPersonVnd": 65000,
       "note": "Mua vé ở cổng Nam Kỳ Khởi Nghĩa"
     }
   ],
-  "cost": { "perPersonVnd": 65000, "people": 2, "totalVnd": 130000, "budgetPerPersonVnd": 500000 },
+  "cost": {
+    "perPersonVnd": 65000,
+    "people": 2,
+    "totalVnd": 130000,
+    "budgetPerPersonVnd": 500000
+  },
   "violations": [],
   "complete": true,
   "createdAt": "2026-12-10T05:20:11.000Z",
