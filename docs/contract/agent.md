@@ -254,7 +254,7 @@ câu trả lời chỉ tới client qua database, nên một lượt không lưu
 | `messageId`      | `id` (4.7) của tin người dùng vừa lưu                                                    |
 | `contextLimit`   | cửa sổ ngữ cảnh của model, server cấu hình (số nguyên ≥ 1), để client tính phần trăm của `contextTokens` |
 
-**Câu trả lời của Agent.** Agent chạy ở nền với giới hạn của 4.4, cộng một mốc tổng **120 giây** cho
+**Câu trả lời của Agent.** Agent chạy ở nền với giới hạn của 4.4, cộng một mốc tổng **330 giây** cho
 cả lượt. Lượt kết thúc bằng **đúng một** tin `assistant` trong cuộc (4.7) có `id > messageId`; client
 nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba dạng, phân biệt bằng `kind`:
 
@@ -347,10 +347,10 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   nhất trong các lần gọi model của lượt (số nguyên ≥ 0, theo `usage` mà gateway báo); `null` khi gateway
   không báo `usage` cho lần gọi nào. Có thể lớn hơn `contextLimit` nếu cấu hình sai; client hiện tối đa 100%.
 - `error`: lượt không ra câu trả lời. `payload.type` là `agent-failed`, `agent-unavailable`,
-  `database-unavailable` hoặc `internal` (mục 2), `payload.status` là status của type đó; quá 120 giây là
+  `database-unavailable` hoặc `internal` (mục 2), `payload.status` là status của type đó; quá 330 giây là
   `agent-failed`. `text` là một câu tiếng Việt cho người dùng.
 - Server khởi động lại giữa lượt thì lượt mất, không có tin nào. Client coi lượt là hỏng sau
-  **130 giây** không thấy tin Agent và cho người dùng thử lại.
+  **340 giây** không thấy tin Agent và cho người dùng thử lại.
 - Gửi tiếp khi lượt trước chưa xong không bị chặn: cuộc có thêm một lượt, như 4.3.
 
 ### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
@@ -387,7 +387,7 @@ chạy.
 `202` giống hệt 4.1: `{ "conversationId", "messageId", "contextLimit" }`, `messageId` là `id` của tin
 `selection` vừa lưu.
 
-**Câu trả lời của Agent.** Agent chạy ở nền với giới hạn của 4.4, cộng mốc tổng **120 giây** cho cả
+**Câu trả lời của Agent.** Agent chạy ở nền với giới hạn của 4.4, cộng mốc tổng **330 giây** cho cả
 lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` có `id > messageId`, nhận qua 4.8 hoặc
 4.7, là một trong hai dạng:
 
@@ -407,8 +407,8 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
   là `text` của nó. Agent chỉ được xếp các điểm trong `placeIds`, không nhất thiết dùng hết.
   `complete` false vẫn là tin `schedule`, không phải `error`.
 - `error`: như 4.1 (`payload.type` là `agent-failed`, `agent-unavailable`, `database-unavailable`
-  hoặc `internal`; quá 120 giây là `agent-failed`).
-- Server khởi động lại giữa lượt, client chờ quá 130 giây, gửi tiếp khi lượt chưa xong: như 4.1.
+  hoặc `internal`; quá 330 giây là `agent-failed`).
+- Server khởi động lại giữa lượt, client chờ quá 340 giây, gửi tiếp khi lượt chưa xong: như 4.1.
 
 ### 4.3 Câu trả lời và việc client làm
 
@@ -441,7 +441,7 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 - Tool model được gọi trong version 1: `search_places` (lọc theo loại, quận, mức giá, đang mở lúc nào),
   `get_menu` (món và giá của một điểm), `get_travel_time` (phút xe máy giữa hai điểm), `compute_cost`
   và `validate_plan` (code thuần, mục 4.5). `get_profile` và `get_weather` của proposal chưa có.
-- Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
+- Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **300 giây** (mốc tổng 330 giây
   của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
 - Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi
   giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
@@ -597,7 +597,7 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
   tới trước khi kênh sẵn sàng. Tin đến từ các nguồn được khử trùng bằng `id`. Tin Agent đầu tiên có
   `id > messageId` kết thúc lượt. Kết nối lại sau khi mất mạng thì gọi 4.7 lần nữa.
 - **Trong lúc chờ, client gọi lại 4.7 định kỳ** (khoảng mỗi 4 giây) cho tới khi có tin Agent hoặc hết
-  130 giây. `SUBSCRIBED` không bảo đảm Supabase đã bắt đầu theo dõi bảng: với một cuộc vừa tạo, tin
+  340 giây. `SUBSCRIBED` không bảo đảm Supabase đã bắt đầu theo dõi bảng: với một cuộc vừa tạo, tin
   Agent tới nhanh có thể lỡ event, và lần gọi sau `SUBSCRIBED` có thể sớm hơn tin đó.
 - Event chỉ là tín hiệu; database (4.7) là nguồn đúng.
 
@@ -620,3 +620,5 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 05 Dec 2026 | Thêm: lịch sử chat. `conversationId`, `answers` trong request 4.1; `conversationId` trong response 4.1 và request 4.2; bước 6b; 4.6, 4.7; `conversation-not-found` (không breaking). |
 | 07 Dec 2026 | **Breaking, trước khi phát hành** (chưa có client): `POST /agent/suggest` lưu tin rồi trả `202` `{ conversationId, messageId, contextLimit }`, Agent chạy nền, câu trả lời là một tin của 4.7 (4.1) nhận qua Supabase Realtime (4.8). Thêm `id`, `contextTokens`, `kind` `error` trong 4.7. Không có `/v2`. |
 | 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
+| 10 Dec 2026 | Nới thời gian cho model suy luận chậm: Agent 90 → 180 giây (4.4), mốc tổng của lượt 120 → 210 giây (4.1, 4.2), client chờ 130 → 220 giây (4.1, 4.8). Request và response không đổi. |
+| 10 Dec 2026 | Nới tiếp khi gateway của model chậm thất thường: Agent 180 → 300 giây (4.4), mốc tổng của lượt 210 → 330 giây (4.1, 4.2), client chờ 220 → 340 giây (4.1, 4.8). Request và response không đổi. |
