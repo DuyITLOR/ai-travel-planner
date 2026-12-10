@@ -47,7 +47,8 @@ export function CandidatePicker({
   warnings: string[];
   initialChoices: Choices;
   onConfirm: (chosen: Chosen, choices: Choices) => void;
-  onEdit: () => void;
+  /** Về form; nhận các lựa chọn hiện tại để quay lại đúng như lúc rời đi. */
+  onEdit: (choices: Choices) => void;
   onRegenerate: () => void;
 }) {
   const [choices, setChoices] = useState<Choices>(initialChoices);
@@ -220,7 +221,7 @@ export function CandidatePicker({
             Xác nhận, dựng lịch
           </button>
           <div className={styles.actionRow}>
-            <button type="button" className={styles.secondary} onClick={onEdit}>
+            <button type="button" className={styles.secondary} onClick={() => onEdit(choices)}>
               Sửa yêu cầu
             </button>
             <button type="button" className={styles.secondary} onClick={onRegenerate}>

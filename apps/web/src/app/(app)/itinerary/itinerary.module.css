@@ -1580,3 +1580,31 @@
     display: none;
   }
 }
+
+/* "Sửa yêu cầu" rồi quay lại kết quả Agent đã có. */
+.resume {
+  gap: 8px;
+}
+
+.resumeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.resumeActions .secondary {
+  flex: none;
+}
+
+.linkButton {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

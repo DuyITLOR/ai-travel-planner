@@ -24,6 +24,7 @@ import {
   requestMessage,
   weekdayName,
 } from '@/lib/itinerary/request';
+import { type Resume, loadResume, sameRequest, saveResume } from '@/lib/itinerary/resume';
 import { interestLabel } from '@/lib/profile/labels';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
@@ -122,8 +123,25 @@ export function ItineraryWizard({
   const [asked, setAsked] = useState<{ text: string; conversationId: string } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  /** Kết quả Agent gần nhất: "Sửa yêu cầu" hay tải lại trang vẫn quay lại được, khỏi chạy lại. */
+  const [resume, setResume] = useState<Resume | null>(null);
+  /** Đổi khi form cần mở lại với giá trị khác (ItineraryForm chỉ đọc `initial` lúc mount). */
+  const [formKey, setFormKey] = useState(0);
+
+  function remember(next: Resume | null) {
+    setResume(next);
+    saveResume(typeof window === 'undefined' ? undefined : window.sessionStorage, next);
+  }
 
   useEffect(() => () => controller.current?.abort(), []);
+  // sessionStorage chỉ có ở trình duyệt: đọc sau khi mount để HTML của server và client khớp.
+  useEffect(() => {
+    const kept = loadResume(window.sessionStorage);
+    if (!kept) return;
+    setResume(kept);
+    setValues(kept.values);
+    setFormKey((k) => k + 1);
+  }, []);
   // Đổi bước: đưa focus về tiêu đề để bàn phím và trình đọc màn hình theo kịp.
   const stageName = stage.name;
   const first = useRef(true);
@@ -140,7 +158,30 @@ export function ItineraryWizard({
     return controller.current.signal;
   }
 
-  async function score(v: FormValues) {
+  /** Mở lại kết quả đã giữ: bước xem lại nếu Agent đã dựng lịch, không thì bước chọn điểm. */
+  function reopen(r: Resume, at: 'picking' | 'review') {
+    setFailure(null);
+    setAsked(null);
+    setValues(r.values);
+    if (at === 'review' && r.review) {
+      setStage({
+        name: 'review',
+        offer: r.offer,
+        choices: r.choices,
+        chosen: r.review.chosen,
+        plan: r.review.plan,
+      });
+    } else {
+      setStage({ name: 'picking', offer: r.offer, choices: r.choices });
+    }
+  }
+
+  /** `fresh`: "Tạo lại" luôn gọi Agent; bấm gửi với form y như cũ thì mở lại kết quả đã có. */
+  async function score(v: FormValues, fresh = false) {
+    if (!fresh && resume && sameRequest(resume.values, v)) {
+      reopen(resume, 'picking');
+      return;
+    }
     setValues(v);
     setStage({ name: 'scoring' });
     const signal = begin();
@@ -158,21 +199,19 @@ export function ItineraryWizard({
       const reply = await awaitReply(accepted.conversationId, accepted.messageId, signal);
       if (signal.aborted) return;
       if (reply.kind === 'candidates') {
-        setStage({
-          name: 'picking',
-          offer: {
-            conversationId: accepted.conversationId,
-            text: reply.text,
-            ...reply.payload,
-            // Tổng của nhóm và mức trần là số người dùng nhập ở form: gắn vào yêu cầu để server
-            // kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại.
-            request: {
-              ...reply.payload.request,
-              ...groupFields(reply.payload.request.people, v.budgetTotalVnd, v.lowestCapVnd),
-            },
+        const offer: Offer = {
+          conversationId: accepted.conversationId,
+          text: reply.text,
+          ...reply.payload,
+          // Tổng của nhóm và mức trần là số người dùng nhập ở form: gắn vào yêu cầu để server
+          // kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại.
+          request: {
+            ...reply.payload.request,
+            ...groupFields(reply.payload.request.people, v.budgetTotalVnd, v.lowestCapVnd),
           },
-          choices: {},
-        });
+        };
+        remember({ values: v, offer, choices: {} });
+        setStage({ name: 'picking', offer, choices: {} });
         return;
       }
       if (reply.kind === 'error') {
@@ -189,6 +228,8 @@ export function ItineraryWizard({
   }
 
   async function build(offer: Offer, chosen: Chosen, choices: Choices) {
+    const base = resume?.offer.conversationId === offer.conversationId ? resume : null;
+    if (base) remember({ ...base, choices, review: undefined });
     setStage({ name: 'building', offer, choices });
     const signal = begin();
     try {
@@ -196,6 +237,7 @@ export function ItineraryWizard({
       const reply = await awaitReply(accepted.conversationId, accepted.messageId, signal);
       if (signal.aborted) return;
       if (reply.kind === 'schedule') {
+        if (base) remember({ ...base, choices, review: { chosen, plan: reply.payload } });
         setStage({ name: 'review', offer, choices, chosen, plan: reply.payload });
         return;
       }
@@ -259,6 +301,8 @@ export function ItineraryWizard({
           note: null,
         })),
       });
+      // Đã lưu: lần sau mở tab Lịch trình là một yêu cầu mới.
+      remember(null);
       router.push(itineraryHref(itinerary.id));
     } catch (e) {
       setFailure(describeFailure(e));
@@ -308,8 +352,44 @@ export function ItineraryWizard({
         </div>
       )}
 
+      {resume && stage.name === 'form' && (
+        <div role="status" className={`${styles.asked} ${styles.resume}`}>
+          <strong>
+            Agent đã chấm {resume.offer.candidates.length} điểm cho{' '}
+            {weekdayName(resume.offer.request.day) ?? ''} {resume.offer.request.day},{' '}
+            {resume.offer.request.start}–{resume.offer.request.end}
+          </strong>
+          <span>
+            Quay lại mà không phải chờ Agent chạy lại. Giữ nguyên yêu cầu rồi bấm gửi cũng mở lại
+            kết quả này; đổi yêu cầu thì Agent chấm lại từ đầu.
+          </span>
+          <div className={styles.resumeActions}>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => reopen(resume, 'picking')}
+            >
+              Quay lại chọn điểm
+            </button>
+            {resume.review && (
+              <button
+                type="button"
+                className={styles.secondary}
+                onClick={() => reopen(resume, 'review')}
+              >
+                Mở lịch Agent đã dựng
+              </button>
+            )}
+            <button type="button" className={styles.linkButton} onClick={() => remember(null)}>
+              Bỏ kết quả này
+            </button>
+          </div>
+        </div>
+      )}
+
       {stage.name === 'form' && (
         <ItineraryForm
+          key={formKey}
           today={today}
           rainDays={rainDays}
           initial={values}
@@ -348,8 +428,13 @@ export function ItineraryWizard({
           warnings={stage.offer.warnings}
           initialChoices={stage.choices}
           onConfirm={(chosen, choices) => void build(stage.offer, chosen, choices)}
-          onEdit={() => setStage({ name: 'form' })}
-          onRegenerate={() => void score(values)}
+          onEdit={(choices) => {
+            if (resume?.offer.conversationId === stage.offer.conversationId) {
+              remember({ ...resume, choices });
+            }
+            setStage({ name: 'form' });
+          }}
+          onRegenerate={() => void score(values, true)}
         />
       )}
       {stage.name === 'building' && (

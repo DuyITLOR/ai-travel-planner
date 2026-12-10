@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentStop, AgentViolation, TripRequest } from './agent';
+import { AgentStop, AgentViolation, Candidate, ScheduleReply, TripRequest } from './agent';
 import { Vnd } from './plan';
 
 /**
@@ -130,3 +130,42 @@ export const ITINERARY_PROBLEMS = {
   'database-unavailable': { status: 503, title: 'Database unavailable' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
 export type ItineraryProblemSlug = keyof typeof ITINERARY_PROBLEMS;
+
+/**
+ * Not an api shape: the last agent result of the web's Itinerary wizard, kept in the tab's
+ * sessionStorage so "Sửa yêu cầu" or a reload can go back to it without running the agent
+ * again. Parsed on every read, since storage is input like any other.
+ */
+export const WizardResume = z.object({
+  values: z.object({
+    day: z.string(),
+    start: z.string(),
+    end: z.string(),
+    origin: z.string(),
+    who: z.enum(['solo', 'group']),
+    groupSize: z.number(),
+    budgetTotalVnd: Vnd,
+    lowestCapVnd: Vnd,
+    interests: z.array(z.string()),
+    mode: z.enum(['agent', 'manual']),
+  }),
+  offer: z.object({
+    conversationId: z.string(),
+    text: z.string(),
+    request: TripRequest,
+    candidates: z.array(Candidate),
+    warnings: z.array(z.string()),
+  }),
+  choices: z.record(z.string(), z.enum(['pinned', 'dropped'])),
+  review: z
+    .object({
+      chosen: z.object({
+        placeIds: z.array(z.string()),
+        pinnedIds: z.array(z.string()),
+        droppedIds: z.array(z.string()),
+      }),
+      plan: ScheduleReply,
+    })
+    .optional(),
+});
+export type WizardResume = z.infer<typeof WizardResume>;
