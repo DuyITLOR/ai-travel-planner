@@ -27,6 +27,7 @@ import { deleteComment, deletePost } from './actions';
 import styles from './community.module.css';
 import { Composer } from './Composer';
 import { CommentForm, PostActions } from './PostControls';
+import { PostMedia } from './PostMedia';
 
 export const metadata: Metadata = { title: 'AI Travel Planner' };
 
@@ -211,53 +212,89 @@ function FilterIcon({ filter }: { filter: FeedFilter }) {
   );
 }
 
-function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
+type PostProps = { post: FeedPost; viewerId: string | null };
+
+function Post({ post, viewerId }: PostProps) {
   const name = post.author.displayName;
-  const isPromo = post.kind === 'promo';
-  const mine = viewerId === post.author.id;
+  const images = post.imagePaths.map((path, i) => ({
+    src: postImageUrl(SUPABASE_URL, path),
+    alt:
+      post.imagePaths.length === 1
+        ? post.place
+          ? `Ảnh tại ${post.place.name}`
+          : `Ảnh của ${name}`
+        : `Ảnh ${i + 1}/${post.imagePaths.length} của ${name}`,
+  }));
 
   return (
     <article className={styles.post}>
-      <header className={styles.head}>
-        <AuthorAvatar
-          name={name}
-          src={avatarUrl(SUPABASE_URL, post.author.avatarPath)}
-          business={isPromo}
-        />
-        <div className={styles.who}>
-          <span className={styles.nameLine}>
-            <span className={styles.name}>{name}</span>
-            <span className={styles.dot} aria-hidden="true">
-              •
-            </span>
-            <time dateTime={post.createdAt} className={styles.dot}>
-              {timeAgo(post.createdAt)}
-            </time>
-          </span>
-          {isPromo ? (
-            <span className={styles.sponsored}>Quảng bá</span>
-          ) : (
-            post.place && (
-              <span className={styles.sub}>
-                <Link href={`/places/${post.place.id}`}>{post.place.name}</Link>
-              </span>
-            )
-          )}
-        </div>
-        {mine && (
-          <form action={deletePost} className={styles.inline}>
-            <input type="hidden" name="postId" value={post.id} />
-            <button type="submit" className={styles.textButton} aria-label="Xoá bài đăng này">
-              Xoá
-            </button>
-          </form>
-        )}
-      </header>
-
+      <PostHead post={post} viewerId={viewerId} />
       {/* Nội dung ngay dưới tên, trên ảnh và hàng tim/bình luận. */}
-      <p className={styles.caption}>{post.body}</p>
+      <PostText post={post} />
+      <PostMedia
+        images={images}
+        detail={
+          // Cột phải của khung xem ảnh: cùng bài, cùng nút thích và bình luận như ở bảng tin.
+          <div className={styles.detail}>
+            <PostHead post={post} viewerId={viewerId} />
+            <PostText post={post} />
+            <PostDiscussion post={post} viewerId={viewerId} idPrefix="detail-comment" />
+          </div>
+        }
+      />
+      <PostDiscussion post={post} viewerId={viewerId} idPrefix="comment" />
+    </article>
+  );
+}
 
-      {isPromo && (
+function PostHead({ post, viewerId }: PostProps) {
+  const name = post.author.displayName;
+  const isPromo = post.kind === 'promo';
+  const mine = viewerId === post.author.id;
+  return (
+    <header className={styles.head}>
+      <AuthorAvatar
+        name={name}
+        src={avatarUrl(SUPABASE_URL, post.author.avatarPath)}
+        business={isPromo}
+      />
+      <div className={styles.who}>
+        <span className={styles.nameLine}>
+          <span className={styles.name}>{name}</span>
+          <span className={styles.dot} aria-hidden="true">
+            •
+          </span>
+          <time dateTime={post.createdAt} className={styles.dot}>
+            {timeAgo(post.createdAt)}
+          </time>
+        </span>
+        {isPromo ? (
+          <span className={styles.sponsored}>Quảng bá</span>
+        ) : (
+          post.place && (
+            <span className={styles.sub}>
+              <Link href={`/places/${post.place.id}`}>{post.place.name}</Link>
+            </span>
+          )
+        )}
+      </div>
+      {mine && (
+        <form action={deletePost} className={styles.inline}>
+          <input type="hidden" name="postId" value={post.id} />
+          <button type="submit" className={styles.textButton} aria-label="Xoá bài đăng này">
+            Xoá
+          </button>
+        </form>
+      )}
+    </header>
+  );
+}
+
+function PostText({ post }: { post: FeedPost }) {
+  return (
+    <>
+      <p className={styles.caption}>{post.body}</p>
+      {post.kind === 'promo' && (
         <span className={styles.promoNote}>
           {post.place && (
             <>
@@ -267,40 +304,21 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
           Bài quảng bá không làm thay đổi điểm Agent đề xuất trong lịch trình.
         </span>
       )}
+    </>
+  );
+}
 
-      {post.imagePaths.length === 1 && (
-        // Ảnh từ bucket public của Supabase; kích thước không biết trước nên dùng <img>.
-        <img
-          src={postImageUrl(SUPABASE_URL, post.imagePaths[0]!)}
-          alt={post.place ? `Ảnh tại ${post.place.name}` : `Ảnh của ${name}`}
-          loading="lazy"
-          className={styles.photo}
-        />
-      )}
-      {post.imagePaths.length > 1 && (
-        // Nhiều ảnh: lưới 2 cột (3 ảnh thì ảnh đầu cao gấp đôi). Bấm để mở ảnh gốc.
-        <div className={`${styles.photos} ${styles[`photos${post.imagePaths.length}`] ?? ''}`}>
-          {post.imagePaths.map((path, i) => {
-            const url = postImageUrl(SUPABASE_URL, path);
-            return (
-              <a key={path} href={url} target="_blank" rel="noopener noreferrer">
-                <img
-                  src={url}
-                  alt={`Ảnh ${i + 1}/${post.imagePaths.length} của ${name}`}
-                  loading="lazy"
-                />
-              </a>
-            );
-          })}
-        </div>
-      )}
-
+/** Thích, bình luận và ô trả lời. `idPrefix` khác nhau để bảng tin và khung xem không trùng id. */
+function PostDiscussion({ post, viewerId, idPrefix }: PostProps & { idPrefix: string }) {
+  return (
+    <>
       <div>
         <PostActions
           postId={post.id}
           liked={post.likedByMe}
           count={post.likeCount}
           signedIn={Boolean(viewerId)}
+          idPrefix={idPrefix}
         />
       </div>
 
@@ -329,7 +347,7 @@ function Post({ post, viewerId }: { post: FeedPost; viewerId: string | null }) {
         </ul>
       )}
 
-      {viewerId && <CommentForm postId={post.id} />}
-    </article>
+      {viewerId && <CommentForm postId={post.id} idPrefix={idPrefix} />}
+    </>
   );
 }
