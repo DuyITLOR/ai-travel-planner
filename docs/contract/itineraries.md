@@ -92,7 +92,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `source`         | `agent` hoặc `manual`: lịch đến từ đâu. Tập mở: bản sau có thể thêm mã                                                                                  |
 | `conversationId` | cuộc chat của Agent đã dựng lịch này (`docs/contract/agent.md` 4.7), hoặc `null`                                                                        |
 | `origin`         | điểm xuất phát người dùng gõ, tối đa 120 ký tự, hoặc `null`. Chỉ để hiển thị, không vào luật                                                            |
-| `request`        | TripRequest của `docs/contract/agent.md` mục 3                                                                                                          |
+| `request`        | TripRequest của `docs/contract/agent.md` mục 3. Lịch đã lưu chỉ giữ một mức tiền: `budgetPerPersonVnd` là mức đã gộp lúc lưu (mục 3.2), không có `groupBudgetVnd` hay `memberCapsVnd` |
 | `stops`          | các điểm dừng theo thứ tự giờ. Mỗi phần tử là Stop của `docs/contract/agent.md` mục 3 (tên, giá, `travelMinutesFromPrevious` do server điền) kèm `note` |
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
 | `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3), tính lại mỗi lần đọc                                                                        |
@@ -146,6 +146,14 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 Mọi chỗ sai được báo cùng lúc. Thứ tự các điểm trong `stops` không quan trọng: server xếp theo `start`.
 Điểm không có trong dữ liệu (`unknown-place`) hay món không thuộc điểm đó (`unknown-item`) là **vi phạm**, không
 phải `validation`.
+
+**Mức tiền khi lưu.** Bộ luật chạy trên `request` đúng như client gửi, kể cả `groupBudgetVnd` và
+`memberCapsVnd`. Lịch qua luật thì `budgetPerPersonVnd` được lưu là số nhỏ nhất trong: `budgetPerPersonVnd`,
+các `memberCapsVnd`, và `groupBudgetVnd` chia `people` làm tròn xuống. Một lịch chung một giá cho mọi người
+nên mức gộp này giữ đúng cả ba giới hạn ở những lần đọc và sửa sau.
+
+**Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
+khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo thì luật không chạy.
 
 ### 3.3 ItineraryCheck
 
