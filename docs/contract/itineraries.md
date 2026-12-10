@@ -1,7 +1,7 @@
 # Lịch trình đã lưu (`/itineraries`) — contract, version 1
 
-Một **lịch trình** là lịch đi chơi một ngày ở TP.HCM mà người dùng đã bấm lưu: yêu cầu của chuyến (ngày, khung
-giờ, số người, trần chi) và các điểm dừng theo giờ. Lịch có thể do Agent dựng (`source` = `agent`, lưu từ bước
+Một **lịch trình** là lịch đi chơi ở TP.HCM mà người dùng đã bấm lưu, dài **1 tới 7 ngày liền nhau**: yêu cầu
+của chuyến (ngày đầu, khung giờ mỗi ngày, số người, trần chi cho cả chuyến) và các điểm dừng theo giờ của từng ngày. Lịch có thể do Agent dựng (`source` = `agent`, lưu từ bước
 "Xem lại và lưu" của tab Lịch trình) hoặc do người dùng tự xếp (`source` = `manual`); cả hai dùng chung một
 tài nguyên, một bộ endpoint và một bộ luật, nên nơi nào cần lưu hay đọc một lịch đều gọi được.
 
@@ -63,6 +63,8 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     "budgetPerPersonVnd": 500000,
     "interests": ["street_food", "cafe"]
   },
+  "dayCount": 1,
+  "days": [{ "day": "2026-12-12", "stops": ["…như stops"], "cost": {"…": "như cost"}, "violations": [] }],
   "stops": [
     {
       "placeId": "p001",
@@ -93,13 +95,28 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `conversationId` | cuộc chat của Agent đã dựng lịch này (`docs/contract/agent.md` 4.7), hoặc `null`                                                                        |
 | `origin`         | điểm xuất phát người dùng gõ, tối đa 120 ký tự, hoặc `null`. Chỉ để hiển thị, không vào luật                                                            |
 | `request`        | TripRequest của `docs/contract/agent.md` mục 3. Lịch đã lưu chỉ giữ một mức tiền: `budgetPerPersonVnd` là mức đã gộp lúc lưu (mục 3.2), không có `groupBudgetVnd` hay `memberCapsVnd` |
-| `stops`          | các điểm dừng theo thứ tự giờ. Mỗi phần tử là Stop của `docs/contract/agent.md` mục 3 (tên, giá, `travelMinutesFromPrevious` do server điền) kèm `note` |
+| `dayCount`       | số ngày của chuyến, 1 tới 7. Ngày thứ `i` (từ 0) là `request.day` cộng `i` ngày                                                                        |
+| `days`           | `dayCount` phần tử DayView (bên dưới), theo thứ tự ngày                                                                                                 |
+| `stops`          | mọi điểm dừng của mọi ngày, ngày trước rồi tới giờ. Mỗi phần tử là Stop của `docs/contract/agent.md` mục 3 (tên, giá, `travelMinutesFromPrevious` do server điền) kèm `note` |
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
-| `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3), tính lại mỗi lần đọc                                                                        |
-| `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi      |
+| `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3) cho **cả chuyến**: `perPersonVnd` là tổng các ngày, tính lại mỗi lần đọc                      |
+| `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi |
 | `complete`       | `true` đúng khi `violations` rỗng                                                                                                                       |
 | `createdAt`      | lúc tạo                                                                                                                                                 |
 | `updatedAt`      | lần lưu gần nhất                                                                                                                                        |
+
+**DayView** (phần tử của `days`):
+
+```json
+{ "day": "2026-12-12", "stops": [], "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 }, "violations": [] }
+```
+
+`day` là ngày `YYYY-MM-DD`; `stops` là các điểm của ngày đó như `stops` ở trên; `cost` là tiền của riêng ngày đó
+(`budgetPerPersonVnd` vẫn là mức của cả chuyến); `violations` là vi phạm của riêng ngày đó, không gồm
+`over-budget` và `over-group-budget` của chuyến nhiều ngày (mục 3.2).
+
+**Vi phạm của chuyến nhiều ngày** (`dayCount` > 1) có thêm `day` (`YYYY-MM-DD`) khi thuộc về một ngày; vi phạm
+về tiền của cả chuyến không có `day`. Lịch một ngày giữ đúng Violation của `docs/contract/agent.md` mục 3.
 
 ### 3.2 ItineraryInput (body của `POST /itineraries` và `PUT /itineraries/{id}`)
 
@@ -136,7 +153,8 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `conversationId`  | thiếu, `null`, hoặc UUID 36 ký tự. Không phải một cuộc chat của người gọi thì được lưu là `null`                      | `/conversationId`                              |
 | `origin`          | thiếu, `null`, hoặc chuỗi tối đa 120 ký tự; chuỗi rỗng sau khi cắt khoảng trắng là `null`                             | `/origin`                                      |
 | `request`         | bắt buộc; TripRequest với đúng luật của `docs/contract/agent.md` mục 3                                                | `/request/<trường>`                            |
-| `stops`           | bắt buộc; mảng 1 tới 12 phần tử (`POST /itineraries/check` nhận từ 0)                                                 | `/stops`                                       |
+| `days`            | thiếu, `null`, hoặc mảng 1 tới 7 phần tử `{ "stops": [...] }`; mỗi `stops` theo đúng luật của `stops` bên dưới. Có `days` thì `stops` bị bỏ qua | `/days`, `/days/<d>/stops/<i>/...`               |
+| `stops`           | bắt buộc khi không có `days`, khi đó là lịch một ngày; mảng 1 tới 12 phần tử (`POST /itineraries/check` nhận từ 0)    | `/stops`                                       |
 | `stops[].placeId` | id địa điểm dạng `p` và ba chữ số                                                                                     | `/stops/<i>/placeId`                           |
 | `stops[].start`   | `HH:MM`                                                                                                               | `/stops/<i>/start`                             |
 | `stops[].end`     | `HH:MM`, sau `start`                                                                                                  | `/stops/<i>/end`                               |
@@ -144,6 +162,12 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `stops[].note`    | thiếu, `null`, hoặc chuỗi tối đa 200 ký tự; rỗng sau khi cắt khoảng trắng là `null`                                   | `/stops/<i>/note`                              |
 
 Mọi chỗ sai được báo cùng lúc. Thứ tự các điểm trong `stops` không quan trọng: server xếp theo `start`.
+
+**Chuyến nhiều ngày.** Ngày thứ `d` của `days` là `request.day` cộng `d` ngày; mọi ngày dùng chung khung giờ
+`request.start`–`request.end`, số người và sở thích. Bộ luật chạy **riêng từng ngày** (giờ mở cửa, đường đi, luật
+mưa của đúng ngày đó, ...). Mức tiền của `request` (`budgetPerPersonVnd`, `memberCapsVnd`, `groupBudgetVnd`) là
+**cho cả chuyến**: `over-budget` và `over-group-budget` so tổng mọi ngày với mức đó, không so từng ngày. Một địa
+điểm được có mặt ở nhiều ngày. `days` có đúng 1 phần tử thì như gửi `stops`.
 Điểm không có trong dữ liệu (`unknown-place`) hay món không thuộc điểm đó (`unknown-item`) là **vi phạm**, không
 phải `validation`.
 
@@ -159,6 +183,8 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
 
 ```json
 {
+  "dayCount": 1,
+  "days": [],
   "stops": [],
   "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
   "violations": [],
@@ -166,7 +192,8 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
 }
 ```
 
-`stops` (không có `note`), `cost`, `violations`, `complete` như mục 3.1.
+`dayCount`, `days`, `stops` (không có `note`), `cost`, `violations`, `complete` như mục 3.1. Ngày không có điểm
+nào vẫn có mặt trong `days`, với `stops` rỗng.
 
 ### 3.4 ItinerarySummary
 
@@ -179,6 +206,7 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
   "start": "08:00",
   "end": "21:00",
   "people": 2,
+  "dayCount": 1,
   "stopCount": 4,
   "updatedAt": "2026-12-10T05:20:11.000Z"
 }
@@ -200,7 +228,7 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
 
-Body: `{ "request", "stops" }` theo mục 3.2 (`stops` được rỗng); các trường khác bị bỏ qua.
+Body: `{ "request", "days" }` hoặc `{ "request", "stops" }` theo mục 3.2 (mỗi `stops` được rỗng); các trường khác bị bỏ qua.
 `200`: ItineraryCheck. Vi phạm nằm trong `violations` của response `200`, không phải lỗi: màn xếp lịch thủ
 công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời gian đi lại và luật đang vướng.
 
@@ -238,3 +266,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | Ngày        | Thay đổi |
 | ----------- | -------- |
 | 10 Dec 2026 | Bản đầu. |
+| 10 Dec 2026 | Thêm chuyến nhiều ngày (1–7): `days` trong ItineraryInput, `dayCount`, `days` trong Itinerary và ItineraryCheck, `dayCount` trong ItinerarySummary, `day` của vi phạm. Mức tiền của `request` là cho cả chuyến. Lịch một ngày không đổi. |
