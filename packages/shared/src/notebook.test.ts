@@ -64,6 +64,16 @@ describe('form check-in và review', () => {
     expect(CheckInInput.safeParse({ placeId: 'p001', note: 'a'.repeat(201) }).success).toBe(false);
   });
 
+  it('xuống dòng CRLF của textarea thành \\n, từ chối NUL và ký tự điều khiển khác', () => {
+    expect(CheckInInput.parse({ placeId: 'p001', note: 'a\r\n\tb' }).note).toBe('a\n\tb');
+    for (const note of ['a\u0000b', 'a\u0007b', 'a\u000bb', 'a\u0085b']) {
+      expect(CheckInInput.safeParse({ placeId: 'p001', note }).success).toBe(false);
+    }
+    expect(ReviewInput.safeParse({ placeId: 'p001', rating: '5', body: 'a\u0000b' }).success).toBe(
+      false,
+    );
+  });
+
   it('id địa điểm chỉ dạng p001', () => {
     expect(CheckInInput.safeParse({ placeId: '../p001', note: null }).success).toBe(false);
     expect(ReviewInput.safeParse({ placeId: 'p001/x', rating: '5', body: null }).success).toBe(

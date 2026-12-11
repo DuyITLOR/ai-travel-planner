@@ -10,11 +10,26 @@ export const REVIEW_BODY_MAX = 500;
 
 const PlaceId = z.string().regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.');
 
-const optionalText = (max: number, tooLong: string) =>
+/** Mục 4.3, 4.4: ký tự điều khiển (Unicode Cc) ngoài xuống dòng và tab bị api từ chối. */
+function hasForbiddenControl(s: string): boolean {
+  return [...s].some((ch) => {
+    const c = ch.charCodeAt(0);
+    return (c < 0x20 && ch !== '\n' && ch !== '\t') || (c >= 0x7f && c <= 0x9f);
+  });
+}
+
+// Textarea gửi xuống dòng dạng CRLF; api chỉ nhận `\n`.
+const optionalText = (max: number, tooLong: string, badChar: string) =>
   z
     .string()
-    .trim()
-    .max(max, tooLong)
+    .transform((s) => s.replace(/\r\n?/g, '\n'))
+    .pipe(
+      z
+        .string()
+        .trim()
+        .max(max, tooLong)
+        .refine((s) => !hasForbiddenControl(s), badChar),
+    )
     .nullable()
     .transform((v) => (v ? v : null));
 
@@ -23,7 +38,11 @@ const optionalText = (max: number, tooLong: string) =>
 /** Body của `PUT /me/visits/{placeId}` (mục 4.3), cùng id địa điểm của form. */
 export const CheckInInput = z.object({
   placeId: PlaceId,
-  note: optionalText(VISIT_NOTE_MAX, `Ghi chú tối đa ${VISIT_NOTE_MAX} ký tự.`),
+  note: optionalText(
+    VISIT_NOTE_MAX,
+    `Ghi chú tối đa ${VISIT_NOTE_MAX} ký tự.`,
+    'Ghi chú có ký tự không hợp lệ.',
+  ),
 });
 export type CheckInInput = z.infer<typeof CheckInInput>;
 
@@ -35,7 +54,11 @@ export const ReviewInput = z.object({
     .int('Chọn số sao từ 1 đến 5.')
     .min(1, 'Chọn số sao từ 1 đến 5.')
     .max(5, 'Chọn số sao từ 1 đến 5.'),
-  body: optionalText(REVIEW_BODY_MAX, `Nhận xét tối đa ${REVIEW_BODY_MAX} ký tự.`),
+  body: optionalText(
+    REVIEW_BODY_MAX,
+    `Nhận xét tối đa ${REVIEW_BODY_MAX} ký tự.`,
+    'Nhận xét có ký tự không hợp lệ.',
+  ),
 });
 export type ReviewInput = z.infer<typeof ReviewInput>;
 

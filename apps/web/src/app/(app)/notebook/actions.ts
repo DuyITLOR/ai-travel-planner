@@ -38,8 +38,8 @@ function problemMessage(e: unknown): string {
       return 'Check-in nơi này trước khi viết review.';
     case 'validation':
       if (e.pointers.includes('/rating')) return 'Chọn số sao từ 1 đến 5.';
-      if (e.pointers.includes('/body')) return 'Nhận xét quá dài.';
-      if (e.pointers.includes('/note')) return 'Ghi chú quá dài.';
+      if (e.pointers.includes('/body')) return 'Nhận xét quá dài hoặc có ký tự không hợp lệ.';
+      if (e.pointers.includes('/note')) return 'Ghi chú quá dài hoặc có ký tự không hợp lệ.';
       return TRY_AGAIN;
     default:
       return e.status < 500 && e.detail ? e.detail : TRY_AGAIN;
