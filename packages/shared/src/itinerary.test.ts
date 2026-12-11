@@ -90,7 +90,7 @@ describe('lưu vào nhóm (mục 3.2)', () => {
     const tripId = '70000000-0000-4000-8000-000000000001';
     expect(Itinerary.parse({ ...example, tripId, mine: false }).tripId).toBe(tripId);
     expect(Itinerary.safeParse({ ...example, tripId: 'nhom-1' }).success).toBe(false);
-    const { mine: _mine, ...withoutMine } = example;
+    const withoutMine = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'mine'));
     expect(Itinerary.safeParse(withoutMine).success).toBe(false);
     const summary = exampleAfter('### 3.4 ItinerarySummary') as Record<string, unknown>;
     expect(ItinerarySummary.parse({ ...summary, tripId }).tripId).toBe(tripId);
