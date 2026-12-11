@@ -4,17 +4,24 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Tools
 
-| Tool                   | Used for                                                                                        |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests |
+| Tool                   | Used for                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                   |
+| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, these hand-in documents |
 
 ## Data that leaves our system
 
 - PA#2 sends no product data to any model: the agent is not built yet, and no test calls a model.
 - Prompts to Claude Code contained our own repository and the course documents only. No keys, no
   `.env` files (denied in `.claude/settings.json`), no user data, no other team's work.
-- From PA#3 (the agent): only place ids, place data and interest tags go to the model (Qwen on our
-  own machine first, Gemini as fallback). Never names, emails, or check-in times and coordinates.
+- From PA#3 (the agent): the model is called by the api only, through `LLM_GATEWAY_*`; the browser
+  never holds a model key. What reaches it: the text the user types in the planning chat, place
+  ids and place data, interest codes of the travel profile, and the forecast. Never a name, an
+  email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run used
+  `gemini-3.5-flash` on the dev set only.
+- Prompts to Claude Code in PA#3 held our repository, the course documents and the published eval
+  zip. Test accounts for local checks were created on the local Supabase with random passwords and
+  deleted afterwards.
 
 ## Entries
 
@@ -365,3 +372,79 @@ none: a member joining and a cap changing.
 Rejected: raising our claim to match its 99. Other rounds gave 95 and 96, mostly over PR #3's
 staged red commit; we keep 96.
 By hand: the decision to stop the review loop here and submit.
+
+## 2026-12-10 — reading the eval zip
+
+Tool: Claude Code.
+Asked for: what the dev set, `data/`, the eval and the fixtures are for, and whether our tool log
+would pass.
+Kept: the dev set and `eval.mjs` are byte-identical to the zip on `main`; `fixtures/` is fictional
+and only checks the file formats.
+Changed: nothing in `eval/` (we never edit it). The answer flagged that the eval scores tool
+arguments by the README's names (`place`, `from`/`to`, `member`, `date`) while the app's agent uses
+`placeId`/`fromPlaceId`. Passed to Đạt, who owns the agent; the CLI writes the README names.
+Rejected: nothing.
+By hand: the decision which teammate checks the argument names.
+
+## 2026-12-11 — review of the groups feature
+
+Tool: Claude Code (a second agent reviewed the code without seeing our conclusions).
+Asked for: does creating, joining and capping a group work, on the real database, and what breaks.
+Kept: an end-to-end script against the local Supabase and api: 47 of 47 checks, including two people
+joining for the 8th seat at once (exactly one gets in, the other `409 trip-full`).
+Changed: the review found three real bugs, each reproduced before fixing:
+the trip owner could set `invite_token` and `invite_expires_at` straight through PostgREST (a link
+valid until year 9999); a `NUL` character in a trip name or token answered `500`; and pasting
+`1.500.000,50` into a money field became `150.000.050`. Fixed contract first (`trips.md`: names
+refuse control characters, tokens are base64url only, only the database sets the token), then a new
+migration that revokes the two columns and adds `private.renew_trip_invite`, then the api, the Zod
+schema and the paste handling, each with tests.
+Rejected: a suggestion to forbid a cap larger than the group total. The contract does not forbid it
+and the lowest cap is what binds; we noted it instead of changing behaviour on a review's word.
+By hand: which findings were bugs and which were design questions.
+
+## 2026-12-11 — saving an itinerary into a group
+
+Tool: Claude Code.
+Asked for: connect saved itineraries to groups so the group sees a plan only after Save, checked
+with the group's limits.
+Kept: contract first (`itineraries.md` section 3.2 "Lưu vào nhóm" and 4.7), then a migration with
+pgTAP tests, then the api with 14 contract tests, then the Zod schema and the web.
+Kept: the rubric's rule (a cap binds every member) is enforced by the server: it replaces
+`people`, `groupBudgetVnd` and `memberCapsVnd` with the trip's, at save and again at every read,
+whatever the client sent, so a later change to the group shows up as a violation.
+Changed: the single-itinerary query grew to 17 columns and sqlx reads tuples of at most 16; the
+author and the trip now travel in one column. Found by the compiler, not by a test.
+Changed: an existing test compared the whole list item; the contract now adds `tripId` to it, so
+the expected value gained `"tripId": null` in the same commit as the code, after the contract.
+Changed: the "Lập lịch cho nhóm" link rendered with invisible text: the shell's link colour beat
+the button's. Tests and the build were green; only looking at the page found it.
+Rejected: checking membership only in the handler. The store query and the database policies
+check it too, so a direct PostgREST call cannot read another group's plans.
+By hand: the end-to-end run on the local database (18 of 18) and the visual check as a member who
+did not save the plan.
+
+## 2026-12-11 — merging `main` into our branches
+
+Tool: Claude Code.
+Asked for: bring `main` (itineraries, notebook, the new sidebar, deploy) into the groups branch
+and the smaller feature branches.
+Kept: both sides of every conflict (`AppState`, routes, the problem tables, the sidebar), then
+all four checks and `pnpm build` before committing each merge.
+Changed: a new migration of ours had a timestamp earlier than one already on `main`; renamed so it
+sorts after it, since an applied migration must never be edited or reordered.
+Rejected: merging a branch that drops places without a ticket price from the candidates: the eval
+README counts menu items, not tickets, so that branch contradicts the scoring. Left unmerged for
+the team to decide.
+By hand: the decision to merge rather than rebase (rubric criterion 6).
+
+## 2026-12-11 — the hand-in documents
+
+Tool: Claude Code.
+Asked for: `PA3.md` and this report, from the repository and the rubric.
+Kept: the layout of `PA2.md`; every number in them comes from a file or a command we ran
+(`runs/dev/eval-summary.json`, `git log`).
+Changed: the first count of "tests in the same commit" was a guess; replaced by the number from
+`git log` (62 of 115).
+Rejected: claiming full marks for criterion 2; the app's agent and the CLI differ (see the report).
+By hand: the claimed scores, which the team checks before the tag.
