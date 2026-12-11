@@ -349,9 +349,11 @@
   width: 100%;
 }
 
-/* "Lập lịch cho nhóm": một liên kết trông như nút chính. */
-.submitLink {
+/* "Lập lịch cho nhóm": một liên kết trông như nút chính. Hai class để thắng màu link chung
+   `.shell a` của app.module.css. */
+.submit.submitLink {
   display: inline-flex;
   align-items: center;
+  color: #ffffff;
   text-decoration: none;
 }
