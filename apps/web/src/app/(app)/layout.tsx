@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import Image from 'next/image';
 import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
+import { DataCredits } from '@/components/DataCredits';
 import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
@@ -104,6 +105,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           )}
         </div>
         {children}
+        <DataCredits />
       </div>
     </AppShell>
   );

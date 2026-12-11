@@ -1,0 +1,17 @@
+/* Dòng ghi nguồn cuối mọi trang trong app; không có artboard riêng, theo kiểu chữ nhỏ của app. */
+.credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  justify-content: center;
+  padding: 24px 16px 32px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.credits a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
