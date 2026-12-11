@@ -3,7 +3,7 @@
 -- Mọi thứ trong một transaction và rollback ở cuối: không để lại dữ liệu.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(29);
 
 -- A tạo trip, B vào bằng link, C là người ngoài, D..J để làm đầy trip thứ hai.
 insert into auth.users (id, email, aud, role, raw_user_meta_data)
@@ -17,18 +17,44 @@ select set_config('request.jwt.claims',
   '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
 
 select lives_ok(
-  $$insert into public.trips (id, owner_id, name, budget_vnd, invite_token, invite_expires_at)
+  $$insert into public.trips (id, owner_id, name, budget_vnd)
     values ('70000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001',
-            'Cuối tuần', 4000000, repeat('a', 43), now() + interval '7 days')$$,
+            'Cuối tuần', 4000000)$$,
   'A tạo trip của chính mình'
 );
 select throws_ok(
-  $$insert into public.trips (id, owner_id, name, budget_vnd, invite_token, invite_expires_at)
-    values (gen_random_uuid(), 'a0000000-0000-4000-8000-000000000002',
-            'Giả', 1, repeat('b', 43), now() + interval '7 days')$$,
+  $$insert into public.trips (id, owner_id, name, budget_vnd)
+    values (gen_random_uuid(), 'a0000000-0000-4000-8000-000000000002', 'Giả', 1)$$,
   '42501', null,
   'A không tạo được trip đứng tên người khác'
 );
+select throws_ok(
+  $$insert into public.trips (id, owner_id, name, budget_vnd, invite_token, invite_expires_at)
+    values (gen_random_uuid(), 'a0000000-0000-4000-8000-000000000001',
+            'Tự chọn token', 1, repeat('b', 43), now() + interval '100 years')$$,
+  '42501', null,
+  'không ai tự chọn token hay hạn link khi tạo trip'
+);
+select throws_ok(
+  $$update public.trips set invite_token = repeat('b', 43)
+    where id = '70000000-0000-4000-8000-000000000001'$$,
+  '42501', null,
+  'người tạo không tự đặt token'
+);
+select throws_ok(
+  $$update public.trips set invite_expires_at = 'infinity'
+    where id = '70000000-0000-4000-8000-000000000001'$$,
+  '42501', null,
+  'người tạo không tự kéo dài hạn link'
+);
+
+-- Các bước sau cần một token biết trước: đặt dưới quyền admin.
+reset role;
+update public.trips set invite_token = repeat('a', 43)
+  where id = '70000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
 select lives_ok(
   $$insert into public.trips (id, owner_id, name, budget_vnd)
     values ('70000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000001',
@@ -124,9 +150,30 @@ select is(
   'người tạo cũng không đổi được cap của B'
 );
 
+-- ---------- link mới: chỉ người tạo, qua hàm ----------
+select set_config('request.jwt.claims',
+  '{"sub": "a0000000-0000-4000-8000-000000000002", "role": "authenticated"}', true);
+select throws_ok(
+  $$select private.renew_trip_invite('70000000-0000-4000-8000-000000000001')$$,
+  '42501', null,
+  'thành viên không phải người tạo không đổi được link'
+);
+select set_config('request.jwt.claims',
+  '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+select private.renew_trip_invite('70000000-0000-4000-8000-000000000001');
+select ok(
+  (select invite_token <> repeat('a', 43) and invite_token ~ '^[A-Za-z0-9_-]{43}$'
+          and invite_expires_at between now() + interval '7 days' - interval '1 minute'
+                                    and now() + interval '7 days'
+   from public.trips where id = '70000000-0000-4000-8000-000000000001'),
+  'người tạo đổi link: token mới, hạn 7 ngày'
+);
+
 -- ---------- link hết hạn ----------
+reset role;
 update public.trips set invite_token = repeat('c', 43), invite_expires_at = now() - interval '1 second'
   where id = '70000000-0000-4000-8000-000000000001';
+set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub": "a0000000-0000-4000-8000-000000000003", "role": "authenticated"}', true);
 select throws_ok(

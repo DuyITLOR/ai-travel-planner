@@ -106,11 +106,9 @@ const UPDATE_SQL: &str = "update public.trips
 const CAP_SQL: &str = "update public.trip_members set cap_vnd = $3
       where trip_id = $1::uuid and user_id = $2::uuid";
 
-/// `$1` trip.
-const INVITE_SQL: &str = "update public.trips
-        set invite_token = private.new_invite_token(),
-            invite_expires_at = now() + interval '7 days'
-      where id = $1::uuid";
+/// `$1` trip. Only the database sets the token and its expiry (migration
+/// `*_trips_invite_set_by_database.sql`): the caller has no write grant on those columns.
+const INVITE_SQL: &str = "select private.renew_trip_invite($1::uuid)";
 
 /// `$1` token. Checks profile, token, expiry, membership and room (contract 4.7, 6-10).
 const JOIN_SQL: &str = "select private.join_trip($1)::text";
