@@ -539,6 +539,17 @@ async fn s4_3_a_note_over_200_characters_is_validation() {
     assert_eq!(place_ids(&notebook(&app, LINH).await["visits"]), ["p001"]);
 }
 
+#[tokio::test]
+async fn s4_3_a_note_with_a_nul_character_is_validation() {
+    let app = app();
+    let res = check_in(&app, LINH, "p001", json!({ "note": "a\u{0}b" })).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/note"]);
+    let ok = check_in(&app, LINH, "p001", json!({ "note": "a\n\tb" })).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.json);
+    assert_eq!(ok.json["note"], "a\n\tb");
+}
+
 // ---------- section 4.4: review ----------
 
 #[tokio::test]
@@ -593,6 +604,25 @@ async fn s4_4_rating_must_be_a_json_integer_from_1_to_5() {
         json!({ "rating": 3, "body": "x".repeat(501) }),
     )
     .await;
+    assert_eq!(pointers(&res), ["/body"]);
+    assert_eq!(
+        notebook(&app, LINH).await["visits"][0]["review"],
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn s4_4_a_body_with_a_nul_character_is_validation() {
+    let app = app();
+    check_in(&app, LINH, "p001", json!({})).await;
+    let res = review(
+        &app,
+        LINH,
+        "p001",
+        json!({ "rating": 4, "body": "a\u{0}b" }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
     assert_eq!(pointers(&res), ["/body"]);
     assert_eq!(
         notebook(&app, LINH).await["visits"][0]["review"],

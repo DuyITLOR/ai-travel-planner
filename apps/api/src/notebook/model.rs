@@ -74,7 +74,14 @@ pub fn is_place_id(id: &str) -> bool {
     b.len() == 4 && b.first() == Some(&b'p') && b.iter().skip(1).all(u8::is_ascii_digit)
 }
 
-/// A trimmed string of at most `max` characters; absent, `null` or blank is `None`.
+/// Sections 4.3 and 4.4 allow newline and tab only; Postgres `text` refuses NUL, which would
+/// otherwise turn client input into a 500.
+fn has_forbidden_control(s: &str) -> bool {
+    s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// A trimmed string of at most `max` characters without control characters other than newline
+/// and tab; absent, `null` or blank is `None`.
 fn optional_text(
     obj: &Map<String, Value>,
     name: &str,
@@ -83,6 +90,13 @@ fn optional_text(
 ) -> Option<String> {
     match obj.get(name) {
         None | Some(Value::Null) => None,
+        Some(Value::String(s)) if has_forbidden_control(s) => {
+            errors.push(field_error(
+                &format!("/{name}"),
+                "must not contain control characters other than newline and tab",
+            ));
+            None
+        }
         Some(Value::String(s)) if s.trim().chars().count() <= max => {
             Some(s.trim().to_string()).filter(|s| !s.is_empty())
         }
@@ -299,5 +313,19 @@ mod tests {
         assert_eq!(parse_visit(&obj(json!({ "note": "   " }))), Ok(None));
         assert_eq!(parse_visit(&obj(json!({}))), Ok(None));
         assert!(parse_visit(&obj(json!({ "note": 5 }))).is_err());
+    }
+
+    #[test]
+    fn control_characters_other_than_newline_and_tab_are_refused() {
+        for bad in ["a\u{0}b", "a\u{7}b", "a\rb", "a\u{7f}b", "a\u{85}b"] {
+            assert!(
+                parse_visit(&obj(json!({ "note": bad }))).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            parse_visit(&obj(json!({ "note": "a\n\tb" }))),
+            Ok(Some("a\n\tb".to_string()))
+        );
     }
 }
