@@ -1,7 +1,7 @@
 'use client';
 
 import { REVIEW_BODY_MAX } from '@atp/shared';
-import { useActionState, useEffect, useId, useRef, useState } from 'react';
+import { startTransition, useActionState, useEffect, useId, useRef, useState } from 'react';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { lora } from '@/lib/fonts';
 import appStyles from '../app.module.css';
@@ -31,7 +31,11 @@ export function ReviewDialog({
   const errorId = useId();
   const [rating, setRating] = useState(review?.rating ?? 0);
   const [body, setBody] = useState(review?.body ?? '');
-  const [state, action, pending] = useActionState<ActionState, FormData>(submitReview, {});
+  // `null` clears the state, so an error from an earlier submit is gone when the dialog reopens.
+  const [state, action, pending] = useActionState<ActionState, FormData | null>(
+    (prev, form) => (form ? submitReview(prev, form) : {}),
+    {},
+  );
 
   useEffect(() => {
     if (state.ok) ref.current?.close();
@@ -40,6 +44,7 @@ export function ReviewDialog({
   function open() {
     setRating(review?.rating ?? 0);
     setBody(review?.body ?? '');
+    startTransition(() => action(null));
     ref.current?.showModal();
   }
 

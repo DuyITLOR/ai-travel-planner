@@ -51,7 +51,11 @@ export function PlaceNotebookActions({
   const errorId = useId();
   const [note, setNote] = useState('');
   const [saveResult, setSaveResult] = useState<ActionState>({});
-  const [state, action, pending] = useActionState<ActionState, FormData>(checkIn, {});
+  // `null` clears the state, so an error from an earlier submit is gone when the dialog reopens.
+  const [state, action, pending] = useActionState<ActionState, FormData | null>(
+    (prev, form) => (form ? checkIn(prev, form) : {}),
+    {},
+  );
 
   useEffect(() => {
     if (state.ok) ref.current?.close();
@@ -140,6 +144,7 @@ export function PlaceNotebookActions({
         className={styles.pillButton}
         onClick={() => {
           setNote('');
+          startTransition(() => action(null));
           ref.current?.showModal();
         }}
       >
