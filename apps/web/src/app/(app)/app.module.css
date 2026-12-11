@@ -794,6 +794,41 @@
   border-color: var(--brand);
 }
 
+/* "Mở lúc": thứ + giờ chọn trước, cạnh nút "Đang mở". */
+.openAt {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.openAtLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.selectPlain {
+  width: 140px;
+  padding-left: 16px;
+}
+
+.timeInput {
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;

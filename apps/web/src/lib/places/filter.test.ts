@@ -92,3 +92,60 @@ describe('giá', () => {
     expect(fullVnd(0)).toBe('Miễn phí');
   });
 });
+
+describe('mở cửa lúc một thứ và giờ chọn trước', () => {
+  it('đọc thứ và giờ HH:MM', () => {
+    expect(parseFilters({ day: 'sat', at: '14:30' }).openAt).toEqual({
+      day: 'sat',
+      minutes: 14 * 60 + 30,
+    });
+  });
+
+  it('bỏ qua thứ hoặc giờ không hợp lệ, hay thiếu một trong hai', () => {
+    for (const params of [
+      { day: 'xyz', at: '14:30' },
+      { day: 'sat', at: '25:00' },
+      { day: 'sat', at: '9:5' },
+      { day: 'sat', at: '14:30:00' },
+      { day: 'sat', at: '24:00' },
+      { day: 'sat' },
+      { at: '14:30' },
+      { day: '__proto__', at: '10:00' },
+    ]) {
+      expect(parseFilters(params).openAt, JSON.stringify(params)).toBeNull();
+    }
+  });
+
+  it('tính mọi khung giờ mở trong ngày, kể cả nghỉ trưa', () => {
+    const lunchBreak = place({
+      id: 'p010',
+      opening_hours: day([
+        ['07:00', '11:30'],
+        ['13:30', '17:00'],
+      ]),
+    });
+    const at = (minutes: number) => ({ ...none, openAt: { day: 'mon' as const, minutes } });
+    expect(filterPlaces([lunchBreak], at(12 * 60), noon)).toEqual([]);
+    expect(filterPlaces([lunchBreak], at(14 * 60), noon)).toEqual([lunchBreak]);
+  });
+
+  it('theo đúng thứ đã chọn, không phải hôm nay', () => {
+    const weekendOnly = place({
+      id: 'p011',
+      opening_hours: { ...day([]), sat: [['08:00', '20:00']], sun: [['08:00', '20:00']] },
+    });
+    const at = (d: 'mon' | 'sat') => ({ ...none, openAt: { day: d, minutes: 10 * 60 } });
+    expect(filterPlaces([weekendOnly], at('mon'), { day: 'sat', minutes: 10 * 60 })).toEqual([]);
+    expect(filterPlaces([weekendOnly], at('sat'), noon)).toEqual([weekendOnly]);
+  });
+
+  it('khung giờ kéo quá nửa đêm vẫn tính sang sáng hôm sau', () => {
+    const bar = place({
+      id: 'p012',
+      opening_hours: { ...day([]), sat: [['18:00', '26:00']] },
+    });
+    const sun = (minutes: number) => ({ ...none, openAt: { day: 'sun' as const, minutes } });
+    expect(filterPlaces([bar], sun(60), noon)).toEqual([bar]);
+    expect(filterPlaces([bar], sun(3 * 60), noon)).toEqual([]);
+  });
+});

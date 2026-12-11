@@ -1,5 +1,5 @@
 import { openStatus, type LocalTime } from './hours';
-import { CATEGORY_LABEL, type Category, type PlaceSummary } from './types';
+import { CATEGORY_LABEL, DAYS, type Category, type PlaceSummary } from './types';
 
 export type PlaceFilters = {
   q: string;
@@ -7,7 +7,19 @@ export type PlaceFilters = {
   district: string;
   priceLevel: number | null;
   openNow: boolean;
+  /** "Mở lúc": một thứ và một giờ chọn trước (`day` + `at`), tính mọi khung giờ mở của ngày đó. */
+  openAt: LocalTime | null;
 };
+
+/** `HH:MM` từ 00:00 tới 23:59, đúng hai chữ số mỗi phần. */
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function parseOpenAt(day: string, at: string): LocalTime | null {
+  const match = CLOCK.exec(at);
+  const weekday = DAYS.find((d) => d === day);
+  if (!match || !weekday) return null;
+  return { day: weekday, minutes: Number(match[1]) * 60 + Number(match[2]) };
+}
 
 /** Đọc bộ lọc từ query string; giá trị lạ bị bỏ qua thay vì báo lỗi. */
 export function parseFilters(params: Record<string, string | string[] | undefined>): PlaceFilters {
@@ -23,6 +35,7 @@ export function parseFilters(params: Record<string, string | string[] | undefine
     district: one('district').slice(0, 60),
     priceLevel: Number.isInteger(price) && price >= 1 && price <= 4 ? price : null,
     openNow: one('open') === '1',
+    openAt: parseOpenAt(one('day'), one('at')),
   };
 }
 
@@ -51,6 +64,7 @@ export function filterPlaces(
       if (!words.every((w) => hay.includes(w))) return false;
     }
     if (f.openNow && !openStatus(p.opening_hours, now).open) return false;
+    if (f.openAt && !openStatus(p.opening_hours, f.openAt).open) return false;
     return true;
   });
 }
