@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
+import { BuildingIcon } from '@/components/icons/BuildingIcon';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { ClockIcon } from '@/components/icons/ClockIcon';
 import { CompassIcon } from '@/components/icons/CompassIcon';
@@ -44,8 +46,9 @@ type Tab = 'want' | 'visited';
 type Mode = 'list' | 'map';
 
 /**
- * Hai tab Muốn đi / Đã đi, danh sách bên trái và bản đồ bên phải (artboard so-dia-diem-1, -2);
- * màn hẹp có nút chuyển Danh sách / Bản đồ (so-dia-diem-4).
+ * Dải tóm tắt (muốn đi, đã đi/tổng, số quận), thanh chuyển Muốn đi / Đã đi, rồi danh sách bên
+ * trái và bản đồ dính bên phải (artboard so-dia-diem-1, -2); màn hẹp chuyển Danh sách / Bản đồ
+ * (so-dia-diem-4).
  */
 export function NotebookView({
   wantToGo,
@@ -80,56 +83,106 @@ export function NotebookView({
 
   return (
     <>
-      <div className={styles.tabs} role="group" aria-label="Danh sách trong sổ">
-        <button
-          type="button"
-          className={styles.tab}
-          aria-pressed={tab === 'want'}
-          onClick={() => setTab('want')}
-        >
-          Muốn đi ({wantToGo.length})
-        </button>
-        <button
-          type="button"
-          className={styles.tab}
-          aria-pressed={tab === 'visited'}
-          onClick={() => setTab('visited')}
-        >
-          Đã đi ({visited.length})
-        </button>
-      </div>
+      <section className={styles.overview} aria-label="Tóm tắt sổ địa điểm">
+        <div className={styles.tile}>
+          <span className={styles.tileIcon} aria-hidden="true">
+            <BookmarkIcon size={22} />
+          </span>
+          <span className={styles.tileText}>
+            <strong className={styles.tileValue}>{wantToGo.length}</strong>
+            <span className={styles.tileLabel}>nơi muốn đi</span>
+          </span>
+        </div>
+        <div className={`${styles.tile} ${styles.tileWide}`}>
+          <span className={styles.tileIcon} aria-hidden="true">
+            <PinIcon size={22} />
+          </span>
+          <span className={styles.tileText}>
+            <strong className={styles.tileValue}>
+              {stats.visited}
+              <span className={styles.tileTotal}>/{stats.total}</span>
+            </strong>
+            <span className={styles.tileLabel}>địa điểm đã đi · {stats.percent}%</span>
+          </span>
+          <span
+            className={styles.meter}
+            role="progressbar"
+            aria-label="Phần địa điểm đã đi"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={stats.percent}
+          >
+            <span className={styles.meterFill} style={{ width: `${stats.percent}%` }} />
+          </span>
+        </div>
+        <div className={styles.tile}>
+          <span className={styles.tileIcon} aria-hidden="true">
+            <BuildingIcon size={22} />
+          </span>
+          <span className={styles.tileText}>
+            <strong className={styles.tileValue}>{stats.districts}</strong>
+            <span className={styles.tileLabel}>quận đã ghé</span>
+          </span>
+        </div>
+      </section>
 
-      <div className={styles.modes} role="group" aria-label="Chế độ xem">
-        <button
-          type="button"
-          className={styles.mode}
-          aria-pressed={mode === 'list'}
-          onClick={() => setMode('list')}
-        >
-          Danh sách
-        </button>
-        <button
-          type="button"
-          className={styles.mode}
-          aria-pressed={mode === 'map'}
-          onClick={() => setMode('map')}
-        >
-          <PinIcon size={18} />
-          Bản đồ
-        </button>
+      <div className={styles.toolbar}>
+        <div className={styles.tabs} role="group" aria-label="Danh sách trong sổ">
+          <button
+            type="button"
+            className={styles.tab}
+            aria-pressed={tab === 'want'}
+            onClick={() => setTab('want')}
+          >
+            <BookmarkIcon size={18} />
+            Muốn đi
+            <span className={styles.count}>{wantToGo.length}</span>
+          </button>
+          <button
+            type="button"
+            className={styles.tab}
+            aria-pressed={tab === 'visited'}
+            onClick={() => setTab('visited')}
+          >
+            <PinIcon size={18} />
+            Đã đi
+            <span className={styles.count}>{visited.length}</span>
+          </button>
+        </div>
+
+        <div className={styles.modes} role="group" aria-label="Chế độ xem">
+          <button
+            type="button"
+            className={styles.mode}
+            aria-pressed={mode === 'list'}
+            onClick={() => setMode('list')}
+          >
+            Danh sách
+          </button>
+          <button
+            type="button"
+            className={styles.mode}
+            aria-pressed={mode === 'map'}
+            onClick={() => setMode('map')}
+          >
+            Bản đồ
+          </button>
+        </div>
       </div>
 
       <div className={styles.layout} data-mode={mode}>
         {rows.length === 0 ? (
           <div className={styles.empty}>
-            <CompassIcon size={48} className={styles.emptyIcon} />
+            <span className={styles.emptyIcon} aria-hidden="true">
+              {tab === 'want' ? <BookmarkIcon size={32} /> : <PinIcon size={32} />}
+            </span>
             <h2 className={`${styles.emptyTitle} ${lora.className}`}>
-              {tab === 'want' ? 'Bạn chưa lưu nơi nào' : 'Bạn chưa check-in nơi nào'}
+              {tab === 'want' ? 'Chưa có nơi nào muốn đi' : 'Chưa check-in nơi nào'}
             </h2>
             <p className={styles.emptyText}>
               {tab === 'want'
-                ? 'Bấm Lưu ở trang địa điểm để thêm nơi bạn muốn ghé.'
-                : 'Đến nơi đã lưu rồi bấm Check-in để ghi lại hành trình.'}
+                ? 'Bấm biểu tượng Lưu trên thẻ địa điểm ở trang Khám phá để thêm vào đây.'
+                : 'Tới nơi đã lưu rồi bấm Check-in để ghi lại hành trình của bạn.'}
             </p>
             <Link href={EXPLORE_PATH} className={styles.pillButton}>
               <CompassIcon size={20} />
@@ -160,17 +213,19 @@ export function NotebookView({
                   )}
                 </Link>
                 <div className={styles.cardBody}>
-                  <Link href={`/places/${r.id}`} className={styles.cardName}>
-                    {r.name}
-                  </Link>
-                  <span className={styles.cardMeta}>
-                    <PinIcon size={16} />
-                    {r.categoryLabel} · {r.district}
-                  </span>
+                  <div className={styles.cardHead}>
+                    <Link href={`/places/${r.id}`} className={styles.cardName}>
+                      {r.name}
+                    </Link>
+                    <span className={styles.cardMeta}>
+                      {r.categoryLabel} · {r.district}
+                    </span>
+                  </div>
+
                   {r.visit ? (
                     <>
-                      {r.visit.review && (
-                        <>
+                      {r.visit.review ? (
+                        <div className={styles.reviewNote}>
                           <span
                             role="img"
                             className={styles.stars}
@@ -179,10 +234,12 @@ export function NotebookView({
                             {starText(r.visit.review.rating)}
                           </span>
                           {r.visit.review.body && (
-                            <p className={styles.quote}>“{r.visit.review.body}”</p>
+                            <p className={styles.quote}>{r.visit.review.body}</p>
                           )}
-                        </>
-                      )}
+                        </div>
+                      ) : r.visit.note ? (
+                        <p className={styles.visitNote}>{r.visit.note}</p>
+                      ) : null}
                       <div className={styles.cardFoot}>
                         <span className={styles.chip}>
                           <CalendarIcon size={16} />
@@ -197,7 +254,7 @@ export function NotebookView({
                       </div>
                     </>
                   ) : (
-                    <div className={styles.cardFoot}>
+                    <>
                       <span className={styles.badges}>
                         <span
                           className={`${appStyles.badge} ${r.open ? '' : appStyles.badgeClosed}`}
@@ -210,15 +267,17 @@ export function NotebookView({
                           {r.priceLabel}
                         </span>
                       </span>
-                      <PlaceNotebookActions
-                        placeId={r.id}
-                        placeName={r.name}
-                        signedIn
-                        saved
-                        visit={null}
-                        variant="card"
-                      />
-                    </div>
+                      <div className={styles.cardFoot}>
+                        <PlaceNotebookActions
+                          placeId={r.id}
+                          placeName={r.name}
+                          signedIn
+                          saved
+                          visit={null}
+                          variant="card"
+                        />
+                      </div>
+                    </>
                   )}
                 </div>
               </li>
@@ -226,38 +285,12 @@ export function NotebookView({
           </ol>
         )}
 
-        <div className={styles.side}>
-          <div className={styles.stats}>
-            <PinIcon size={40} className={styles.statsIcon} />
-            <div className={styles.statsBody}>
-              <p className={styles.statsText}>
-                <strong>
-                  Đã đi {stats.visited}/{stats.total}
-                </strong>{' '}
-                điểm · {stats.districts} quận
-              </p>
-              <div className={styles.meterRow}>
-                <span
-                  className={styles.meter}
-                  role="progressbar"
-                  aria-label="Phần địa điểm đã đi"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={stats.percent}
-                >
-                  <span className={styles.meterFill} style={{ width: `${stats.percent}%` }} />
-                </span>
-                {stats.percent}%
-              </div>
-            </div>
-          </div>
-          <PlacesMap
-            points={points}
-            fitKey={tab}
-            ariaLabel={tab === 'want' ? 'Bản đồ nơi muốn đi' : 'Bản đồ nơi bạn đã đi'}
-            className={styles.map}
-          />
-        </div>
+        <PlacesMap
+          points={points}
+          fitKey={tab}
+          ariaLabel={tab === 'want' ? 'Bản đồ nơi muốn đi' : 'Bản đồ nơi bạn đã đi'}
+          className={styles.map}
+        />
       </div>
     </>
   );
