@@ -11,10 +11,10 @@ import { getPlace, nearbyPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/places/types';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
+import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
 import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
 import { CategoryIcon } from '../../CategoryIcon';
-import { PlaceNotebookActions } from './PlaceNotebookActions';
 import { PlaceReviews } from './PlaceReviews';
 
 type Params = Promise<{ id: string }>;

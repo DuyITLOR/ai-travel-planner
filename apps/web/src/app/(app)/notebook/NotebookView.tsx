@@ -7,16 +7,16 @@ import { ClockIcon } from '@/components/icons/ClockIcon';
 import { CompassIcon } from '@/components/icons/CompassIcon';
 import { PinIcon } from '@/components/icons/PinIcon';
 import { TicketIcon } from '@/components/icons/TicketIcon';
+import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
 import { PlacesMap, type MapPoint } from '@/components/PlacesMap';
+import { ReviewDialog } from '@/components/ReviewDialog';
 import { lora } from '@/lib/fonts';
 import type { NotebookStats } from '@/lib/notebook/view';
 import { starText } from '@/lib/notebook/view';
 import type { Category } from '@/lib/places/types';
 import appStyles from '../app.module.css';
 import { CategoryIcon } from '../CategoryIcon';
-import { PlaceNotebookActions } from '../places/[id]/PlaceNotebookActions';
 import styles from './notebook.module.css';
-import { ReviewDialog } from './ReviewDialog';
 
 /** Một địa điểm trong sổ, đã định dạng trên server (giờ mở tính theo giờ Sài Gòn lúc tải trang). */
 export type NotebookRow = {

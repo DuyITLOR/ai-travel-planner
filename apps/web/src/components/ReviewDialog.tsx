@@ -4,9 +4,8 @@ import { REVIEW_BODY_MAX } from '@atp/shared';
 import { startTransition, useActionState, useEffect, useId, useRef, useState } from 'react';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { lora } from '@/lib/fonts';
-import appStyles from '../app.module.css';
-import { type ActionState, submitReview } from './actions';
-import styles from './notebook.module.css';
+import { type ActionState, submitReview } from '@/lib/notebook/actions';
+import styles from './notebookActions.module.css';
 
 const RATINGS = [1, 2, 3, 4, 5] as const;
 
@@ -76,7 +75,7 @@ export function ReviewDialog({
           </div>
 
           <fieldset className={styles.starRow} aria-describedby={state.error ? errorId : undefined}>
-            <legend className={appStyles.sr}>Số sao</legend>
+            <legend className={styles.sr}>Số sao</legend>
             {RATINGS.map((n) => (
               <label key={n} className={styles.star} data-on={n <= rating}>
                 <input
@@ -85,16 +84,16 @@ export function ReviewDialog({
                   value={n}
                   checked={n === rating}
                   onChange={() => setRating(n)}
-                  className={appStyles.sr}
+                  className={styles.sr}
                 />
                 <span aria-hidden="true">★</span>
-                <span className={appStyles.sr}>{n} sao</span>
+                <span className={styles.sr}>{n} sao</span>
               </label>
             ))}
           </fieldset>
 
           <label className={styles.field}>
-            <span className={appStyles.sr}>Nhận xét (tuỳ chọn)</span>
+            <span className={styles.sr}>Nhận xét (tuỳ chọn)</span>
             <textarea
               name="body"
               value={body}

@@ -15,10 +15,9 @@ import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { PinIcon } from '@/components/icons/PinIcon';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { lora } from '@/lib/fonts';
-import appStyles from '../../app.module.css';
-import { type ActionState, checkIn, toggleSaved } from '../../notebook/actions';
-import styles from '../../notebook/notebook.module.css';
-import { ReviewDialog } from '../../notebook/ReviewDialog';
+import { type ActionState, checkIn, toggleSaved } from '@/lib/notebook/actions';
+import styles from './notebookActions.module.css';
+import { ReviewDialog } from './ReviewDialog';
 
 function signInHref(placeId: string): string {
   return `${SIGN_IN_PATH}?next=${encodeURIComponent(`/places/${placeId}`)}`;
@@ -174,7 +173,7 @@ export function PlaceNotebookActions({
           </div>
 
           <label className={styles.field}>
-            <span className={appStyles.sr}>Ghi chú (tuỳ chọn)</span>
+            <span className={styles.sr}>Ghi chú (tuỳ chọn)</span>
             <textarea
               name="note"
               value={note}
