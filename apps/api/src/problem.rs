@@ -3,7 +3,8 @@
 //! `docs/contract/agent.md` and `ProblemType::TRAVEL_PROFILE` the table of
 //! `docs/contract/travel-profile.md` and `ProblemType::WEATHER` the table of
 //! `docs/contract/weather.md` and `ProblemType::ITINERARIES` the table of
-//! `docs/contract/itineraries.md`; the contract tests (`tests/*_contract.rs`) fail if code
+//! `docs/contract/itineraries.md` and `ProblemType::NOTEBOOK` the table of
+//! `docs/contract/notebook.md`; the contract tests (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
 use axum::{
@@ -43,6 +44,8 @@ pub enum ProblemType {
     ConversationNotFound,
     WeatherUnavailable,
     ItineraryNotFound,
+    PlaceNotFound,
+    CheckinRequired,
 }
 
 impl ProblemType {
@@ -131,6 +134,21 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/notebook.md`.
+    pub const NOTEBOOK: [ProblemType; 11] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::PlaceNotFound,
+        Self::ProfileNotFound,
+        Self::MethodNotAllowed,
+        Self::CheckinRequired,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -158,6 +176,8 @@ impl ProblemType {
             Self::ConversationNotFound => "conversation-not-found",
             Self::WeatherUnavailable => "weather-unavailable",
             Self::ItineraryNotFound => "itinerary-not-found",
+            Self::PlaceNotFound => "place-not-found",
+            Self::CheckinRequired => "checkin-required",
         }
     }
 
@@ -176,8 +196,9 @@ impl ProblemType {
             | Self::CommentNotFound
             | Self::ProfileNotFound
             | Self::ConversationNotFound
-            | Self::ItineraryNotFound => StatusCode::NOT_FOUND,
-            Self::VersionConflict => StatusCode::CONFLICT,
+            | Self::ItineraryNotFound
+            | Self::PlaceNotFound => StatusCode::NOT_FOUND,
+            Self::VersionConflict | Self::CheckinRequired => StatusCode::CONFLICT,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -217,6 +238,8 @@ impl ProblemType {
             Self::ConversationNotFound => "Conversation not found",
             Self::WeatherUnavailable => "Weather unavailable",
             Self::ItineraryNotFound => "Itinerary not found",
+            Self::PlaceNotFound => "Place not found",
+            Self::CheckinRequired => "Check-in required",
         }
     }
 
