@@ -1,4 +1,4 @@
-import { Trip, TripList } from '@atp/shared';
+import { ItineraryList, Trip, TripList } from '@atp/shared';
 import { apiCall } from '@/lib/api-server';
 
 // Nhóm đi chơi qua api Rust (docs/contract/trips.md). Chỉ chạy trên server.
@@ -29,6 +29,11 @@ export function setMyCap(tripId: string, userId: string, capVnd: number | null) 
 /** Link mời mới, link cũ hết dùng (4.6). Chỉ người tạo. */
 export function newInvite(tripId: string) {
   return apiCall('POST', `/trips/${encodeURIComponent(tripId)}/invite`, Trip);
+}
+
+/** Các lịch thành viên đã lưu vào nhóm (docs/contract/itineraries.md 4.7). */
+export function listTripItineraries(tripId: string) {
+  return apiCall('GET', `/trips/${encodeURIComponent(tripId)}/itineraries`, ItineraryList);
 }
 
 export function joinTrip(token: string) {

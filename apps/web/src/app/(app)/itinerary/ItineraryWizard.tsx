@@ -28,6 +28,7 @@ import {
 } from '@/lib/itinerary/request';
 import { type Resume, loadResume, sameRequest, saveResume } from '@/lib/itinerary/resume';
 import { interestLabel } from '@/lib/profile/labels';
+import type { GroupOption } from '@/lib/trips/groups';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
 import { DraftReview } from './DraftReview';
@@ -36,6 +37,7 @@ import { type FormValues, type RainDay, ItineraryForm, peopleOf } from './Itiner
 import styles from './itinerary.module.css';
 import { type BuilderInitial, ManualBuilder } from './ManualBuilder';
 import { RideScene } from './RideScene';
+import { SaveTarget } from './SaveTarget';
 import { SavedList } from './SavedList';
 import { StepBar } from './StepBar';
 
@@ -96,6 +98,8 @@ export function ItineraryWizard({
   profileInterests,
   places,
   saved,
+  groups,
+  initialTripId,
 }: {
   today: string;
   rainDays: RainDay[];
@@ -105,8 +109,13 @@ export function ItineraryWizard({
   places: PlannerPlace[];
   /** Các lịch đã lưu của người dùng, hiện dưới form. */
   saved: ItinerarySummary[];
+  /** Các nhóm của người dùng: lịch lưu vào một nhóm qua ô "Lưu vào" ở bước lưu. */
+  groups: GroupOption[];
+  /** Nhóm chọn sẵn (mở từ trang nhóm). */
+  initialTripId: string | null;
 }) {
   const router = useRouter();
+  const [tripId, setTripId] = useState(initialTripId);
   const [values, setValues] = useState<FormValues>({
     day: today,
     days: 1,
@@ -359,6 +368,7 @@ export function ItineraryWizard({
         source: 'agent',
         // Chuyến nhiều ngày: cuộc chat của ngày đầu; mỗi ngày còn lại nằm trong lịch sử Lập lịch.
         conversationId: trip?.done[0]?.conversationId ?? offer.conversationId,
+        tripId,
         origin: values.origin.trim() || null,
         // Mức tiền khi lưu là của cả chuyến: server so tổng mọi ngày với nó.
         request: multi ? tripRequest(values, offer.request.interests) : offer.request,
@@ -515,6 +525,8 @@ export function ItineraryWizard({
           initial={stage.initial}
           source={stage.source}
           conversationId={stage.conversationId}
+          groups={groups}
+          tripId={tripId}
           backLabel={stage.back.name === 'review' ? 'Về lịch của Agent' : 'Sửa yêu cầu'}
           onBack={() => setStage(stage.back)}
           onSaved={(itinerary) => router.push(itineraryHref(itinerary.id))}
@@ -602,6 +614,11 @@ export function ItineraryWizard({
                 </p>
               </section>
             ) : undefined
+          }
+          target={
+            dayIndex + 1 < dayCount ? undefined : (
+              <SaveTarget groups={groups} value={tripId} onChange={setTripId} disabled={saving} />
+            )
           }
           onSave={() =>
             dayIndex + 1 < dayCount

@@ -348,3 +348,10 @@
 .fullRow {
   width: 100%;
 }
+
+/* "Lập lịch cho nhóm": một liên kết trông như nút chính. */
+.submitLink {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}

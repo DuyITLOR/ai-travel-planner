@@ -32,7 +32,9 @@ import {
 } from '@/lib/itinerary/manual';
 import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
+import type { GroupOption } from '@/lib/trips/groups';
 import styles from './itinerary.module.css';
+import { SaveTarget } from './SaveTarget';
 import { CostPanel, vnd } from './ScheduleTimeline';
 
 const money = new Intl.NumberFormat('vi-VN');
@@ -67,6 +69,8 @@ export function ManualBuilder({
   itineraryId,
   source,
   conversationId,
+  groups,
+  tripId,
   backLabel,
   onBack,
   onSaved,
@@ -77,6 +81,10 @@ export function ManualBuilder({
   itineraryId?: string;
   source: ItinerarySource;
   conversationId: string | null;
+  /** Các nhóm của người dùng, cho ô "Lưu vào". */
+  groups: GroupOption[];
+  /** Nhóm chọn sẵn: nhóm của lịch đang sửa, hay nhóm đã chọn ở bước trước. */
+  tripId: string | null;
   backLabel: string;
   onBack: () => void;
   onSaved: (itinerary: Itinerary) => void;
@@ -105,6 +113,7 @@ export function ManualBuilder({
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [target, setTarget] = useState(tripId);
   const [failure, setFailure] = useState<Failure | null>(null);
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
   const [recheck, setRecheck] = useState(0);
@@ -165,6 +174,7 @@ export function ManualBuilder({
       title: title.trim(),
       source,
       conversationId,
+      tripId: target,
       origin: initial.origin,
       request,
       days: inputs.map((dayStops) => ({ stops: dayStops })),
@@ -747,6 +757,7 @@ export function ManualBuilder({
           </div>
         )}
         <div className={styles.actions}>
+          <SaveTarget groups={groups} value={target} onChange={setTarget} disabled={saving} />
           <button
             type="button"
             className={styles.submit}

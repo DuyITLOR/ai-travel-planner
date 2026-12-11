@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ApiProblem } from '@/lib/api-server';
 import { TRIPS_PATH } from '@/lib/auth/routes';
-import { getTrip } from '@/lib/trips/api';
+import { itineraryHref } from '@/lib/itinerary/api';
+import { getTrip, listTripItineraries } from '@/lib/trips/api';
 import { newInviteAction, setMyCapAction, updateTripAction } from '../actions';
 import { vnTime, vnd } from '../format';
 import styles from '../trips.module.css';
@@ -56,6 +57,14 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     );
   }
 
+  // Đọc lỗi thì trang nhóm vẫn hiện, phần lịch báo chưa tải được.
+  const plans = await listTripItineraries(trip.id)
+    .then((list) => list.itineraries)
+    .catch((e: unknown) => {
+      const what = e instanceof Error ? e.message : String(e);
+      console.warn(`[trips] load trip itineraries failed: ${what}`);
+      return null;
+    });
   const me = trip.members.find((m) => m.isMe);
   const isOwner = me?.isOwner ?? false;
   const link = trip.invite ? inviteLink(await siteOrigin(), trip.invite.token) : null;
@@ -107,6 +116,46 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
               </li>
             ))}
           </ul>
+        </section>
+
+        <section className={styles.section} aria-labelledby="plans-title">
+          <h2 id="plans-title" className={styles.sectionTitle}>
+            Lịch trình của nhóm
+          </h2>
+          <p className={styles.hint}>
+            Lịch chỉ hiện ở đây sau khi một thành viên bấm Lưu và chọn nhóm này; server kiểm tra lại
+            với tổng ngân sách và mức chi thấp nhất của nhóm trước khi lưu.
+          </p>
+          {plans === null ? (
+            <p role="alert" className={styles.alert}>
+              Chưa tải được lịch của nhóm. Tải lại trang sau ít phút.
+            </p>
+          ) : plans.length === 0 ? (
+            <p className={styles.hint}>Nhóm chưa có lịch nào.</p>
+          ) : (
+            <ul className={styles.list}>
+              {plans.map((p) => (
+                <li key={p.id}>
+                  <Link href={itineraryHref(p.id)} className={styles.tripLink}>
+                    <span className={styles.tripName}>{p.title}</span>
+                    <span className={styles.tripMeta}>
+                      {p.day}
+                      {p.dayCount > 1 ? ` · ${p.dayCount} ngày` : ''} · {p.start}–{p.end} ·{' '}
+                      {p.stopCount} điểm
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>
+            <Link
+              href={`/itinerary?trip=${encodeURIComponent(trip.id)}`}
+              className={`${styles.submit} ${styles.submitLink}`}
+            >
+              Lập lịch cho nhóm
+            </Link>
+          </p>
         </section>
 
         <section className={styles.section} aria-labelledby="my-cap-title">
