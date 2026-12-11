@@ -2,4 +2,5 @@
 //! Contract: docs/contract/notebook.md.
 
 pub mod model;
+pub mod pg;
 pub mod store;

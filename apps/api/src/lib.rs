@@ -3,6 +3,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod itineraries;
+pub mod notebook;
 pub mod plans;
 pub mod posts;
 pub mod problem;
@@ -37,6 +38,7 @@ use crate::{
     config::Config,
     db::Db,
     itineraries::{pg::PgItineraryStore, store::ItineraryStore},
+    notebook::{pg::PgNotebookStore, store::NotebookStore},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
@@ -57,6 +59,8 @@ pub struct AppState {
     pub travel_profiles: Arc<dyn TravelProfileStore>,
     /// Saved itineraries (docs/contract/itineraries.md).
     pub itineraries: Arc<dyn ItineraryStore>,
+    /// The place notebook (docs/contract/notebook.md).
+    pub notebook: Arc<dyn NotebookStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -93,6 +97,7 @@ impl AppState {
             posts: Arc::new(PgPostStore::new(db.clone())),
             travel_profiles: Arc::new(PgTravelProfileStore::new(db.clone())),
             itineraries: Arc::new(PgItineraryStore::new(db.clone())),
+            notebook: Arc::new(PgNotebookStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
@@ -129,6 +134,11 @@ impl AppState {
 
     pub fn with_itineraries(mut self, itineraries: Arc<dyn ItineraryStore>) -> Self {
         self.itineraries = itineraries;
+        self
+    }
+
+    pub fn with_notebook(mut self, notebook: Arc<dyn NotebookStore>) -> Self {
+        self.notebook = notebook;
         self
     }
 
