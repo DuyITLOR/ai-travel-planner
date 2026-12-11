@@ -118,3 +118,21 @@ describe('link mời', () => {
     expect(JoinTripInput.safeParse({ token: 'a'.repeat(101) }).success).toBe(false);
   });
 });
+
+describe('ký tự lạ (contract 4.1, 4.7, thay đổi 2026-12-11)', () => {
+  it('tên không nhận ký tự điều khiển, vẫn nhận chữ Việt và emoji', () => {
+    for (const name of ['a\u0000b', 'a\nb', 'a\tb', 'a\u007fb', 'a\u009fb']) {
+      const r = NewTripInput.safeParse({ name, budgetVnd: '1' });
+      expect(r.success, JSON.stringify(name)).toBe(false);
+      if (!r.success) expect(r.error.issues[0]?.path).toEqual(['name']);
+    }
+    expect(NewTripInput.safeParse({ name: 'Đi Sài Gòn 🌇', budgetVnd: '1' }).success).toBe(true);
+  });
+
+  it('token chỉ gồm chữ base64url', () => {
+    for (const token of ['\u0000', 'a b', 'a+b', 'a/b', 'a=', 'é', 'a.b']) {
+      expect(JoinTripInput.safeParse({ token }).success, JSON.stringify(token)).toBe(false);
+    }
+    expect(JoinTripInput.safeParse({ token: 'AZaz09-_' }).success).toBe(true);
+  });
+});

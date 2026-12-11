@@ -1,0 +1,64 @@
+# Deploy to the VPS after CI passes on main (or by hand from the Actions tab), on the same
+# self-hosted runner. The runner's clone of the repo (APP_DIR) holds deploy/.env, which is
+# git-ignored and never leaves the VPS; this job moves that clone to the commit CI tested and
+# runs deploy/scripts/deploy.sh (build the images on the VPS, restart, health check).
+# The job prints no container logs: Actions logs of a public repo are public.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      component:
+        description: What to rebuild and restart
+        type: choice
+        options: [all, api, web]
+        default: all
+
+concurrency:
+  group: travel-cd
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, linux, x64, travel]
+    timeout-minutes: 60
+    # Each run is recorded under the repo's Deployments, with the commit that is live.
+    environment:
+      name: production
+      url: https://ai-travel-planner.duyitlor.dev
+    env:
+      APP_DIR: ${{ vars.APP_DIR || '/home/gh-runner/travel' }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      COMPONENT: ${{ inputs.component || 'all' }}
+    steps:
+      - name: Move the VPS clone to the tested commit
+        run: |
+          set -euo pipefail
+          cd "$APP_DIR"
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "::error::tracked files changed by hand in $APP_DIR; commit them through a PR or reset them"
+            exit 1
+          fi
+          git fetch --quiet origin main
+          git checkout --quiet --detach "$DEPLOY_SHA"
+          git log --oneline -1
+
+      - name: Build and restart
+        run: |
+          "$APP_DIR/deploy/scripts/deploy.sh" "$COMPONENT"
+
+      - name: Container state on failure
+        if: failure()
+        run: |
+          cd "$APP_DIR/deploy"
+          docker compose ps -a
+          echo "Logs stay on the VPS: docker compose -f $APP_DIR/deploy/docker-compose.yml logs --tail 150"

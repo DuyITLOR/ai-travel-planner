@@ -66,13 +66,22 @@ const amountText = (message: string) =>
     .transform((v) => Number(v.replaceAll('.', '')))
     .pipe(Vnd.refine(Number.isSafeInteger, message));
 
+/** U+0000–U+001F hoặc U+007F–U+009F: đúng tập `char::is_control` của api (contract 4.1). */
+function hasControlChar(text: string): boolean {
+  return [...text].some((c) => {
+    const n = c.codePointAt(0) ?? 0;
+    return n <= 0x1f || (n >= 0x7f && n <= 0x9f);
+  });
+}
+
 /** Form tạo trip (body của `POST /trips` sau khi parse). */
 export const NewTripInput = z.object({
   name: z
     .string()
     .trim()
     .min(1, 'Đặt tên cho chuyến đi.')
-    .max(TRIP_NAME_MAX, `Tên tối đa ${TRIP_NAME_MAX} ký tự.`),
+    .max(TRIP_NAME_MAX, `Tên tối đa ${TRIP_NAME_MAX} ký tự.`)
+    .refine((v) => !hasControlChar(v), 'Tên không được chứa ký tự điều khiển.'),
   budgetVnd: amountText('Tổng ngân sách là số đồng, không âm, không có phần lẻ.'),
 });
 export type NewTripInput = z.infer<typeof NewTripInput>;
@@ -88,7 +97,11 @@ export const CapInput = z.object({
 export type CapInput = z.infer<typeof CapInput>;
 
 export const JoinTripInput = z.object({
-  token: z.string().min(1).max(INVITE_TOKEN_MAX),
+  token: z
+    .string()
+    .min(1)
+    .max(INVITE_TOKEN_MAX)
+    .regex(/^[A-Za-z0-9_-]+$/),
 });
 export type JoinTripInput = z.infer<typeof JoinTripInput>;
 

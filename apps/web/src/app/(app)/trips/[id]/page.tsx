@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ApiProblem } from '@/lib/api-server';
 import { TRIPS_PATH } from '@/lib/auth/routes';
-import { getTrip } from '@/lib/trips/api';
+import { itineraryHref } from '@/lib/itinerary/api';
+import { getTrip, listTripItineraries } from '@/lib/trips/api';
 import { newInviteAction, setMyCapAction, updateTripAction } from '../actions';
 import { vnTime, vnd } from '../format';
 import styles from '../trips.module.css';
@@ -18,9 +19,17 @@ async function siteOrigin(): Promise<string> {
   const fromEnv = process.env.NEXT_PUBLIC_SITE_URL;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
   const h = await headers();
-  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
-  const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') ? 'http' : 'https');
+  // Sau reverse proxy (bản deploy VPS) host thật ở x-forwarded-*, có thể là danh sách
+  // "a, b": lấy giá trị đầu, như publicUrl của lib/auth/public-url.ts.
+  const host = first(h.get('x-forwarded-host')) ?? h.get('host') ?? 'localhost:3000';
+  const proto =
+    first(h.get('x-forwarded-proto')) ?? (host.startsWith('localhost') ? 'http' : 'https');
   return `${proto}://${host}`;
+}
+
+function first(header: string | null): string | null {
+  const v = header?.split(',')[0]?.trim();
+  return v ? v : null;
 }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
@@ -48,6 +57,14 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     );
   }
 
+  // Đọc lỗi thì trang nhóm vẫn hiện, phần lịch báo chưa tải được.
+  const plans = await listTripItineraries(trip.id)
+    .then((list) => list.itineraries)
+    .catch((e: unknown) => {
+      const what = e instanceof Error ? e.message : String(e);
+      console.warn(`[trips] load trip itineraries failed: ${what}`);
+      return null;
+    });
   const me = trip.members.find((m) => m.isMe);
   const isOwner = me?.isOwner ?? false;
   const link = trip.invite ? inviteLink(await siteOrigin(), trip.invite.token) : null;
@@ -99,6 +116,46 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
               </li>
             ))}
           </ul>
+        </section>
+
+        <section className={styles.section} aria-labelledby="plans-title">
+          <h2 id="plans-title" className={styles.sectionTitle}>
+            Lịch trình của nhóm
+          </h2>
+          <p className={styles.hint}>
+            Lịch chỉ hiện ở đây sau khi một thành viên bấm Lưu và chọn nhóm này; server kiểm tra lại
+            với tổng ngân sách và mức chi thấp nhất của nhóm trước khi lưu.
+          </p>
+          {plans === null ? (
+            <p role="alert" className={styles.alert}>
+              Chưa tải được lịch của nhóm. Tải lại trang sau ít phút.
+            </p>
+          ) : plans.length === 0 ? (
+            <p className={styles.hint}>Nhóm chưa có lịch nào.</p>
+          ) : (
+            <ul className={styles.list}>
+              {plans.map((p) => (
+                <li key={p.id}>
+                  <Link href={itineraryHref(p.id)} className={styles.tripLink}>
+                    <span className={styles.tripName}>{p.title}</span>
+                    <span className={styles.tripMeta}>
+                      {p.day}
+                      {p.dayCount > 1 ? ` · ${p.dayCount} ngày` : ''} · {p.start}–{p.end} ·{' '}
+                      {p.stopCount} điểm
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>
+            <Link
+              href={`/itinerary?trip=${encodeURIComponent(trip.id)}`}
+              className={`${styles.submit} ${styles.submitLink}`}
+            >
+              Lập lịch cho nhóm
+            </Link>
+          </p>
         </section>
 
         <section className={styles.section} aria-labelledby="my-cap-title">

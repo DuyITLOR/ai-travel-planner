@@ -797,3 +797,48 @@ async fn s4_7_the_token_is_a_short_string() {
         assert_eq!(pointers(&res), ["/token"], "{body}");
     }
 }
+
+#[tokio::test]
+async fn s4_1_a_name_with_a_control_character_is_refused() {
+    let app = app();
+    for name in ["a\u{0}b", "a\nb", "a\tb", "a\u{7f}b", "a\u{9f}b"] {
+        let body = json!({ "name": name, "budgetVnd": 1 });
+        let res = call(&app, Method::POST, "/trips", LINH, Some(body.clone())).await;
+        assert_problem(&res, "validation");
+        assert_eq!(pointers(&res), ["/name"], "{body}");
+    }
+    // Vietnamese letters and an emoji are text, not control characters.
+    create(&app, LINH, "Đi Sài Gòn 🌇", 1).await;
+}
+
+#[tokio::test]
+async fn s4_4_a_new_name_with_a_control_character_is_refused() {
+    let app = app();
+    let trip = create(&app, LINH, "Đi", 1).await;
+    let path = format!("/trips/{}", trip["id"].as_str().unwrap_or_default());
+    let res = call(
+        &app,
+        Method::PATCH,
+        &path,
+        LINH,
+        Some(json!({ "name": "x\u{0}" })),
+    )
+    .await;
+    assert_problem(&res, "validation");
+    assert_eq!(pointers(&res), ["/name"]);
+}
+
+#[tokio::test]
+async fn s4_7_a_token_is_made_of_base64url_letters_only() {
+    let app = app();
+    for token in ["\u{0}", "a b", "a+b", "a/b", "a=", "é", "a.b"] {
+        let body = json!({ "token": token });
+        let res = call(&app, Method::POST, "/trips/join", AN, Some(body.clone())).await;
+        assert_problem(&res, "validation");
+        assert_eq!(pointers(&res), ["/token"], "{body}");
+    }
+    // Every base64url letter passes the field check and reaches the token lookup.
+    let body = json!({ "token": "AZaz09-_" });
+    let res = call(&app, Method::POST, "/trips/join", AN, Some(body)).await;
+    assert_problem(&res, "invite-not-found");
+}

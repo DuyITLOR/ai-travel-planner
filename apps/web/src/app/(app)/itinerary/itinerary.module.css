@@ -1,0 +1,1658 @@
+/* Luồng "Lịch trình" theo các artboard C của canvas thiết kế: W07 Tạo lịch trình (bước 1),
+   W08 Agent đề xuất (bước 3, xác nhận lần 1), W09 Bản nháp & chi tiêu (bước 6, xác nhận lần 2).
+   Màu lấy từ biến của `.shell` trong app.module.css. */
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 8px var(--gutter) 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.title:focus {
+  outline: none;
+}
+
+.subtitle {
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+/* ---------- Các bước ---------- */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepNum {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.step[data-done] .stepNum {
+  border-color: var(--brand-soft);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.step[aria-current='step'] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.step[aria-current='step'] .stepNum {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+/* ---------- Bố cục hai cột ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+
+.card,
+.panel {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+
+.panelTitle,
+.sectionTitle {
+  margin: 0;
+  font-weight: 700;
+}
+
+.panelTitle {
+  font-size: 0.9375rem;
+}
+
+.sectionTitle {
+  font-size: 1.125rem;
+}
+
+.aside {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ---------- Form ---------- */
+.row3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.row2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.field,
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.label {
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9375rem;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  border-color: var(--brand);
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.help,
+.footNote {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.footNote {
+  text-align: center;
+}
+
+.error {
+  font-size: 0.8125rem;
+  color: var(--danger);
+}
+
+.inputIcon,
+.inputSuffix {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.inputIcon > svg {
+  position: absolute;
+  left: 12px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.inputIcon > .input {
+  padding-left: 38px;
+}
+
+.inputSuffix > .input {
+  padding-right: 32px;
+}
+
+.inputSuffix > span {
+  position: absolute;
+  right: 12px;
+  color: var(--ink-muted);
+}
+
+.segment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+
+.segment button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segment button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(31, 58, 45, 0.12);
+}
+
+.segment button:focus-visible {
+  outline: 2px solid var(--brand);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: var(--panel);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.mode input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--brand);
+}
+
+.mode > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.875rem;
+}
+
+.mode > span > span {
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.mode:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.mode:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.badge,
+.badgeSoft {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  font-size: 0.6875rem;
+  font-style: normal;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.badgeSoft {
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+
+/* ---------- Nút ---------- */
+.submit,
+.secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--r-md);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submit {
+  min-height: 52px;
+  border: 0;
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.submit:hover:not(:disabled) {
+  background: var(--brand-dark);
+}
+
+.secondary {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+.secondary:hover {
+  background: var(--panel);
+}
+
+.submit:focus-visible,
+.secondary:focus-visible,
+.iconButton:focus-visible,
+.textButton:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.submit:disabled {
+  background: var(--line);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+/* Nút trong form chỉ hiện khi cột phải xuống dưới. */
+.submitInline {
+  display: none;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.actionRow {
+  display: flex;
+  gap: 10px;
+}
+
+/* ---------- Thông báo ---------- */
+.alert,
+.ok,
+.asked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid;
+  border-radius: var(--r-md);
+  font-size: 0.875rem;
+}
+
+.alert {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.alert ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.ok {
+  border-color: var(--brand-soft);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.asked {
+  border-color: var(--rainy-line);
+  background: var(--note-bg);
+  color: var(--note-ink);
+}
+
+.rainNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 0.8125rem;
+}
+
+.rainNote svg,
+.agentNote svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.plainList,
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.notes {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 0.8125rem;
+}
+
+/* ---------- Agent đang chạy (bước 2, 4) ----------
+   Cảnh xe hơi chạy qua phố (RideScene): nhà trôi chậm, cây trôi nhanh, vạch đường chạy, bánh quay,
+   xe nhún, khói phụt. Chỉ animate transform và opacity; tắt hết khi người dùng chọn giảm chuyển động. */
+.working {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 40px 24px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+
+.working .secondary {
+  flex: none;
+  min-width: 120px;
+}
+
+.scene {
+  width: min(460px, 100%);
+  height: auto;
+  stroke-width: 2;
+  /* Mép trái phải mờ dần để nhà cửa trôi vào trôi ra mềm. */
+  mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+}
+
+.skyline {
+  stroke: var(--line);
+  stroke-width: 1.5;
+  animation: drift 14s linear infinite;
+}
+
+.trees {
+  stroke: var(--sidebar-line);
+  stroke-width: 1.5;
+  fill: var(--sidebar-bg);
+  animation: drift 6s linear infinite;
+}
+
+.ground {
+  stroke: var(--brand-dark);
+}
+
+.lane {
+  stroke: var(--brand-dark);
+  stroke-dasharray: 14 12;
+  animation: lane 0.5s linear infinite;
+}
+
+@keyframes drift {
+  to {
+    transform: translateX(-320px);
+  }
+}
+
+/* Một chu kỳ vạch + khoảng = 26 px. */
+@keyframes lane {
+  to {
+    transform: translateX(-26px);
+  }
+}
+
+.car {
+  stroke: var(--brand-dark);
+  stroke-width: 2.5;
+}
+
+.carBody {
+  animation: bob 0.45s ease-in-out infinite alternate;
+}
+
+.bodyFill {
+  fill: var(--surface);
+}
+
+.glass {
+  fill: var(--brand-soft);
+  stroke-width: 2;
+}
+
+.tailLight {
+  stroke: var(--accent-yellow);
+  stroke-width: 3;
+}
+
+.light {
+  fill: var(--accent-yellow);
+  stroke-width: 1.5;
+}
+
+.tyre {
+  fill: var(--brand-soft);
+}
+
+.wheel {
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes bob {
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+.puffs circle {
+  fill: var(--surface);
+  stroke: var(--ink-muted);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: puff 1.5s ease-out infinite;
+}
+
+.puffs circle:nth-child(2) {
+  animation-delay: 0.5s;
+}
+
+.puffs circle:nth-child(3) {
+  animation-delay: 1s;
+}
+
+@keyframes puff {
+  0% {
+    transform: translate(0, 0) scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-34px, -10px) scale(2);
+    opacity: 0;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Cảnh máy bay (FlyScene): mây trôi hai lớp, vệt gió vụt qua, máy bay chòng chành. */
+.cloudsFar,
+.cloudsNear {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.cloudsFar {
+  animation: drift 16s linear infinite;
+}
+
+.cloudsNear {
+  stroke: var(--sidebar-line);
+  animation: drift 7s linear infinite;
+}
+
+.speed {
+  stroke: var(--brand);
+  stroke-width: 2.5;
+}
+
+.speed path {
+  animation: whoosh 0.9s linear infinite;
+}
+
+.speed path:nth-child(2n) {
+  animation-delay: 0.3s;
+}
+
+.speed path:nth-child(5) {
+  animation-delay: 0.55s;
+}
+
+@keyframes whoosh {
+  0% {
+    transform: translateX(14px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-30px);
+    opacity: 0;
+  }
+}
+
+.plane {
+  stroke: var(--brand-dark);
+  stroke-width: 2.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fly 2.4s ease-in-out infinite;
+}
+
+.tail {
+  fill: var(--accent-yellow);
+}
+
+.windows {
+  stroke: var(--brand);
+  stroke-dasharray: 4 6;
+}
+
+@keyframes fly {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(-1deg);
+  }
+}
+
+/* Hành trình (JourneyScene), một vòng 16 s:
+   0–36%   bay qua mây
+   36–52%  máy bay chúi xuống, máy quay lia xuống: trời trượt lên, phố trồi lên
+   44–58%  xe hơi phóng vào từ trái, phanh nhẹ
+   58–84%  chạy trong phố
+   84–92%  xe vụt sang phải
+   90–100% máy quay lia lên trời, máy bay bay vào lại từ trái
+   Lớp bên ngoài chỉ đổi transform/opacity; mây, nhà, bánh xe vẫn chạy bên trong. */
+.jSky,
+.jGround,
+.jPlane,
+.jCar {
+  transform-box: view-box;
+  animation-duration: 16s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.jSky {
+  animation-name: jSky;
+}
+
+.jGround {
+  animation-name: jGround;
+}
+
+.jPlane {
+  transform-origin: 160px 80px;
+  animation-name: jPlane;
+}
+
+.jCar {
+  animation-name: jCar;
+}
+
+@keyframes jSky {
+  0%,
+  36% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  52%,
+  90% {
+    transform: translateY(-150px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes jGround {
+  0%,
+  36% {
+    transform: translateY(150px);
+    opacity: 0;
+  }
+  52%,
+  90% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(150px);
+    opacity: 0;
+  }
+}
+
+/* Chúi mũi xuống phải rồi nhỏ dần như đang hạ cánh; vòng sau bay vào từ trái. */
+@keyframes jPlane {
+  0%,
+  32% {
+    transform: translate(0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  46% {
+    transform: translate(70px, 60px) rotate(16deg) scale(0.55);
+    opacity: 0;
+  }
+  90% {
+    transform: translate(-220px, 0) rotate(0deg) scale(1);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes jCar {
+  0%,
+  44% {
+    transform: translateX(-230px);
+  }
+  56% {
+    transform: translateX(6px);
+  }
+  60%,
+  84% {
+    transform: translateX(0);
+  }
+  92%,
+  100% {
+    transform: translateX(260px);
+  }
+}
+
+.workingTitle {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+/* Thanh quét không xác định: Agent không báo phần trăm. */
+.scanBar {
+  position: relative;
+  width: min(280px, 100%);
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.scanBar > span {
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--brand), transparent);
+  animation: scan 1.4s ease-in-out infinite;
+}
+
+@keyframes scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.workingList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.workStep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-muted);
+  transition: color 0.3s var(--ease-out);
+}
+
+.workMark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-pill);
+}
+
+.workStep[data-state='active'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Vòng xoay của dòng đang làm. */
+.workStep[data-state='active'] .workMark {
+  border-color: var(--brand-soft);
+}
+
+.workStep[data-state='active'] .workMark::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border: 2px solid transparent;
+  border-top-color: var(--brand);
+  border-radius: inherit;
+  animation: spin 0.8s linear infinite;
+}
+
+.workStep[data-state='done'] {
+  color: var(--brand-dark);
+}
+
+.workStep[data-state='done'] .workMark {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  animation: pop 0.35s var(--ease-out);
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.workingTime {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skyline,
+  .trees,
+  .lane,
+  .carBody,
+  .wheel,
+  .puffs circle,
+  .cloudsFar,
+  .cloudsNear,
+  .speed path,
+  .plane,
+  .jSky,
+  .jGround,
+  .jPlane,
+  .jCar,
+  .scanBar > span,
+  .workStep[data-state='done'] .workMark {
+    animation: none;
+  }
+
+  .scanBar > span {
+    width: 100%;
+    opacity: 0.5;
+  }
+
+  .jGround {
+    display: none;
+  }
+
+  .workStep[data-state='active'] .workMark::after {
+    animation-duration: 2.4s;
+  }
+}
+
+/* ---------- Chọn điểm (bước 3) ---------- */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pickerHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cand {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 6px 14px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.cand[data-pinned] {
+  border-color: var(--rainy-line);
+  background: var(--note-bg);
+}
+
+.score {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-md);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-weight: 700;
+}
+
+.candBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.candName {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink) !important;
+  text-decoration: none;
+}
+
+.candName:hover {
+  text-decoration: underline;
+}
+
+.candMeta {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.candReason {
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.candActions {
+  display: flex;
+  flex: none;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.iconButton:hover {
+  background: var(--panel);
+}
+
+.iconButton[aria-pressed='true'] {
+  color: var(--note-ink);
+}
+
+.cardGone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 72px;
+  padding: 0 6px 0 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.textButton {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agentNote {
+  display: flex;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 0.875rem;
+}
+
+.agentNote p {
+  margin: 0;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.facts dt {
+  color: var(--ink-muted);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* ---------- Xem lại lịch (bước 6) ---------- */
+.agentLine {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stop + .stop {
+  border-top: 1px solid var(--line-soft);
+}
+
+.travel {
+  margin: 0;
+  padding: 8px 0 0 76px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.stopRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.stopTime,
+.stopCost {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stopTime {
+  width: 44px;
+}
+
+.stopTime strong,
+.stopCost strong {
+  font-size: 0.9375rem;
+  color: var(--ink);
+}
+
+.stopCost {
+  align-items: flex-end;
+}
+
+.stopNum {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.stopMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.costRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.875rem;
+}
+
+.meter {
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--meter-track);
+  accent-color: var(--meter-ok);
+  overflow: hidden;
+  appearance: none;
+}
+
+.meter::-webkit-progress-bar {
+  background: var(--meter-track);
+}
+
+.meter::-webkit-progress-value {
+  background: var(--meter-ok);
+}
+
+.meter::-moz-progress-bar {
+  background: var(--meter-ok);
+}
+
+.meter[data-over]::-webkit-progress-value {
+  background: var(--meter-danger);
+}
+
+.meter[data-over]::-moz-progress-bar {
+  background: var(--meter-danger);
+}
+
+/* ---------- Màn hẹp ---------- */
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .aside {
+    position: static;
+  }
+
+  .submitAside {
+    display: none;
+  }
+
+  .submitInline {
+    display: flex;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 8px 16px 32px;
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+  .row3 {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .row3 > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .row2,
+  .modes,
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .travel {
+    padding-left: 0;
+  }
+
+  .stopRow {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---------- Xếp lịch thủ công (ManualBuilder) và lịch đã lưu ----------
+   Không có artboard riêng: dùng lại khung hai cột, thẻ, dòng thời gian và nút của W07–W09. */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.count {
+  margin-left: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.mStops,
+.mResults,
+.savedList,
+.menu ul,
+.mViolations {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mStops {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mStop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.mHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mHead .stopMain {
+  flex: 1;
+  min-width: 0;
+}
+
+.mTimes {
+  display: grid;
+  grid-template-columns: 130px 130px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.mViolations {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8125rem;
+  color: var(--danger);
+}
+
+.stopNote {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.mStop .travel {
+  padding: 0 0 8px;
+}
+
+.menu summary {
+  padding: 12px 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.menu summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.menu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.875rem;
+}
+
+.menu li small {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.qty {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.qty button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.125rem;
+  cursor: pointer;
+}
+
+.qty button:disabled {
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.qty button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.qty output {
+  min-width: 24px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.mSearch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 12px;
+}
+
+.mResults li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.mResults .stopMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mResults .secondary {
+  flex: none;
+}
+
+.secondary:disabled {
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.secondary.danger {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+.saved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.savedList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.savedItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 44px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink) !important;
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.savedItem:hover {
+  border-color: var(--brand);
+}
+
+.savedItem:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.savedItem strong {
+  font-size: 0.9375rem;
+}
+
+.savedMeta {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.savedMeta .badgeSoft {
+  margin: 0 8px 0 0;
+}
+
+@media (max-width: 640px) {
+  .mTimes {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mNote {
+    grid-column: 1 / -1;
+  }
+
+  .mSearch {
+    grid-template-columns: 1fr;
+  }
+
+  .mHead .stopCost {
+    display: none;
+  }
+}
+
+/* "Sửa yêu cầu" rồi quay lại kết quả Agent đã có. */
+.resume {
+  gap: 8px;
+}
+
+.resumeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.resumeActions .secondary {
+  flex: none;
+}
+
+.linkButton {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Chuyến nhiều ngày: chọn ngày đang xếp (màn xếp thủ công), tiến độ từng ngày (luồng Agent),
+   và tiêu đề mỗi ngày ở lịch đã lưu. */
+.dayTabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.dayBroken {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.dayHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 20px 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.dayHead:first-of-type {
+  margin-top: 0;
+}
+
+.dayHead small {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.dayDone {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}

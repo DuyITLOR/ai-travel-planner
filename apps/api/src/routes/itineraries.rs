@@ -1,0 +1,391 @@
+//! `/itineraries` and `/trips/{tripId}/itineraries`: docs/contract/itineraries.md. Checks run in
+//! the order of its section 4: sign-in, path id, Content-Type, size, JSON, fields, existence and
+//! the trip, the schedule rules (with the trip's limits), write.
+
+use axum::{
+    body::Body,
+    extract::{Path, State, rejection::PathRejection},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::posts::{json_response, read_object, validation};
+use crate::{
+    AppState,
+    agent::{
+        model::{PlaceData, field_error},
+        store::StoreError as PlaceStoreError,
+        tools::Briefing,
+        validator::Rain,
+    },
+    auth::AuthUser,
+    itineraries::{
+        model::{
+            CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, apply_trip, check_trip,
+            fold_budget, parse_check, parse_itinerary, place_ids, trip_dates,
+        },
+        store::StoreError,
+    },
+    problem::{Problem, ProblemType},
+    trips::{model::Trip, store::StoreError as TripStoreError},
+};
+
+type IdPath = Result<Path<String>, PathRejection>;
+
+fn not_found() -> Problem {
+    Problem::new(ProblemType::ItineraryNotFound, "No itinerary with this id.")
+}
+
+fn trip_not_found() -> Problem {
+    Problem::new(
+        ProblemType::TripNotFound,
+        "No trip with this id among the caller's trips.",
+    )
+}
+
+fn unavailable() -> Problem {
+    Problem::new(
+        ProblemType::DatabaseUnavailable,
+        "The database is not available right now. Try again later.",
+    )
+}
+
+fn to_problem(err: StoreError) -> Problem {
+    match err {
+        StoreError::NotFound => not_found(),
+        StoreError::ProfileNotFound => Problem::new(
+            ProblemType::ProfileNotFound,
+            "This account has no profile yet. Sign out and sign in again.",
+        ),
+        // Bad client input is never a 500, even when it is the database that noticed.
+        StoreError::TripNotFound => trip_not_found(),
+        StoreError::Rejected => validation(vec![field_error(
+            "",
+            "contains a value the server cannot store",
+        )]),
+        StoreError::Unavailable => unavailable(),
+        StoreError::Internal(msg) => {
+            tracing::error!(error = %msg, "an itinerary request failed");
+            Problem::internal()
+        }
+    }
+}
+
+fn place_problem(err: PlaceStoreError) -> Problem {
+    match err {
+        PlaceStoreError::Unavailable => unavailable(),
+        PlaceStoreError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading place data for an itinerary failed");
+            Problem::internal()
+        }
+    }
+}
+
+fn trip_problem(err: TripStoreError) -> Problem {
+    match err {
+        TripStoreError::Unavailable => unavailable(),
+        TripStoreError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading the trip of an itinerary failed");
+            Problem::internal()
+        }
+        // `get` answers only TripNotFound otherwise; anything else still names no trip of
+        // the caller's.
+        _ => trip_not_found(),
+    }
+}
+
+/// Step 7: the trip `id`, when the caller is one of its members (section 3.2 "Lưu vào nhóm").
+async fn member_trip(state: &AppState, user: Uuid, id: Uuid) -> Result<Trip, Problem> {
+    state.trips.get(user, id).await.map_err(trip_problem)
+}
+
+/// Step 7, section 3.2 "Lưu vào nhóm": the trip's size, total and caps go into `input` before the
+/// rules run, so nothing reaches a group without passing them with the group's limits.
+async fn with_trip_limits(
+    state: &AppState,
+    user: Uuid,
+    mut input: ItineraryInput,
+) -> Result<ItineraryInput, Problem> {
+    if let Some(id) = input.trip_id {
+        let trip = member_trip(state, user, id).await?;
+        apply_trip(&mut input.request, &trip);
+    }
+    Ok(input)
+}
+
+/// 2. The hyphenated 36-character form only; anything else names no itinerary.
+fn parse_id(path: IdPath) -> Result<Uuid, Problem> {
+    path.ok()
+        .map(|Path(id)| id)
+        .filter(|id| id.len() == 36)
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .ok_or_else(not_found)
+}
+
+/// Places, menus and travel times of `ids`, for the rules and the views.
+async fn place_data(state: &AppState, ids: &[String]) -> Result<PlaceData, Problem> {
+    if ids.is_empty() {
+        return Ok(PlaceData::new(Vec::new(), Vec::new(), Vec::new()));
+    }
+    let (places, menu, travel) = tokio::try_join!(
+        state.places.places(ids),
+        state.places.menus(ids),
+        state.places.travel_times(ids),
+    )
+    .map_err(place_problem)?;
+    Ok(PlaceData::new(places, menu, travel))
+}
+
+/// 8. An itinerary that breaks a rule is never saved.
+fn reject_violations(
+    input: &ItineraryInput,
+    data: &PlaceData,
+    rains: &[Option<Rain>],
+) -> Result<(), Problem> {
+    let checked = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+    if checked.violations.is_empty() {
+        return Ok(());
+    }
+    let n = checked.violations.len();
+    let detail = if n == 1 {
+        "The itinerary breaks 1 rule; it was not saved.".to_string()
+    } else {
+        format!("The itinerary breaks {n} rules; it was not saved.")
+    };
+    Err(Problem::new(ProblemType::PlanRejected, detail)
+        .with("violations", json!(checked.violations)))
+}
+
+fn view(
+    itinerary: &Itinerary,
+    viewer: Uuid,
+    data: &PlaceData,
+    rains: &[Option<Rain>],
+) -> ItineraryView {
+    ItineraryView::new(itinerary, viewer, data, rains)
+}
+
+/// The hourly rain of each of `days` for `rain-outdoor`, when the 7-day forecast covers it
+/// (docs/contract/agent.md section 4.5). No forecast: the rule does not run.
+async fn rains_on(state: &AppState, days: &[String]) -> Vec<Option<Rain>> {
+    let briefing = Briefing {
+        interests: None,
+        weather: state.outlook().await,
+    };
+    days.iter().map(|day| briefing.rain(day)).collect()
+}
+
+/// 4.1 `POST /itineraries/check`
+pub async fn check(
+    State(state): State<AppState>,
+    // 1. Sign-in: `AuthUser` is extracted before the body is looked at.
+    AuthUser(_user): AuthUser,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    handle_check(state, headers, body)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_check(
+    state: AppState,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 3. Content-Type, 4. size, 5. JSON.
+    let obj = read_object(&headers, body).await?;
+    // 6. `request` and `days` (or `stops`).
+    let (request, day_count, stops) = parse_check(&obj).map_err(validation)?;
+    // 8. The rules; violations are part of the `200`.
+    let data = place_data(&state, &place_ids(&stops)).await?;
+    let rains = rains_on(&state, &trip_dates(&request.day, day_count)).await;
+    let checked = check_trip(&request, day_count, &stops, &data, &rains);
+    Ok(json_response(StatusCode::OK, &CheckView::new(checked)))
+}
+
+/// 4.2 `POST /itineraries`
+pub async fn create(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    handle_create(state, user, headers, body)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_create(
+    state: AppState,
+    user: Uuid,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 3. Content-Type, 4. size, 5. JSON.
+    let obj = read_object(&headers, body).await?;
+    // 6. The fields.
+    let input = parse_itinerary(&obj).map_err(validation)?;
+    // 7. The trip, when there is one: the caller's, and its limits.
+    let input = with_trip_limits(&state, user, input).await?;
+    // 8. The rules.
+    let data = place_data(&state, &input.place_ids()).await?;
+    let rains = rains_on(&state, &input.dates()).await;
+    reject_violations(&input, &data, &rains)?;
+    // 9. Write; the store finds out whether the account has a `profiles` row.
+    let saved = state
+        .itineraries
+        .create(user, fold_budget(input))
+        .await
+        .map_err(to_problem)?;
+    let saved = with_trip_view(&state, user, saved).await?;
+    let mut res = json_response(StatusCode::CREATED, &view(&saved, user, &data, &rains));
+    if let Ok(location) = HeaderValue::from_str(&format!("/itineraries/{}", saved.id)) {
+        res.headers_mut().insert(header::LOCATION, location);
+    }
+    Ok(res)
+}
+
+/// 4.3 `GET /itineraries`
+pub async fn list(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
+    match state.itineraries.list(user).await {
+        Ok(list) => json_response(StatusCode::OK, &ListView::new(&list)),
+        Err(e) => to_problem(e).into_response(),
+    }
+}
+
+/// 4.4 `GET /itineraries/{id}`
+pub async fn read(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+) -> Response {
+    handle_read(state, user, path)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_read(state: AppState, user: Uuid, path: IdPath) -> Result<Response, Problem> {
+    // 2. The id.
+    let id = parse_id(path)?;
+    // 7. It exists, and is the caller's or saved into one of the caller's trips.
+    let itinerary = state.itineraries.get(user, id).await.map_err(to_problem)?;
+    let itinerary = with_trip_view(&state, user, itinerary).await?;
+    let data = place_data(&state, &itinerary.input.place_ids()).await?;
+    let rains = rains_on(&state, &itinerary.input.dates()).await;
+    Ok(json_response(
+        StatusCode::OK,
+        &view(&itinerary, user, &data, &rains),
+    ))
+}
+
+/// Trip change is plan change (section 3.2): a trip's itinerary is shown, and its rules run,
+/// with the trip's limits as they are now. A trip the caller can no longer read leaves the
+/// itinerary with the amount folded at save.
+async fn with_trip_view(
+    state: &AppState,
+    user: Uuid,
+    mut itinerary: Itinerary,
+) -> Result<Itinerary, Problem> {
+    let Some(id) = itinerary.input.trip_id else {
+        return Ok(itinerary);
+    };
+    match state.trips.get(user, id).await {
+        Ok(trip) => apply_trip(&mut itinerary.input.request, &trip),
+        Err(TripStoreError::TripNotFound) => {}
+        Err(e) => return Err(trip_problem(e)),
+    }
+    Ok(itinerary)
+}
+
+/// 4.5 `PUT /itineraries/{id}`
+pub async fn replace(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    handle_replace(state, user, path, headers, body)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_replace(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 2. The id.
+    let id = parse_id(path)?;
+    // 3. Content-Type, 4. size, 5. JSON.
+    let obj = read_object(&headers, body).await?;
+    // 6. The fields.
+    let input = parse_itinerary(&obj).map_err(validation)?;
+    // 7. It exists and the caller saved it, before the rules say anything about it: a member
+    // of its trip reads it but does not replace it (section 4.5). Then the trip of the new body.
+    let current = state.itineraries.get(user, id).await.map_err(to_problem)?;
+    if current.author != user {
+        return Err(not_found());
+    }
+    let input = with_trip_limits(&state, user, input).await?;
+    // 8. The rules.
+    let data = place_data(&state, &input.place_ids()).await?;
+    let rains = rains_on(&state, &input.dates()).await;
+    reject_violations(&input, &data, &rains)?;
+    // 9. Write; the store checks the owner again in the same statement.
+    let saved = state
+        .itineraries
+        .replace(user, id, fold_budget(input))
+        .await
+        .map_err(to_problem)?;
+    let saved = with_trip_view(&state, user, saved).await?;
+    Ok(json_response(
+        StatusCode::OK,
+        &view(&saved, user, &data, &rains),
+    ))
+}
+
+/// 4.6 `DELETE /itineraries/{id}`
+pub async fn delete(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+) -> Response {
+    let id = match parse_id(path) {
+        Ok(id) => id,
+        Err(p) => return p.into_response(),
+    };
+    match state.itineraries.delete(user, id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => to_problem(e).into_response(),
+    }
+}
+
+/// 4.7 `GET /trips/{tripId}/itineraries`
+pub async fn list_trip(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+) -> Response {
+    handle_list_trip(state, user, path)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_list_trip(state: AppState, user: Uuid, path: IdPath) -> Result<Response, Problem> {
+    // 2. A malformed id names no trip of the caller's (section 4.7).
+    let id = parse_id(path).map_err(|_| trip_not_found())?;
+    // 7. The caller is a member.
+    member_trip(&state, user, id).await?;
+    let list = state
+        .itineraries
+        .list_trip(user, id)
+        .await
+        .map_err(to_problem)?;
+    Ok(json_response(StatusCode::OK, &ListView::new(&list)))
+}

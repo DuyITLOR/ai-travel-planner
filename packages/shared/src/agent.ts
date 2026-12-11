@@ -33,6 +33,10 @@ export const TripRequest = z
     people: z.number().int().min(1).max(20),
     budgetPerPersonVnd: Vnd,
     interests: z.array(z.string().min(1).max(40)).max(10),
+    /** Tổng tiền cả nhóm; vắng khi đi một mình hoặc nhóm không đặt tổng (agent.md mục 3). */
+    groupBudgetVnd: Vnd.optional(),
+    /** Mức trần riêng của các thành viên có đặt; không dài hơn `people`. */
+    memberCapsVnd: z.array(Vnd).max(20).optional(),
   })
   .passthrough()
   // `HH:MM` strings compare in time order.
@@ -156,6 +160,7 @@ export const ScheduleReply = z
         people: z.number().int().min(1).max(20),
         totalVnd: Vnd,
         budgetPerPersonVnd: Vnd,
+        groupBudgetVnd: Vnd.optional(),
       })
       .passthrough(),
     violations: z.array(AgentViolation),

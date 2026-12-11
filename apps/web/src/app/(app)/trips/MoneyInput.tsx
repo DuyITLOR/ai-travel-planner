@@ -1,7 +1,12 @@
 'use client';
 
 import { type ChangeEvent, useLayoutEffect, useRef, useState } from 'react';
-import { caretAfterDigits, digitsBefore, groupThousands } from '@/lib/money-input';
+import {
+  caretAfterDigits,
+  digitsBefore,
+  formatAmountInput,
+  groupThousands,
+} from '@/lib/money-input';
 import styles from './trips.module.css';
 
 type Props = {
@@ -31,9 +36,14 @@ export function MoneyInput({ id, name, defaultValue, placeholder, invalid, descr
 
   function onChange(e: ChangeEvent<HTMLInputElement>) {
     const raw = e.target.value;
-    const formatted = groupThousands(raw);
+    const native = e.nativeEvent;
+    const pasted =
+      native instanceof InputEvent &&
+      (native.inputType === 'insertFromPaste' || native.inputType === 'insertFromDrop');
+    const formatted = formatAmountInput(raw, pasted);
     const at = e.target.selectionStart ?? raw.length;
-    caret.current = caretAfterDigits(formatted, digitsBefore(raw, at));
+    // Giữ nguyên chuỗi đã dán thì con trỏ cũng ở nguyên chỗ.
+    caret.current = formatted === raw ? at : caretAfterDigits(formatted, digitsBefore(raw, at));
     setValue(formatted);
   }
 

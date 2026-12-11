@@ -1,0 +1,14 @@
+# Site blocks to add to the Caddyfile of the Caddy that already serves the VPS, then reload it
+# (caddy reload, not restart). Caddy reaches travel-web / travel-api by container name on the
+# shared network (deploy/.env EDGE_NETWORK). Replace the hosts: sslip.io names (<a-b-c-d> = the
+# VPS IP with dashes) until the real domain exists.
+
+ai-travel-planner.<a-b-c-d>.sslip.io {
+	encode zstd gzip
+	reverse_proxy travel-web:3000
+}
+
+ai-travel-api.<a-b-c-d>.sslip.io {
+	encode zstd gzip
+	reverse_proxy travel-api:4000
+}

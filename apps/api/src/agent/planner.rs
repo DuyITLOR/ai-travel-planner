@@ -797,6 +797,11 @@ impl Progress {
         Ok(out)
     }
 
+    /// The day of the trip, `YYYY-MM-DD`.
+    pub fn day(&self) -> &str {
+        &self.day
+    }
+
     /// A model's `search_places` without a string `day` gets the trip's day, so the search
     /// that runs is the one `cache_key` names. Other calls are left as they are.
     pub fn on_trip_day(&self, name: &str, mut args: Value) -> Value {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caretAfterDigits, digitsBefore, groupThousands } from './money-input';
+import { caretAfterDigits, digitsBefore, formatAmountInput, groupThousands } from './money-input';
 
 describe('groupThousands', () => {
   it.each([
@@ -35,5 +35,30 @@ describe('con trỏ không nhảy khi dấu chấm thay đổi', () => {
 
   it('xoá hết thì con trỏ ở đầu', () => {
     expect(caretAfterDigits('', 0)).toBe(0);
+  });
+});
+
+describe('dán vào ô tiền: không tự đổi số', () => {
+  it.each([
+    ['1.500.000,50', '1.500.000,50'],
+    ['1500000.50', '1500000.50'],
+    ['1500000,5', '1500000,5'],
+    ['-500', '-500'],
+    ['5 triệu', '5 triệu'],
+  ])('dán %j thì giữ nguyên %j để form báo lỗi', (input, expected) => {
+    expect(formatAmountInput(input, true)).toBe(expected);
+  });
+
+  it.each([
+    ['1500000', '1.500.000'],
+    ['1.500.000', '1.500.000'],
+    [' 2000 ', '2.000'],
+  ])('dán số hợp lệ %j thì chèn dấu chấm: %j', (input, expected) => {
+    expect(formatAmountInput(input, true)).toBe(expected);
+  });
+
+  it('gõ từng phím vẫn bỏ ký tự không phải số như trước', () => {
+    expect(formatAmountInput('12a3', false)).toBe('123');
+    expect(formatAmountInput('20.000.00', false)).toBe('2.000.000');
   });
 });

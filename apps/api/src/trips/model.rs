@@ -87,6 +87,12 @@ fn name(value: Option<&Value>, errors: &mut Vec<Value>) -> Option<String> {
         ));
         return None;
     }
+    // Contract 4.1: a NUL would reach Postgres, which refuses it in `text` (500 before).
+    // `char::is_control` is exactly U+0000-U+001F and U+007F-U+009F.
+    if trimmed.chars().any(char::is_control) {
+        errors.push(field_error("/name", "must not contain control characters"));
+        return None;
+    }
     Some(trimmed.to_string())
 }
 
@@ -159,12 +165,16 @@ pub fn parse_cap(obj: &Map<String, Value>) -> Result<Option<i64>, Vec<Value>> {
 /// `POST /trips/join`.
 pub fn parse_join_token(obj: &Map<String, Value>) -> Result<String, Vec<Value>> {
     match obj.get("token") {
-        Some(Value::String(t)) if (1..=TOKEN_MAX_CHARS).contains(&t.chars().count()) => {
+        Some(Value::String(t))
+            if (1..=TOKEN_MAX_CHARS).contains(&t.len())
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
             Ok(t.clone())
         }
         _ => Err(vec![field_error(
             "/token",
-            "must be a string of 1 to 100 characters",
+            "must be 1 to 100 base64url characters (A-Z, a-z, 0-9, - and _)",
         )]),
     }
 }
