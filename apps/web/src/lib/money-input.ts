@@ -25,3 +25,17 @@ export function caretAfterDigits(formatted: string, count: number): number {
   }
   return formatted.length;
 }
+
+/** Chỉ chữ số, hoặc chữ số có dấu chấm đúng từng nhóm 3: dạng `AMOUNT_TEXT` của `@atp/shared`. */
+const PLAIN_AMOUNT = /^(\d{1,3}(\.\d{3})+|\d+)$/;
+
+/**
+ * Chuỗi ô tiền hiện ra sau một lần sửa. Gõ từng phím: như `groupThousands`. Dán (`pasted`):
+ * chỉ chèn dấu chấm khi chuỗi đã là một số tiền hợp lệ; còn lại (`1.500.000,50`, `-500`,
+ * `5 triệu`) giữ nguyên để form báo lỗi, thay vì bỏ ký tự lạ và ra một số khác hẳn
+ * (`1.500.000,50` thành `150.000.050`).
+ */
+export function formatAmountInput(raw: string, pasted: boolean): string {
+  if (pasted && !PLAIN_AMOUNT.test(raw.trim())) return raw;
+  return groupThousands(raw);
+}
