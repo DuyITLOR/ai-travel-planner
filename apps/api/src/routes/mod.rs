@@ -1,6 +1,7 @@
 mod agent;
 mod health;
 mod itineraries;
+mod notebook;
 mod plans;
 mod posts;
 mod travel_profile;
@@ -103,6 +104,29 @@ pub fn router() -> Router<AppState> {
                 .put(itineraries::replace)
                 .delete(itineraries::delete)
                 .fallback(|| posts::method_not_allowed("GET, HEAD, PUT, DELETE")),
+        )
+        // Sổ địa điểm: docs/contract/notebook.md.
+        .route(
+            "/me/notebook",
+            get(notebook::read).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/me/saved-places/{place_id}",
+            put(notebook::save)
+                .delete(notebook::unsave)
+                .fallback(|| posts::method_not_allowed("PUT, DELETE")),
+        )
+        .route(
+            "/me/visits/{place_id}",
+            put(notebook::check_in).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
+            "/me/visits/{place_id}/review",
+            put(notebook::review).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
+            "/places/{place_id}/reviews",
+            get(notebook::place_reviews).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
         // Thời tiết: docs/contract/weather.md.
         .route(

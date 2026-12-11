@@ -933,6 +933,15 @@
     background-color 160ms var(--ease-out);
 }
 
+/* Ô chứa thẻ Khám phá và nút bookmark đè ở góc (SaveCardButton). */
+.cardItem {
+  position: relative;
+}
+
+.cardItem .card {
+  padding-right: 64px;
+}
+
 .card:hover,
 .cardActive {
   border-color: var(--brand);

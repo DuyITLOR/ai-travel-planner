@@ -5,6 +5,7 @@ export * from './agent';
 export * from './auth';
 export * from './health';
 export * from './itinerary';
+export * from './notebook';
 export * from './plan';
 export * from './posts';
 export * from './travelProfile';
