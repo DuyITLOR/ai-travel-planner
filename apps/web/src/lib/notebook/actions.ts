@@ -2,7 +2,7 @@
 
 import { CheckInInput, ReviewInput } from '@atp/shared';
 import { revalidatePath } from 'next/cache';
-import { NOTEBOOK_PATH } from '@/lib/auth/routes';
+import { EXPLORE_PATH, NOTEBOOK_PATH } from '@/lib/auth/routes';
 import { ApiProblem, checkInApi, reviewApi, setSavedApi } from '@/lib/notebook/api';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
@@ -49,6 +49,7 @@ function problemMessage(e: unknown): string {
 
 function refresh(placeId: string) {
   revalidatePath(NOTEBOOK_PATH);
+  revalidatePath(EXPLORE_PATH);
   revalidatePath(`/places/${placeId}`);
 }
 
