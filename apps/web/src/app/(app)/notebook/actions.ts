@@ -9,7 +9,8 @@ import { currentUser } from '@/lib/supabase/server';
 // Ghi vào sổ địa điểm qua api Rust (docs/contract/notebook.md). Dùng chung cho trang /notebook
 // và trang chi tiết địa điểm.
 
-export type ActionState = { error?: string; ok?: boolean; at?: number };
+/** `signInRequired`: phiên đã hết, web hiện link đăng nhập cạnh lỗi. */
+export type ActionState = { error?: string; signInRequired?: boolean; ok?: boolean; at?: number };
 
 const NOTEBOOK = '/notebook';
 const SIGN_IN_FIRST = 'Đăng nhập để dùng sổ địa điểm.';
@@ -54,17 +55,21 @@ function refresh(placeId: string) {
 const PLACE_ID = /^p\d{3}$/;
 
 /** Lưu hoặc bỏ lưu; `saved` là trạng thái trước khi bấm. Cả hai chiều idempotent ở api. */
-export async function toggleSaved(form: FormData): Promise<void> {
-  if (!(await signedIn())) return;
+export async function toggleSaved(form: FormData): Promise<ActionState> {
+  if (!(await signedIn())) return { error: SIGN_IN_FIRST, signInRequired: true };
   const placeId = String(form.get('placeId') ?? '');
-  if (!PLACE_ID.test(placeId)) return;
+  if (!PLACE_ID.test(placeId)) return { error: 'Không tìm thấy địa điểm này.' };
   const saved = form.get('saved') === '1';
   try {
     await setSavedApi(placeId, !saved);
   } catch (e) {
     log('save', e);
+    refresh(placeId);
+    const signInRequired = e instanceof ApiProblem && e.slug === 'unauthenticated';
+    return { error: problemMessage(e), signInRequired };
   }
   refresh(placeId);
+  return { ok: true, at: Date.now() };
 }
 
 export async function checkIn(_prev: ActionState, form: FormData): Promise<ActionState> {

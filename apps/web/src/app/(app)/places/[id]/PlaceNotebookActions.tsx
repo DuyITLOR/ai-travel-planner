@@ -20,6 +20,10 @@ import { type ActionState, checkIn, toggleSaved } from '../../notebook/actions';
 import styles from '../../notebook/notebook.module.css';
 import { ReviewDialog } from '../../notebook/ReviewDialog';
 
+function signInHref(placeId: string): string {
+  return `${SIGN_IN_PATH}?next=${encodeURIComponent(`/places/${placeId}`)}`;
+}
+
 /**
  * Nút Lưu và "Check-in tại đây" kèm hộp thoại check-in (artboard so-dia-diem-3). Đã check-in thì
  * hiện ngày check-in và nút viết review. Khách bấm thì sang trang đăng nhập rồi quay lại đây.
@@ -46,6 +50,7 @@ export function PlaceNotebookActions({
   const titleId = useId();
   const errorId = useId();
   const [note, setNote] = useState('');
+  const [saveResult, setSaveResult] = useState<ActionState>({});
   const [state, action, pending] = useActionState<ActionState, FormData>(checkIn, {});
 
   useEffect(() => {
@@ -53,7 +58,7 @@ export function PlaceNotebookActions({
   }, [state.ok, state.at]);
 
   if (!signedIn) {
-    const signIn = `${SIGN_IN_PATH}?next=${encodeURIComponent(`/places/${placeId}`)}`;
+    const signIn = signInHref(placeId);
     return (
       <div className={styles.actions}>
         <Link href={signIn} className={styles.outlineButton}>
@@ -72,11 +77,20 @@ export function PlaceNotebookActions({
     const form = new FormData();
     form.set('placeId', placeId);
     form.set('saved', optimisticSaved ? '1' : '0');
+    setSaveResult({});
     startTransition(async () => {
       setOptimisticSaved(!optimisticSaved);
-      await toggleSaved(form);
+      const result = await toggleSaved(form);
+      setSaveResult(result);
     });
   }
+
+  const saveAlert = saveResult.error ? (
+    <p role="alert" className={styles.error}>
+      {saveResult.error}{' '}
+      {saveResult.signInRequired && <Link href={signInHref(placeId)}>Đăng nhập</Link>}
+    </p>
+  ) : null;
 
   const saveButton =
     variant === 'card' ? (
@@ -105,6 +119,7 @@ export function PlaceNotebookActions({
     return (
       <div className={styles.actions}>
         {saveButton}
+        {saveAlert}
         <span className={styles.chip}>Đã check-in {visit.visitedLabel}</span>
         <ReviewDialog
           placeId={placeId}
@@ -119,6 +134,7 @@ export function PlaceNotebookActions({
   return (
     <div className={styles.actions}>
       {saveButton}
+      {saveAlert}
       <button
         type="button"
         className={styles.pillButton}
