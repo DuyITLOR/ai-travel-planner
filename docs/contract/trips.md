@@ -79,7 +79,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 
 | Trường                 | Luật                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `name`                 | 1–80 ký tự (đã bỏ khoảng trắng hai đầu)                                                                                   |
+| `name`                 | 1–80 ký tự (đã bỏ khoảng trắng hai đầu), không có ký tự điều khiển (U+0000–U+001F, U+007F–U+009F)                         |
 | `ownerId`              | người tạo trip; luôn là một thành viên và không rời được trip                                                            |
 | `budgetVnd`            | tổng ngân sách của cả nhóm, chỉ người tạo đổi được                                                                        |
 | `lowestCapVnd`         | cap nhỏ nhất trong các thành viên, `null` khi chưa ai đặt cap. Là giới hạn mỗi người của validator (`over-member-cap`)     |
@@ -87,7 +87,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `members[].displayName` | `display_name` trong `profiles`. Không bao giờ có email                                                                  |
 | `members[].capVnd`     | cap của người đó, `null` = chưa đặt (chỉ bị giới hạn bởi `budgetVnd`). Mọi thành viên đều thấy cap của nhau                |
 | `members[].isMe`       | `true` đúng ở dòng của người gọi                                                                                          |
-| `invite`               | link mời đang dùng: `token` (43 ký tự base64url, ngẫu nhiên 32 byte) và `expiresAt` (7 ngày sau khi tạo). `null` khi link đã hết hạn. Mọi thành viên đều thấy, để ai cũng chia sẻ được. Web ghép thành `<origin>/trips/join/<token>` |
+| `invite`               | link mời đang dùng: `token` (43 ký tự base64url, ngẫu nhiên 32 byte) và `expiresAt` (7 ngày sau khi tạo). `null` khi link đã hết hạn. Mọi thành viên đều thấy, để ai cũng chia sẻ được. Web ghép thành `<origin>/trips/join/<token>`. Chỉ database sinh token và hạn: không ai, kể cả người tạo gọi thẳng Supabase, tự đặt được hai giá trị này |
 
 Thành viên: người tạo, và người đã vào bằng link mời (4.7). v1 chưa có rời nhóm hay mời bằng email.
 
@@ -112,7 +112,7 @@ cap đổi là một lần sửa mỗi plan của trip; plan đã lưu quay về
 
 | Trường      | Luật                                   | `pointer` khi sai |
 | ----------- | -------------------------------------- | ----------------- |
-| `name`      | chuỗi, 1–80 ký tự sau khi bỏ khoảng trắng hai đầu | `/name`  |
+| `name`      | chuỗi, 1–80 ký tự sau khi bỏ khoảng trắng hai đầu, không có ký tự điều khiển (U+0000–U+001F, U+007F–U+009F) | `/name`  |
 | `budgetVnd` | số nguyên 0–9007199254740991           | `/budgetVnd`      |
 
 Thứ tự kiểm tra: 1. đăng nhập → `401`; 2. `Content-Type` → `415`; 3. kích thước → `413`; 4. JSON → `400
@@ -159,7 +159,7 @@ Token cũ không vào được nữa (`404 invite-not-found`).
 
 | Trường  | Luật                     | `pointer` khi sai |
 | ------- | ------------------------ | ----------------- |
-| `token` | chuỗi, 1–100 ký tự       | `/token`          |
+| `token` | chuỗi, 1–100 ký tự, chỉ gồm `A–Z`, `a–z`, `0–9`, `-`, `_` (bảng chữ base64url) | `/token`          |
 
 Thứ tự: 1. đăng nhập; 2. `Content-Type`; 3. kích thước; 4. JSON; 5. các trường; 6. tài khoản có dòng
 `profiles` → `404 profile-not-found`; 7. token khớp link đang dùng của một trip → `404 invite-not-found`;
@@ -173,3 +173,7 @@ Gửi lại sau khi đã vào trả `200` như bước 9, nên client thử lạ
 
 Bản sau có thể **thêm** trường vào Trip, thêm endpoint (rời nhóm, xoá thành viên) hay `type` lỗi. Client
 bỏ qua trường lạ và xử lý `type` lạ theo `status`.
+
+| Ngày       | Thay đổi                                                                                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| 2026-12-11 | `name` không nhận ký tự điều khiển và `token` chỉ nhận chữ base64url (trước đây trả `500`, giờ `400 validation`). Token và hạn link chỉ do database sinh |
