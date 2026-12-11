@@ -18,9 +18,17 @@ async function siteOrigin(): Promise<string> {
   const fromEnv = process.env.NEXT_PUBLIC_SITE_URL;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
   const h = await headers();
-  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
-  const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') ? 'http' : 'https');
+  // Sau reverse proxy (bản deploy VPS) host thật ở x-forwarded-*, có thể là danh sách
+  // "a, b": lấy giá trị đầu, như publicUrl của lib/auth/public-url.ts.
+  const host = first(h.get('x-forwarded-host')) ?? h.get('host') ?? 'localhost:3000';
+  const proto =
+    first(h.get('x-forwarded-proto')) ?? (host.startsWith('localhost') ? 'http' : 'https');
   return `${proto}://${host}`;
+}
+
+function first(header: string | null): string | null {
+  const v = header?.split(',')[0]?.trim();
+  return v ? v : null;
 }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
