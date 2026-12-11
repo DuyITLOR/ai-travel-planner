@@ -20,6 +20,7 @@ use crate::agent::{
     validator::{Checked, DraftItem, DraftStop, Rain, check_with, cost, merge_items},
 };
 use crate::plans::validator::{MAX_VND, clamp};
+use crate::trips::model::Trip;
 
 /// Section 3.2 `title`.
 pub const TITLE_LEN_MAX: usize = 80;
@@ -81,6 +82,8 @@ pub struct ItineraryInput {
     pub title: String,
     pub source: Source,
     pub conversation_id: Option<Uuid>,
+    /// The group it is saved into (section 3.2 "Lưu vào nhóm").
+    pub trip_id: Option<Uuid>,
     pub origin: Option<String>,
     pub request: TripRequest,
     /// 1 ..= `DAYS_MAX`; day `d` is `request.day` plus `d` days.
@@ -132,6 +135,8 @@ pub fn place_ids(stops: &[StoredStop]) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Itinerary {
     pub id: Uuid,
+    /// Who saved it: the only one who replaces or deletes it (sections 4.5, 4.6).
+    pub author: Uuid,
     pub input: ItineraryInput,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -149,6 +154,7 @@ pub struct Summary {
     pub people: i64,
     pub day_count: i64,
     pub stop_count: i64,
+    pub trip_id: Option<Uuid>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -382,6 +388,17 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
         }
     };
 
+    let trip_id = match obj.get("tripId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v.as_str().and_then(parse_conversation_id);
+            if id.is_none() {
+                errors.push(field_error("/tripId", "must be null or a UUID"));
+            }
+            id
+        }
+    };
+
     let origin = optional_text(obj, "origin", "/origin", ORIGIN_LEN_MAX, &mut errors);
 
     let request = match parse_trip_request(obj.get("request"), "/request") {
@@ -399,6 +416,7 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
             title,
             source,
             conversation_id,
+            trip_id,
             origin,
             request,
             day_count,
@@ -573,6 +591,15 @@ pub fn check_trip(
     }
 }
 
+/// Section 3.2 "Lưu vào nhóm": the group's size, total and caps replace what the client sent,
+/// so the lowest cap binds every member and the group's total holds. `budgetPerPersonVnd`
+/// stays: it is this itinerary's own ceiling. Runs before the rules at save and at each read.
+pub fn apply_trip(request: &mut TripRequest, trip: &Trip) {
+    request.people = i64::try_from(trip.members.len()).unwrap_or(i64::MAX);
+    request.group_budget_vnd = Some(trip.budget_vnd);
+    request.member_caps_vnd = trip.members.iter().filter_map(|m| m.cap_vnd).collect();
+}
+
 /// Contract section 3.2: a saved itinerary keeps one amount, the per-person budget with the
 /// member caps and the group total folded in. Call it only after the rules passed.
 pub fn fold_budget(mut input: ItineraryInput) -> ItineraryInput {
@@ -673,6 +700,9 @@ pub struct ItineraryView {
     pub title: String,
     pub source: Source,
     pub conversation_id: Option<Uuid>,
+    pub trip_id: Option<Uuid>,
+    /// The caller saved it (section 3.1).
+    pub mine: bool,
     pub origin: Option<String>,
     pub request: TripRequest,
     pub day_count: usize,
@@ -687,8 +717,13 @@ pub struct ItineraryView {
 
 impl ItineraryView {
     /// Names, prices, travel times, costs and violations are computed here from `data`.
-    /// `rains[d]` is day `d`'s hourly rain, when the forecast covers it.
-    pub fn new(itinerary: &Itinerary, data: &PlaceData, rains: &[Option<Rain>]) -> Self {
+    /// `rains[d]` is day `d`'s hourly rain, when the forecast covers it. `viewer` is the caller.
+    pub fn new(
+        itinerary: &Itinerary,
+        viewer: Uuid,
+        data: &PlaceData,
+        rains: &[Option<Rain>],
+    ) -> Self {
         let input = &itinerary.input;
         let trip = check_trip(&input.request, input.day_count, &input.stops, data, rains);
         let days: Vec<DayView<ItineraryStopView>> = trip
@@ -710,6 +745,8 @@ impl ItineraryView {
             title: input.title.clone(),
             source: input.source,
             conversation_id: input.conversation_id,
+            trip_id: input.trip_id,
+            mine: itinerary.author == viewer,
             origin: input.origin.clone(),
             request: input.request.clone(),
             day_count: days.len(),
@@ -737,6 +774,7 @@ pub struct SummaryView {
     pub people: i64,
     pub day_count: i64,
     pub stop_count: i64,
+    pub trip_id: Option<Uuid>,
     pub updated_at: String,
 }
 
@@ -761,6 +799,7 @@ impl ListView {
                     people: s.people,
                     day_count: s.day_count,
                     stop_count: s.stop_count,
+                    trip_id: s.trip_id,
                     updated_at: timestamp(s.updated_at),
                 })
                 .collect(),

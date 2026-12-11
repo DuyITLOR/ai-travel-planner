@@ -46,11 +46,17 @@ fn db_error(err: sqlx::Error) -> StoreError {
     }
 }
 
-/// A failed write of the `itineraries` row. Its only foreign key the caller can break is
-/// `user_id` → `profiles`: `conversation_id` is looked up by the statement itself.
+/// A failed write of the `itineraries` row. The foreign keys the caller can break are
+/// `user_id` → `profiles` and `trip_id` → `trips` (`conversation_id` is looked up by the
+/// statement itself); the policies refuse a trip the caller is not in (42501). The api checked
+/// the trip first, so the last two only happen when the trip changed in between.
 fn write_error(err: sqlx::Error) -> StoreError {
-    let state = err.as_database_error().and_then(|d| d.code());
+    let db = err.as_database_error();
+    let state = db.and_then(|d| d.code());
+    let trip_key = db.and_then(|d| d.constraint()) == Some("itineraries_trip_id_fkey");
     match state.as_deref() {
+        Some("23503") if trip_key => StoreError::TripNotFound,
+        Some("42501") => StoreError::TripNotFound,
         Some("23503") => StoreError::ProfileNotFound,
         Some("23514") => StoreError::Rejected,
         _ => db_error(err),
@@ -81,15 +87,15 @@ macro_rules! ts {
 }
 
 /// `$1` user, `$2` title, `$3` day, `$4` start, `$5` end, `$6` people, `$7` budget,
-/// `$8` interests, `$9` origin, `$10` source, `$11` conversation, `$12` number of days. A
-/// conversation that is not the caller's is stored as null (contract section 3.2).
+/// `$8` interests, `$9` origin, `$10` source, `$11` conversation, `$12` number of days, `$13`
+/// trip. A conversation that is not the caller's is stored as null (contract section 3.2).
 const INSERT_SQL: &str = concat!(
     "insert into public.itineraries
        (user_id, title, day, start_time, end_time, people, budget_per_person_vnd, interests,
-        origin, source, conversation_id, day_count)
+        origin, source, conversation_id, day_count, trip_id)
      values ($1::uuid, $2, $3::date, $4, $5, $6, $7, $8, $9, $10,
         (select c.id from public.agent_conversations c
-          where c.id = $11::uuid and c.user_id = $1::uuid), $12)
+          where c.id = $11::uuid and c.user_id = $1::uuid), $12, $13::uuid)
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -97,15 +103,15 @@ const INSERT_SQL: &str = concat!(
     ", conversation_id::text"
 );
 
-/// As `INSERT_SQL`, plus `$13` the itinerary id.
+/// As `INSERT_SQL`, plus `$14` the itinerary id.
 const UPDATE_SQL: &str = concat!(
     "update public.itineraries
         set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
             budget_per_person_vnd = $7, interests = $8, origin = $9, source = $10,
             conversation_id = (select c.id from public.agent_conversations c
                                 where c.id = $11::uuid and c.user_id = $1::uuid),
-            day_count = $12
-      where id = $13::uuid and user_id = $1::uuid
+            day_count = $12, trip_id = $13::uuid
+      where id = $14::uuid and user_id = $1::uuid
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -125,9 +131,11 @@ const INSERT_STOPS_SQL: &str = "insert into public.itinerary_stops
                    $7::text[], $8::text[])
          as t(day_index, position, place_id, start_time, end_time, items, note)";
 
-/// `$1` the itinerary id, `$2` the caller.
+/// `$1` the itinerary id, `$2` the caller: the caller's own, or one saved into a trip the
+/// caller is a member of (contract section 4.4; the select policies say the same). The second
+/// column is `<author>` or `<author>/<trip>`: sqlx reads tuples of at most 16 columns.
 const GET_SQL: &str = concat!(
-    "select i.id::text, i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
+    "select i.id::text, i.user_id::text || coalesce('/' || i.trip_id::text, ''), i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
             i.people::bigint, i.budget_per_person_vnd, i.interests, i.origin, i.source,
             i.conversation_id::text, i.day_count::bigint, ",
     ts!("i.created_at"),
@@ -141,21 +149,39 @@ const GET_SQL: &str = concat!(
                         from public.itinerary_stops s where s.itinerary_id = i.id),
                      '[]'::jsonb)::text
        from public.itineraries i
-      where i.id = $1::uuid and i.user_id = $2::uuid"
+      where i.id = $1::uuid
+        and (i.user_id = $2::uuid
+             or exists (select 1 from public.trip_members m
+                         where m.trip_id = i.trip_id and m.user_id = $2::uuid))"
 );
 
+macro_rules! list_sql {
+    ($filter:literal) => {
+        concat!(
+            "select i.id::text, i.title, i.source, to_char(i.day, 'YYYY-MM-DD'), i.start_time,
+                    i.end_time, i.people::bigint, i.day_count::bigint,
+                    (select count(*) from public.itinerary_stops s where s.itinerary_id = i.id),
+                    i.trip_id::text, ",
+            ts!("i.updated_at"),
+            "
+               from public.itineraries i
+              where ",
+            $filter,
+            "
+              order by i.updated_at desc, i.id
+              limit $2"
+        )
+    };
+}
+
 /// `$1` the caller, `$2` the limit.
-const LIST_SQL: &str = concat!(
-    "select i.id::text, i.title, i.source, to_char(i.day, 'YYYY-MM-DD'), i.start_time,
-            i.end_time, i.people::bigint, i.day_count::bigint,
-            (select count(*) from public.itinerary_stops s where s.itinerary_id = i.id),
-            ",
-    ts!("i.updated_at"),
-    "
-       from public.itineraries i
-      where i.user_id = $1::uuid
-      order by i.updated_at desc, i.id
-      limit $2"
+const LIST_SQL: &str = list_sql!("i.user_id = $1::uuid");
+
+/// `$1` the trip, `$2` the limit, `$3` the caller, who must be one of its members.
+const LIST_TRIP_SQL: &str = list_sql!(
+    "i.trip_id = $1::uuid
+                and exists (select 1 from public.trip_members m
+                             where m.trip_id = $1::uuid and m.user_id = $3::uuid)"
 );
 
 /// `$1` the itinerary id, `$2` the caller.
@@ -165,6 +191,7 @@ const DELETE_SQL: &str =
 /// Id, `created_at`, `updated_at`, and the conversation that was kept.
 type WrittenRow = (String, String, String, Option<String>);
 type GetRow = (
+    String,
     String,
     String,
     String,
@@ -191,6 +218,7 @@ type ListRow = (
     i64,
     i64,
     i64,
+    Option<String>,
     String,
 );
 
@@ -266,6 +294,7 @@ fn stops_from_json(text: &str) -> StoreResult<Vec<StoredStop>> {
 fn from_row(row: GetRow) -> StoreResult<Itinerary> {
     let (
         id,
+        owner,
         title,
         day,
         start,
@@ -281,14 +310,20 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
         updated,
         stops,
     ) = row;
+    let (author, trip) = match owner.split_once('/') {
+        Some((author, trip)) => (author, Some(trip)),
+        None => (owner.as_str(), None),
+    };
     Ok(Itinerary {
         id: parse_uuid(&id, "id")?,
+        author: parse_uuid(author, "author")?,
         input: ItineraryInput {
             title,
             source: Source::parse(&source).ok_or_else(|| internal("source"))?,
             conversation_id: conversation
                 .map(|c| parse_uuid(&c, "conversation id"))
                 .transpose()?,
+            trip_id: trip.map(|t| parse_uuid(t, "trip id")).transpose()?,
             origin,
             request: TripRequest {
                 day,
@@ -349,7 +384,7 @@ async fn insert_stops(
     Ok(())
 }
 
-fn saved(row: WrittenRow, mut input: ItineraryInput) -> StoreResult<Itinerary> {
+fn saved(row: WrittenRow, author: Uuid, mut input: ItineraryInput) -> StoreResult<Itinerary> {
     let (id, created, updated, conversation) = row;
     // What was stored for the conversation: the caller's own, or none.
     input.conversation_id = conversation
@@ -357,8 +392,26 @@ fn saved(row: WrittenRow, mut input: ItineraryInput) -> StoreResult<Itinerary> {
         .transpose()?;
     Ok(Itinerary {
         id: parse_uuid(&id, "id")?,
+        author,
         input,
         created_at: parse_time(&created, "created_at")?,
+        updated_at: parse_time(&updated, "updated_at")?,
+    })
+}
+
+fn summary_from_row(row: ListRow) -> StoreResult<Summary> {
+    let (id, title, source, day, start, end, people, day_count, stop_count, trip, updated) = row;
+    Ok(Summary {
+        id: parse_uuid(&id, "id")?,
+        title,
+        source: Source::parse(&source).ok_or_else(|| internal("source"))?,
+        day,
+        start,
+        end,
+        people,
+        day_count,
+        stop_count,
+        trip_id: trip.map(|t| parse_uuid(&t, "trip id")).transpose()?,
         updated_at: parse_time(&updated, "updated_at")?,
     })
 }
@@ -386,7 +439,8 @@ impl PgItineraryStore {
             .bind(&input.origin)
             .bind(input.source.as_str())
             .bind(input.conversation_id.map(|c| c.to_string()))
-            .bind(i16::try_from(input.day_count).unwrap_or(i16::MAX));
+            .bind(i16::try_from(input.day_count).unwrap_or(i16::MAX))
+            .bind(input.trip_id.map(|t| t.to_string()));
         let row: Option<WrittenRow> = match id {
             Some(id) => query.bind(id.to_string()),
             None => query,
@@ -405,7 +459,7 @@ impl PgItineraryStore {
         }
         insert_stops(&mut tx, &row.0, &input.stops).await?;
         tx.commit().await.map_err(db_error)?;
-        saved(row, input)
+        saved(row, user, input)
     }
 }
 
@@ -425,35 +479,23 @@ impl ItineraryStore for PgItineraryStore {
                 .await
                 .map_err(db_error)?;
             tx.commit().await.map_err(db_error)?;
-            rows.into_iter()
-                .map(
-                    |(
-                        id,
-                        title,
-                        source,
-                        day,
-                        start,
-                        end,
-                        people,
-                        day_count,
-                        stop_count,
-                        updated,
-                    )| {
-                        Ok(Summary {
-                            id: parse_uuid(&id, "id")?,
-                            title,
-                            source: Source::parse(&source).ok_or_else(|| internal("source"))?,
-                            day,
-                            start,
-                            end,
-                            people,
-                            day_count,
-                            stop_count,
-                            updated_at: parse_time(&updated, "updated_at")?,
-                        })
-                    },
-                )
-                .collect()
+            rows.into_iter().map(summary_from_row).collect()
+        })
+    }
+
+    fn list_trip(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, Vec<Summary>> {
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let rows: Vec<ListRow> = sqlx::query_as(LIST_TRIP_SQL)
+                .bind(trip.to_string())
+                .bind(LIST_MAX)
+                .bind(user.to_string())
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            rows.into_iter().map(summary_from_row).collect()
         })
     }
 

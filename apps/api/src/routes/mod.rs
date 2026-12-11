@@ -114,6 +114,10 @@ pub fn router() -> Router<AppState> {
             "/trips/{trip_id}/invite",
             post(trips::new_invite).fallback(|| posts::method_not_allowed("POST")),
         )
+        .route(
+            "/trips/{trip_id}/itineraries",
+            get(itineraries::list_trip).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
         // Lịch trình đã lưu: docs/contract/itineraries.md.
         .route(
             "/itineraries/check",

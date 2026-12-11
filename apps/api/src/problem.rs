@@ -146,11 +146,12 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/itineraries.md`.
-    pub const ITINERARIES: [ProblemType; 11] = [
+    pub const ITINERARIES: [ProblemType; 12] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
         Self::ItineraryNotFound,
+        Self::TripNotFound,
         Self::ProfileNotFound,
         Self::MethodNotAllowed,
         Self::BodyTooLarge,
