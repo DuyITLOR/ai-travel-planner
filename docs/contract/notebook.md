@@ -90,7 +90,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
       "rating": 5,
       "body": "Rất đáng để ghé thăm.",
       "updatedAt": "2026-12-09T12:00:00.000Z",
-      "author": { "id": "6f1c…", "displayName": "Linh", "avatarPath": null, "isVerifiedBusiness": false }
+      "author": { "id": "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22", "displayName": "Linh", "avatarPath": null, "isVerifiedBusiness": false }
     }
   ]
 }
