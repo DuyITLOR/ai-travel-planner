@@ -103,6 +103,10 @@ vẫn là `true`; chưa từng lấy được thì `false` như mục 3.
 
 `200`: Weather. `HEAD` trả cùng status và header, không có body.
 
+Cùng lần hỏi nguồn, server lấy thêm khả năng mưa **từng giờ** (`hourly.precipitation_probability` của
+Open-Meteo) cho Agent: tool `get_weather` và luật `rain-outdoor` của `docs/contract/agent.md` 4.4, 4.5.
+Số theo giờ không nằm trong response của endpoint này; nguồn thiếu nó thì `GET /weather` không đổi.
+
 ## 5. Thay đổi
 
 Bản sau có thể **thêm** trường vào Weather hay vào mỗi ngày, thêm mô tả cho mã WMO, hay thêm `type` lỗi. Client

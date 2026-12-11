@@ -9,12 +9,14 @@ import { PinIcon } from '@/components/icons/PinIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
 import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
 import { lora } from '@/lib/fonts';
+import { fetchNotebook } from '@/lib/notebook/api';
 import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { placeImageUrl } from '@/lib/places/images';
 import { listPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
+import { currentUser } from '@/lib/supabase/server';
 import styles from '../app.module.css';
 import { ExploreResults, type ExploreRow } from './ExploreResults';
 import { SearchBox, type SearchPlace } from './SearchBox';
@@ -39,7 +41,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   const filters = parseFilters(params);
   const now = saigonNow();
 
-  const all = await listPlaces();
+  const [all, user] = await Promise.all([listPlaces(), currentUser()]);
+  // Nơi đã lưu của người đang xem, cho nút bookmark trên thẻ; api lỗi thì coi như chưa lưu gì.
+  const notebook = user ? await fetchNotebook().catch(() => null) : null;
+  const savedIds = notebook?.saved.map((s) => s.placeId) ?? [];
   // Từ khoá `q` được lọc ở client (ExploreResults) để gõ tới đâu lọc tới đó.
   const results = filterPlaces(all, { ...filters, q: '' }, now);
   const districts = districtOptions(all.map((p) => p.district));
@@ -193,6 +198,8 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
           rows={rows}
           fitKey={fitKey}
           scopeNote={filters.openNow ? 'đang mở lúc này' : `trên tổng ${all.length}`}
+          signedIn={user !== null}
+          savedIds={savedIds}
         />
       </div>
     </main>
