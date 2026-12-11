@@ -66,7 +66,7 @@
 .iconButton:focus-visible,
 .pillButton:focus-visible,
 .outlineButton:focus-visible,
-.star:focus-visible,
+.star:has(input:focus-visible),
 .close:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
@@ -475,14 +475,20 @@
   display: flex;
   justify-content: center;
   gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .star {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 52px;
   height: 52px;
-  border: 0;
   border-radius: var(--r-md);
-  background: transparent;
   color: var(--line);
   font-size: 40px;
   line-height: 1;

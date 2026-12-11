@@ -56,7 +56,6 @@ export function ReviewDialog({
       <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId}>
         <form action={action} className={styles.dialogForm}>
           <input type="hidden" name="placeId" value={placeId} />
-          <input type="hidden" name="rating" value={rating || ''} />
           <div className={styles.dialogHead}>
             <h2 id={titleId} className={`${styles.dialogTitle} ${lora.className}`}>
               Review {placeName}
@@ -71,21 +70,23 @@ export function ReviewDialog({
             </button>
           </div>
 
-          <div role="group" aria-label="Số sao" className={styles.starRow}>
+          <fieldset className={styles.starRow} aria-describedby={state.error ? errorId : undefined}>
+            <legend className={appStyles.sr}>Số sao</legend>
             {RATINGS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={styles.star}
-                data-on={n <= rating}
-                aria-pressed={n === rating}
-                aria-label={`${n} sao`}
-                onClick={() => setRating(n)}
-              >
-                ★
-              </button>
+              <label key={n} className={styles.star} data-on={n <= rating}>
+                <input
+                  type="radio"
+                  name="rating"
+                  value={n}
+                  checked={n === rating}
+                  onChange={() => setRating(n)}
+                  className={appStyles.sr}
+                />
+                <span aria-hidden="true">★</span>
+                <span className={appStyles.sr}>{n} sao</span>
+              </label>
             ))}
-          </div>
+          </fieldset>
 
           <label className={styles.field}>
             <span className={appStyles.sr}>Nhận xét (tuỳ chọn)</span>
