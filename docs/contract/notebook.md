@@ -114,7 +114,7 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 5. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
 6. Các trường → `400 validation`
 7. Đã check-in (chỉ review) → `409 checkin-required`
-8. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
+8. Ghi; tài khoản chưa có hồ sơ người dùng → `404 profile-not-found`
 
 ### 4.1 `GET /me/notebook` — sổ của người gọi (cần đăng nhập)
 
@@ -133,7 +133,7 @@ Body **bắt buộc**, là object; `{}` hợp lệ.
 
 | Trường | Luật                                                                                                     | `pointer` khi sai |
 | ------ | -------------------------------------------------------------------------------------------------------- | ----------------- |
-| `note` | thiếu, `null`, hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 200 ký tự. Rỗng sau khi bỏ khoảng trắng là `null` | `/note`           |
+| `note` | thiếu, `null`, hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 200 ký tự, không chứa ký tự điều khiển nào ngoài xuống dòng (`\n`) và tab (`\t`) (vd NUL). Rỗng sau khi bỏ khoảng trắng là `null` | `/note`           |
 
 `200`: Visit. Lần đầu: `visitedAt` là lúc này. Đã check-in rồi: `visitedAt` giữ nguyên, `note` được thay bằng
 giá trị mới (thiếu hay `null` là xoá ghi chú), `review` giữ nguyên.
@@ -143,7 +143,7 @@ giá trị mới (thiếu hay `null` là xoá ghi chú), `review` giữ nguyên.
 | Trường   | Luật                                                                                                     | `pointer` khi sai |
 | -------- | -------------------------------------------------------------------------------------------------------- | ----------------- |
 | `rating` | bắt buộc; số nguyên JSON 1–5 (`4.5`, `"5"` đều sai)                                                      | `/rating`         |
-| `body`   | thiếu, `null`, hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 500 ký tự. Rỗng sau khi bỏ khoảng trắng là `null` | `/body`           |
+| `body`   | thiếu, `null`, hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 500 ký tự, không chứa ký tự điều khiển nào ngoài xuống dòng (`\n`) và tab (`\t`) (vd NUL). Rỗng sau khi bỏ khoảng trắng là `null` | `/body`           |
 
 Mọi chỗ sai được báo cùng lúc. Chưa check-in nơi này → `409 checkin-required`, không có gì được lưu.
 `200`: Review. Viết lại thì thay `rating` và `body`, `updatedAt` mới hơn.
