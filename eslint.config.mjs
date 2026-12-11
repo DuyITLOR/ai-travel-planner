@@ -10,6 +10,8 @@ export default tseslint.config(
       '**/.next/**',
       '**/coverage/**',
       'docs/**',
+      // The class eval, byte for byte as published.
+      'eval/**',
       '**/next-env.d.ts',
       '**/target/**',
     ],

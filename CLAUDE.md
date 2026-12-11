@@ -52,3 +52,7 @@ Hooks in `.claude/hooks/`: an edit on `main` is refused (create a branch first);
 - `--passWithNoTests` (Never): `apps/web` had no test file, so CI's test step was green while testing nothing. AI-LOG 2026-11-24 "the web test step could never fail".
 - Contract tests read the contract (Conventions): our `assert_problem` compared with `ProblemType::status()`, so a 422 → 400 break failed 1 test, not 3. AI-LOG 2026-11-24 "contract and implementation".
 - Replay before membership (Never): the key was looked up first, so a member removed from the trip could replay the plan for 24 h. AI-LOG 2026-11-24 "review round 1".
+
+## Deploy target
+
+Shared VPS: ask before touching it. Its facts and rules are in `docs/plans/vps.md`, a local file kept out of git (the repo is public).

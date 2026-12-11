@@ -1,0 +1,67 @@
+# Compose project "travel" on a shared VPS (host notes: docs/plans/vps.md, kept out of git). Run from this folder:
+#   docker compose up -d --build        (or scripts/deploy.sh)
+# No database (Supabase cloud) and no reverse proxy: the VPS's existing Caddy owns 80/443 and reaches
+# these containers by name on the external network EDGE_NETWORK.
+
+name: travel
+
+# Docker keeps stdout in an unbounded json-file by default; cap it on a shared disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '20m'
+    max-file: '3'
+
+services:
+  # Service names are DNS names on the shared network too: another project there already has
+  # api and web, so ours must differ or Caddy could send its traffic here.
+  travel-api:
+    image: travel-api:local
+    build:
+      context: ..
+      dockerfile: deploy/docker/api.Dockerfile
+      args:
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
+    container_name: travel-api
+    env_file: .env
+    environment:
+      PORT: '4000'
+      RENDER_GIT_COMMIT: ${GIT_SHA:-manual}
+    mem_limit: 128m
+    cpus: 1.0
+    stop_grace_period: 5s
+    restart: unless-stopped
+    logging: *logging
+    networks: [default, edge]
+
+  travel-web:
+    image: travel-web:local
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?set NEXT_PUBLIC_API_URL in deploy/.env}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?set NEXT_PUBLIC_SUPABASE_URL in deploy/.env}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:?set NEXT_PUBLIC_SUPABASE_ANON_KEY in deploy/.env}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?set NEXT_PUBLIC_SITE_URL in deploy/.env}
+        NEXT_PUBLIC_MAP_STYLE_URL: ${NEXT_PUBLIC_MAP_STYLE_URL:-}
+    container_name: travel-web
+    # Only public values: the web never gets the api's secrets (no env_file here).
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      NODE_OPTIONS: --max-old-space-size=256
+    mem_limit: 384m
+    cpus: 1.0
+    stop_grace_period: 10s
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [travel-api]
+    networks: [default, edge]
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?set EDGE_NETWORK in deploy/.env (docker network ls, the network of the Caddy container)}

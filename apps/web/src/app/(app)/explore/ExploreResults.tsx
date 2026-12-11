@@ -8,6 +8,7 @@ import { CompassIcon } from '@/components/icons/CompassIcon';
 import { PinIcon } from '@/components/icons/PinIcon';
 import { TicketIcon } from '@/components/icons/TicketIcon';
 import { PlacesMap, type MapPoint } from '@/components/PlacesMap';
+import { SaveCardButton } from '@/components/SaveCardButton';
 import { inBounds } from '@/lib/places/area';
 import type { Bounds } from '@/lib/places/map';
 import { PICK_PLACE_EVENT, matchesQuery, searchText } from '@/lib/places/search';
@@ -43,15 +44,20 @@ export type ExploreRow = {
  * `rows` đã được server lọc theo mọi thứ trừ từ khoá: từ khoá `q` đọc từ URL, nơi `SearchBox` ghi nó
  * bằng `replaceState` mỗi lần gõ, và được áp dụng ở đây sau `QUERY_DELAY_MS`.
  * `scopeNote`: phần sau số điểm khi không theo khung ("đang mở lúc này", "trên tổng 150").
+ * `savedIds`: nơi người đang xem đã lưu, để nút bookmark ở góc thẻ hiện đúng trạng thái.
  */
 export function ExploreResults({
   rows,
   fitKey,
   scopeNote,
+  signedIn,
+  savedIds,
 }: {
   rows: ExploreRow[];
   fitKey: string;
   scopeNote: string;
+  signedIn: boolean;
+  savedIds: string[];
 }) {
   const router = useRouter();
   const q = useSearchParams().get('q') ?? '';
@@ -123,6 +129,7 @@ export function ExploreResults({
   // Dòng đang rê có thể rời danh sách khi kéo bản đồ (không có mouseleave): bỏ tô sáng ghim.
   const activeHighlight = shown.some((r) => r.id === highlightId) ? highlightId : null;
   const query = dq.trim();
+  const saved = useMemo(() => new Set(savedIds), [savedIds]);
 
   const changeArea = (next: Bounds | null) => setArea(next && { bounds: next, key: matchKey });
 
@@ -165,7 +172,7 @@ export function ExploreResults({
         ) : (
           <ol className={styles.list}>
             {shown.map((r) => (
-              <li key={r.id}>
+              <li key={r.id} className={styles.cardItem}>
                 <Link
                   href={`/places/${r.id}`}
                   className={`${styles.card} ${highlightId === r.id ? styles.cardActive : ''}`}
@@ -206,6 +213,12 @@ export function ExploreResults({
                     </span>
                   </span>
                 </Link>
+                <SaveCardButton
+                  placeId={r.id}
+                  placeName={r.name}
+                  signedIn={signedIn}
+                  saved={saved.has(r.id)}
+                />
               </li>
             ))}
           </ol>

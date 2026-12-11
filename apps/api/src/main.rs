@@ -26,7 +26,9 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env()?;
     let db = Db::connect(config.database_url.as_deref())?;
-    let mut state = AppState::new(db).with_auth(JwtVerifier::from_env());
+    let mut state = AppState::new(db)
+        .with_auth(JwtVerifier::from_env())
+        .with_forecast_rules(true);
     match LlmGatewayConfig::from_env() {
         Some(gateway) => {
             let planner = agent_planner_from_env();

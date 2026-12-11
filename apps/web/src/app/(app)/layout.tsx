@@ -1,20 +1,26 @@
+import { cookies } from 'next/headers';
 import Image from 'next/image';
 import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
 import { DataCredits } from '@/components/DataCredits';
+import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
+import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { NOTEBOOK_PATH, SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
 import { SUPABASE_URL } from '@/lib/supabase/config';
+import { SIDEBAR_COOKIE, parseSidebarState } from '@/lib/ui/sidebar';
 import { type SessionUser, currentUser } from '@/lib/supabase/server';
 import styles from './app.module.css';
+import { AppShell } from './AppShell';
 import { HeaderAccount } from './HeaderAccount';
 import { NavLink } from './NavLink';
+import { SidebarToggle } from './SidebarToggle';
 
 /** Tên lúc đăng ký (giống trigger tạo profiles), không có thì phần trước @ của email. */
 function accountName(user: { email?: string; user_metadata?: Record<string, unknown> }): string {
@@ -43,31 +49,43 @@ async function AccountCard({ user }: { user: SessionUser }) {
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await currentUser();
+  const sidebar = parseSidebarState((await cookies()).get(SIDEBAR_COOKIE)?.value);
 
   return (
-    <div className={`${styles.shell} ${beVietnamPro.className}`}>
-      <aside className={styles.sidebar}>
-        <Link href="/" className={styles.brand}>
-          <LogoMark className={styles.brandMark} />
-          AI Travel Planner
-        </Link>
+    <AppShell initial={sidebar} className={`${styles.shell} ${beVietnamPro.className}`}>
+      <aside id="app-sidebar" className={styles.sidebar}>
+        <div className={styles.sideHead}>
+          <Link href="/" className={styles.brand}>
+            <LogoMark size={32} className={styles.brandMark} />
+            <span className={styles.brandText}>AI Travel Planner</span>
+          </Link>
+          <SidebarToggle className={styles.sideToggle} />
+        </div>
         <nav aria-label="Điều hướng chính" className={styles.nav}>
           <NavLink href="/explore" match={['/places']} className={styles.navLink}>
             <HomeIcon size={22} />
-            Khám phá
+            <span className={styles.navLabel}>Khám phá</span>
           </NavLink>
           <NavLink href="/community" className={styles.navLink}>
             <UsersIcon size={22} />
-            Cộng đồng
+            <span className={styles.navLabel}>Cộng đồng</span>
           </NavLink>
           <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
             <CalendarIcon size={22} />
-            Lập lịch
+            <span className={styles.navLabel}>Lập lịch</span>
+          </NavLink>
+          <NavLink href="/itinerary" className={styles.navLink}>
+            <RouteIcon size={22} />
+            <span className={styles.navLabel}>Lịch trình</span>
+          </NavLink>
+          <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
+            <BookmarkIcon size={22} />
+            <span className={styles.navLabel}>Sổ địa điểm</span>
           </NavLink>
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}
         <div className={styles.sideArt} aria-hidden="true">
-          <Image src="/images/sidebar-alley.webp" alt="" fill sizes="256px" />
+          <Image src="/images/sidebar-alley.webp" alt="" fill sizes="272px" />
         </div>
       </aside>
       <div className={styles.content}>
@@ -89,6 +107,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         {children}
         <DataCredits />
       </div>
-    </div>
+    </AppShell>
   );
 }
