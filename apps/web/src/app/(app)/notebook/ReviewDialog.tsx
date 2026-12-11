@@ -50,7 +50,12 @@ export function ReviewDialog({
 
   return (
     <>
-      <button type="button" className={styles.outlineButton} onClick={open}>
+      <button
+        type="button"
+        className={styles.outlineButton}
+        onClick={open}
+        aria-label={`${review ? 'Sửa review' : 'Viết review'} ${placeName}`}
+      >
         {review ? 'Sửa review' : 'Viết review'}
       </button>
       <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId}>

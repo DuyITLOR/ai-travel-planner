@@ -142,6 +142,7 @@ export function PlaceNotebookActions({
       <button
         type="button"
         className={styles.pillButton}
+        aria-label={variant === 'card' ? `Check-in ${placeName}` : undefined}
         onClick={() => {
           setNote('');
           startTransition(() => action(null));
