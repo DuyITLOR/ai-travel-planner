@@ -88,3 +88,21 @@ create policy "users update their own reviews" on public.place_reviews
 create trigger place_reviews_touch_updated_at
   before update on public.place_reviews
   for each row execute function private.touch_updated_at();
+
+-- ---------- Quyền ----------
+-- Như *_create_itineraries.sql: bỏ quyền mặc định của Supabase rồi chỉ cấp đúng cột api ghi,
+-- để người dùng gọi thẳng PostgREST không sửa được saved_at, visited_at hay created_at.
+revoke all on public.saved_places from anon, authenticated;
+revoke all on public.place_visits from anon, authenticated;
+revoke all on public.place_reviews from anon, authenticated;
+
+grant select, delete on public.saved_places to authenticated;
+grant insert (user_id, place_id) on public.saved_places to authenticated;
+
+grant select on public.place_visits to authenticated;
+grant insert (user_id, place_id, note) on public.place_visits to authenticated;
+grant update (note) on public.place_visits to authenticated;
+
+grant select on public.place_reviews to anon, authenticated;
+grant insert (user_id, place_id, rating, body) on public.place_reviews to authenticated;
+grant update (rating, body) on public.place_reviews to authenticated;
