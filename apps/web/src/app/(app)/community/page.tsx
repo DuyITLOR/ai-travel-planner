@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { PinIcon } from '@/components/icons/PinIcon';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { CATEGORY_LABEL } from '@/lib/places/types';
 import {
@@ -273,7 +274,14 @@ function PostHead({ post, viewerId }: PostProps) {
         ) : (
           post.place && (
             <span className={styles.sub}>
-              <Link href={`/places/${post.place.id}`}>{post.place.name}</Link>
+              <PinIcon size={14} className={styles.subIcon} />
+              <Link
+                href={`/places/${post.place.id}`}
+                title={post.place.name}
+                className={styles.subLink}
+              >
+                {post.place.name}
+              </Link>
             </span>
           )
         )}
@@ -326,10 +334,24 @@ function PostDiscussion({ post, viewerId, idPrefix }: PostProps & { idPrefix: st
         <ul className={styles.comments} aria-label="Bình luận">
           {post.comments.map((c) => (
             <li key={c.id} className={styles.comment}>
-              <p>
-                <strong>{c.author.displayName}</strong>
-                {c.body}
-              </p>
+              <AuthorAvatar
+                name={c.author.displayName}
+                src={avatarUrl(SUPABASE_URL, c.author.avatarPath)}
+                business={false}
+              />
+              {/* Tên và thời gian một dòng, nội dung dòng dưới. */}
+              <div className={styles.commentMain}>
+                <span className={styles.nameLine}>
+                  <span className={styles.name}>{c.author.displayName}</span>
+                  <span className={styles.dot} aria-hidden="true">
+                    •
+                  </span>
+                  <time dateTime={c.createdAt} className={styles.dot}>
+                    {timeAgo(c.createdAt)}
+                  </time>
+                </span>
+                <p className={styles.commentBody}>{c.body}</p>
+              </div>
               {viewerId === c.author.id && (
                 <form action={deleteComment} className={styles.inline}>
                   <input type="hidden" name="commentId" value={c.id} />

@@ -255,12 +255,32 @@ img.avatar {
   color: var(--ink-muted);
 }
 
+/* Địa điểm gắn với bài: icon ghim | tên. Tên có thể rất dài ("Nhà thờ Đức Bà Sài Gòn (Vương
+   cung Thánh đường…)"): xuống dòng, tối đa 2 dòng rồi mới cắt bằng "…"; tên đầy đủ ở `title`. */
 .sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
   font-size: 12px;
+  line-height: 16px;
   color: var(--ink);
+}
+
+.subIcon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ink-muted);
+}
+
+.subLink {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .sub a {
@@ -431,6 +451,8 @@ img.avatar {
   align-items: center;
   justify-content: center;
   padding: 24px 72px;
+  /* Nền đặc: không để bảng tin phía sau lộ qua quanh ảnh. */
+  background: #0b0f0d;
 }
 
 .viewerImage {
@@ -578,11 +600,6 @@ img.avatar {
   overflow-wrap: anywhere;
 }
 
-.comment strong {
-  font-weight: 600;
-  margin-right: 6px;
-}
-
 .promoNote {
   font-size: 12px;
   line-height: 16px;
@@ -598,18 +615,27 @@ img.avatar {
   list-style: none;
 }
 
+/* Một bình luận: avatar | (tên • thời gian / nội dung) | Xoá. */
 .comment {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
   font-size: 14px;
   line-height: 20px;
 }
 
-.comment p {
+.commentMain {
+  display: flex;
   flex: 1;
   min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.commentBody {
   margin: 0;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

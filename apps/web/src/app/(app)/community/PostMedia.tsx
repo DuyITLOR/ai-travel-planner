@@ -171,13 +171,15 @@ function Viewer({
   useEffect(() => {
     const el = dialog.current;
     if (!el) return;
-    el.showModal();
+    // Strict Mode (dev) chạy effect hai lần: chỉ mở khi chưa mở. Không gọi close() khi dọn dẹp:
+    // close() phát sự kiện `close`, `onClose` sẽ tắt khung ngay sau khi vừa mở. Gỡ <dialog>
+    // khỏi trang (khi `viewing` về null) là đủ để đóng.
+    if (!el.open) el.showModal();
     // Trang phía sau không cuộn theo khi lướt trong khung.
     const before = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = before;
-      if (el.open) el.close();
     };
   }, []);
 
