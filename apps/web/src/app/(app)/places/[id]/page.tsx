@@ -1,15 +1,21 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { fetchNotebook } from '@/lib/notebook/api';
+import { dateLabel } from '@/lib/notebook/view';
 import { fullVnd } from '@/lib/places/filter';
 import { dayLabel, openLabel, openStatus, saigonNow, slotsLabel } from '@/lib/places/hours';
 import { placeImageUrl } from '@/lib/places/images';
 import { getPlace, nearbyPlaces } from '@/lib/places/queries';
 import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/places/types';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
+import { currentUser } from '@/lib/supabase/server';
+import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
 import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
 import { CategoryIcon } from '../../CategoryIcon';
+import { PlaceReviews } from './PlaceReviews';
 
 type Params = Promise<{ id: string }>;
 
@@ -40,8 +46,11 @@ export default async function PlacePage({ params }: { params: Params }) {
   const { id } = await params;
   if (!isSupabaseConfigured) notFound();
 
-  const [place, nearby] = await Promise.all([getPlace(id), nearbyPlaces(id)]);
+  const [place, nearby, user] = await Promise.all([getPlace(id), nearbyPlaces(id), currentUser()]);
   if (!place) notFound();
+  // Sổ của người đang xem, để nút Lưu và Check-in hiện đúng trạng thái; api lỗi thì coi như sổ trống.
+  const notebook = user ? await fetchNotebook().catch(() => null) : null;
+  const visit = notebook?.visits.find((v) => v.placeId === place.id) ?? null;
 
   const now = saigonNow();
   const status = openStatus(place.opening_hours, now);
@@ -98,6 +107,22 @@ export default async function PlacePage({ params }: { params: Params }) {
         <div className={styles.detailMain}>
           <div className={styles.section} style={{ gap: 12 }}>
             <h1 className={styles.h1}>{place.name}</h1>
+            <PlaceNotebookActions
+              placeId={place.id}
+              placeName={place.name}
+              signedIn={user !== null}
+              saved={notebook?.saved.some((s) => s.placeId === place.id) ?? false}
+              visit={
+                visit
+                  ? {
+                      visitedLabel: dateLabel(visit.visitedAt),
+                      review: visit.review
+                        ? { rating: visit.review.rating, body: visit.review.body }
+                        : null,
+                    }
+                  : null
+              }
+            />
             <span className={styles.subtitle}>
               {CATEGORY_LABEL[place.category]} · {place.address}
               {place.name_en && <> · {place.name_en}</>}
@@ -168,6 +193,10 @@ export default async function PlacePage({ params }: { params: Params }) {
             )}
             {place.notes && <p className={styles.small}>Ghi chú: {place.notes}</p>}
           </section>
+
+          <Suspense fallback={<p className={styles.small}>Đang tải review…</p>}>
+            <PlaceReviews placeId={place.id} />
+          </Suspense>
 
           <section className={styles.section}>
             <div className={styles.sectionHead}>

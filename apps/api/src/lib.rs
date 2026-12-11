@@ -2,11 +2,14 @@ pub mod agent;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod itineraries;
+pub mod notebook;
 pub mod plans;
 pub mod posts;
 pub mod problem;
 mod routes;
 pub mod travel_profile;
+pub mod trip_eval;
 pub mod weather;
 
 use std::{
@@ -34,6 +37,8 @@ use crate::{
     auth::JwtVerifier,
     config::Config,
     db::Db,
+    itineraries::{pg::PgItineraryStore, store::ItineraryStore},
+    notebook::{pg::PgNotebookStore, store::NotebookStore},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
@@ -52,6 +57,10 @@ pub struct AppState {
     pub plans: Arc<dyn PlanStore>,
     pub posts: Arc<dyn PostStore>,
     pub travel_profiles: Arc<dyn TravelProfileStore>,
+    /// Saved itineraries (docs/contract/itineraries.md).
+    pub itineraries: Arc<dyn ItineraryStore>,
+    /// The place notebook (docs/contract/notebook.md).
+    pub notebook: Arc<dyn NotebookStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -67,6 +76,10 @@ pub struct AppState {
     /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
     /// scripted test model sees the loop's calls only; `main` turns it on from `AGENT_PLANNER`.
     pub agent_planner: bool,
+    /// Whether the agent and the itinerary rules read the forecast (`get_weather`,
+    /// `rain-outdoor`). Off here, so a test that injects no weather source reaches no network;
+    /// `main` and `with_weather` turn it on.
+    pub forecast_rules: bool,
     /// The model's context window in tokens, the `limit` of `/agent/suggest`'s `context`
     /// (contract section 4.1); `main` reads it from `LLM_GATEWAY_CONTEXT_TOKENS`.
     pub agent_context_tokens: u64,
@@ -83,12 +96,15 @@ impl AppState {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
             travel_profiles: Arc::new(PgTravelProfileStore::new(db.clone())),
+            itineraries: Arc::new(PgItineraryStore::new(db.clone())),
+            notebook: Arc::new(PgNotebookStore::new(db.clone())),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
             agent_deadline: agent::run::DEADLINE,
             agent_turn_timeout: routes::TURN_TIMEOUT,
             agent_planner: false,
+            forecast_rules: false,
             agent_context_tokens: config::DEFAULT_AGENT_CONTEXT_TOKENS,
             db,
             started_at: Arc::new(Instant::now()),
@@ -116,6 +132,16 @@ impl AppState {
         self
     }
 
+    pub fn with_itineraries(mut self, itineraries: Arc<dyn ItineraryStore>) -> Self {
+        self.itineraries = itineraries;
+        self
+    }
+
+    pub fn with_notebook(mut self, notebook: Arc<dyn NotebookStore>) -> Self {
+        self.notebook = notebook;
+        self
+    }
+
     pub fn with_auth(mut self, auth: JwtVerifier) -> Self {
         self.auth = auth;
         self
@@ -134,6 +160,7 @@ impl AppState {
     /// A new, empty cache in front of `source`, reading the time from `clock`.
     pub fn with_weather(mut self, source: Arc<dyn WeatherSource>, clock: Clock) -> Self {
         self.weather = Arc::new(CachedWeather::new(source, clock));
+        self.forecast_rules = true;
         self
     }
 
@@ -152,6 +179,21 @@ impl AppState {
     pub fn with_agent_turn_timeout(mut self, timeout: Duration) -> Self {
         self.agent_turn_timeout = timeout;
         self
+    }
+
+    pub fn with_forecast_rules(mut self, on: bool) -> Self {
+        self.forecast_rules = on;
+        self
+    }
+
+    /// The forecast days for the agent's `get_weather` and the `rain-outdoor` rule
+    /// (docs/contract/agent.md sections 4.4 and 4.5); empty when there is none to read.
+    pub async fn outlook(&self) -> Vec<weather::DayOutlook> {
+        if self.forecast_rules {
+            self.weather.outlook().await
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn with_agent_planner(mut self, planner: bool) -> Self {

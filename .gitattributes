@@ -2,3 +2,6 @@
 *.docx binary
 *.pdf binary
 *.png binary
+
+# The class eval, kept byte for byte as published (eval/dev-set/README.md).
+eval/** -text

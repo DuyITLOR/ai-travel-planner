@@ -33,7 +33,7 @@ pub trait WeatherSource: Send + Sync {
     fn holidays(&self, year: i32) -> SourceFuture<'_>;
 }
 
-const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast?latitude=10.7769&longitude=106.7009&daily=weather_code,precipitation_probability_max,precipitation_sum,temperature_2m_max,temperature_2m_min&timezone=Asia%2FHo_Chi_Minh&forecast_days=16";
+const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast?latitude=10.7769&longitude=106.7009&daily=weather_code,precipitation_probability_max,precipitation_sum,temperature_2m_max,temperature_2m_min&hourly=precipitation_probability&timezone=Asia%2FHo_Chi_Minh&forecast_days=16";
 const HOLIDAYS_URL: &str = "https://date.nager.at/api/v3/PublicHolidays";
 
 /// The contract's limit on the upstream: past 5 s it counts as failed (section 2).

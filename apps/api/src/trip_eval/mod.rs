@@ -1,0 +1,201 @@
+//! The agent run of the command line (`agent_eval`), in the format of the class eval
+//! (eval/README.md): one request in, one plan line and its tool-call log out.
+//!
+//! The brief's fallback architecture (section 5): code calls the tools in a fixed order, the model
+//! only orders the candidate places by the members' interests, and a greedy algorithm places the
+//! times. `validate_plan` runs the eval's rules before a plan is written.
+
+pub mod data;
+pub mod planner;
+pub mod request;
+pub mod rules;
+pub mod tools;
+
+use std::{collections::HashMap, time::Duration};
+
+use serde_json::Value;
+
+use crate::agent::llm::{ChatModel, Message, ToolChoice};
+use data::Dataset;
+use request::{PlanLine, Request, Stop};
+use rules::Violation;
+use tools::{Found, LogLine, RainByDate, Tools, dates_of, plan_calls};
+
+/// How long the one ranking call may take before the run falls back to interests alone.
+pub const MODEL_TIMEOUT: Duration = Duration::from_secs(40);
+/// The most candidates shown to the model, and the most ids read back.
+const MAX_SHOWN: usize = 150;
+const MAX_ORDER: usize = 40;
+
+pub struct RunOutput {
+    pub plan: PlanLine,
+    pub log: Vec<LogLine>,
+    pub violations: Vec<Violation>,
+    /// `None` when the model ordered the places; otherwise why the fallback order was used.
+    pub fallback: Option<String>,
+}
+
+const SYSTEM: &str = "You rank places in Ho Chi Minh City for a trip. You get the travellers' \
+interest codes and a list of candidate places, one per line: id | name | category | district | \
+indoor/outdoor | interest codes | cheapest item in VND. Put first the places that fit the \
+interests best, mixing kinds of places (not only restaurants), and prefer cheaper places when the \
+budget is small. Answer with JSON only, no prose: {\"order\": [\"p001\", \"p002\", ...]} with at \
+most 40 ids taken from the list.";
+
+fn prompt(req: &Request, interests: &[String], found: &[Found]) -> String {
+    let mut s = format!(
+        "Interest codes: {}\nDays: {}, hours {}-{} each day\nBudget per person for the whole trip: {} VND\nCandidates:\n",
+        interests.join(", "),
+        req.dates.len(),
+        request::hhmm(req.from),
+        request::hhmm(req.to),
+        req.per_member_limit()
+    );
+    for f in found.iter().take(MAX_SHOWN) {
+        s.push_str(&format!(
+            "{} | {} | {} | {} | {} | {} | {}\n",
+            f.id,
+            f.name,
+            f.category,
+            f.district,
+            f.setting,
+            f.interests.join(","),
+            f.cheapest_vnd
+        ));
+    }
+    s
+}
+
+/// The ids of `{"order": [...]}`, also inside a ```json fence or after some prose.
+pub fn parse_order(text: &str) -> Option<Vec<String>> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    let v: Value = serde_json::from_str(text.get(start..=end)?).ok()?;
+    let ids: Vec<String> = v
+        .get("order")?
+        .as_array()?
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .take(MAX_ORDER)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+async fn rank(
+    model: Option<&dyn ChatModel>,
+    req: &Request,
+    interests: &[String],
+    found: &[Found],
+) -> (Vec<Found>, Option<String>) {
+    let Some(model) = model else {
+        return (
+            planner::rank_by_interests(found, interests),
+            Some("no model".into()),
+        );
+    };
+    let messages = [
+        Message::System(SYSTEM.into()),
+        Message::User(prompt(req, interests, found)),
+    ];
+    let mut why = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        match model
+            .complete(&messages, &[], ToolChoice::None, MODEL_TIMEOUT)
+            .await
+        {
+            Ok(reply) => match reply.content.as_deref().and_then(parse_order) {
+                Some(order) => return (planner::apply_order(found, &order, interests), None),
+                None => why = "the model's answer had no order".into(),
+            },
+            Err(e) => why = format!("{e:?}"),
+        }
+    }
+    (planner::rank_by_interests(found, interests), Some(why))
+}
+
+/// Drops every stop the validator names, so what is written breaks no stop rule it can see.
+fn drop_named(stops: &[Stop], violations: &[Violation]) -> Vec<Stop> {
+    stops
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !violations.iter().any(|v| v.stop == Some(i + 1)))
+        .map(|(_, s)| s.clone())
+        .collect()
+}
+
+/// One request, start to end. `seconds` is filled in by the caller, who holds the clock.
+pub async fn run(data: &Dataset, req: &Request, model: Option<&dyn ChatModel>) -> RunOutput {
+    let mut tools = Tools::new(data, req);
+    let dates = dates_of(req);
+    let (weather_calls, per_date_search, profile_calls) =
+        plan_calls(dates.len(), req.members.len());
+
+    // 1. Who travels: interests of each member, from the profile while calls are left.
+    let mut by_member: HashMap<String, Vec<String>> = HashMap::new();
+    for (i, m) in req.members.iter().enumerate() {
+        let codes = if i < profile_calls {
+            tools.get_profile(m)
+        } else {
+            req.interests.get(m).cloned().unwrap_or_default()
+        };
+        by_member.insert(m.clone(), codes);
+    }
+    let mut interests: Vec<String> = Vec::new();
+    for m in &req.members {
+        for c in by_member.get(m).into_iter().flatten() {
+            if !interests.contains(c) {
+                interests.push(c.clone());
+            }
+        }
+    }
+
+    // 2. The weather of each date, then the candidates.
+    let mut rain: RainByDate = HashMap::new();
+    for d in dates.iter().take(weather_calls) {
+        if let Some(r) = tools.get_weather(d) {
+            rain.insert(d.clone(), r);
+        }
+    }
+    let mut found: Vec<Found> = Vec::new();
+    let searches: Vec<Option<&str>> = if per_date_search {
+        dates.iter().map(|d| Some(d.as_str())).collect()
+    } else {
+        vec![None]
+    };
+    for d in searches {
+        for f in tools.search_places(d) {
+            if !found.iter().any(|x| x.id == f.id) {
+                found.push(f);
+            }
+        }
+    }
+
+    // 3. The model orders the places; code places the times.
+    let (ranked, fallback) = rank(model, req, &interests, &found).await;
+    let mut stops = planner::schedule(data, req, &ranked, &rain);
+
+    // 4. Cost, then the validator. A stop it names is dropped, and the rest checked again.
+    let mut cost = tools.compute_cost(&stops);
+    let mut violations = tools.validate_plan(&stops);
+    if violations.iter().any(|v| v.stop.is_some()) && tools.left() >= 2 {
+        stops = drop_named(&stops, &violations);
+        cost = tools.compute_cost(&stops);
+        violations = tools.validate_plan(&stops);
+    }
+
+    RunOutput {
+        plan: PlanLine {
+            request_id: req.id.clone(),
+            stops,
+            per_person_cost: cost,
+            tool_calls: tools.calls(),
+            seconds: 0.0,
+        },
+        log: tools.log,
+        violations,
+        fallback,
+    }
+}

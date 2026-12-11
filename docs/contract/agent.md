@@ -106,6 +106,12 @@ Yêu cầu chuyến đi mà Agent rút ra từ hội thoại (4.1), và client g
 | `people`             | số nguyên từ 1 tới 20                                                                 |
 | `budgetPerPersonVnd` | số nguyên từ 0 tới 2⁵³−1: mức chi tối đa của **mỗi người** cho cả ngày, chưa tính đi lại |
 | `interests`          | mảng 0–10 chuỗi, mỗi chuỗi 1–40 ký tự                                                  |
+| `groupBudgetVnd`     | không bắt buộc (vắng hoặc `null`: đi một mình hoặc nhóm không đặt tổng). Số nguyên từ 0 tới 2⁵³−1: **tổng tiền cả nhóm** cho cả ngày |
+| `memberCapsVnd`      | không bắt buộc (vắng: không ai đặt trần). Mảng 0–20 số nguyên từ 0 tới 2⁵³−1, không dài hơn `people`: mức trần riêng của từng thành viên có đặt |
+
+Mức mỗi người **hiệu lực** là số nhỏ nhất trong `budgetPerPersonVnd` và các `memberCapsVnd`: lịch chung
+một giá cho mọi người, nên người có trần thấp nhất quyết định. Server trả lại hai trường mới chỉ khi
+request có chúng.
 
 ### Candidate
 
@@ -179,6 +185,8 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `items[].unitPriceVnd`      | giá trong `menu_items`, không bao giờ là giá model đưa                                                  |
 | `costPerPersonVnd`          | tổng `unitPriceVnd × quantity` của điểm                                                                 |
 | `cost.perPersonVnd`         | tổng `costPerPersonVnd`; `cost.totalVnd` = `perPersonVnd × people`. Phép tính tràn thì là 2⁵³−1         |
+| `cost.budgetPerPersonVnd`   | mức mỗi người hiệu lực của TripRequest (thấp nhất trong `budgetPerPersonVnd` và `memberCapsVnd`)        |
+| `cost.groupBudgetVnd`       | `groupBudgetVnd` của request; không có (không phải `null`) khi request không có                         |
 | `violations`                | các vi phạm còn lại sau khi Agent đã sửa (mục 4.5). Rỗng khi lịch qua hết luật                          |
 | `complete`                  | `true` khi và chỉ khi `violations` rỗng. `false`: web hiện cảnh báo đỏ, lịch chỉ là bản nháp            |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
@@ -194,7 +202,7 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `rule`                   | mã luật ở mục 4.5. **Client phải chấp nhận mã nó không biết** (mục 5)                    |
 | `message`                | một câu tiếng Việt cho người dùng                                                         |
 | `placeId`                | có khi vi phạm gắn với một điểm, không có (không phải `null`) khi không gắn              |
-| `amountVnd`, `limitVnd`  | chỉ có ở `over-budget`: `cost.perPersonVnd` và `budgetPerPersonVnd`                       |
+| `amountVnd`, `limitVnd`  | chỉ có ở `over-budget` (`cost.perPersonVnd` và `cost.budgetPerPersonVnd`) và `over-group-budget` (`cost.totalVnd` và `cost.groupBudgetVnd`) |
 
 ### Question
 
@@ -438,9 +446,21 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 
 ### 4.4 Vòng Agent và giới hạn
 
-- Tool model được gọi trong version 1: `search_places` (lọc theo loại, quận, mức giá, đang mở lúc nào),
-  `get_menu` (món và giá của một điểm), `get_travel_time` (phút xe máy giữa hai điểm), `compute_cost`
-  và `validate_plan` (code thuần, mục 4.5). `get_profile` và `get_weather` của proposal chưa có.
+- Model chỉ tới được dữ liệu qua **7 tool**, và không tự tính tiền:
+
+  | Tool              | Trả cho model                                                                                   | Có ở     |
+  | ----------------- | ----------------------------------------------------------------------------------------------- | -------- |
+  | `get_profile`     | `interests` (mã sở thích trong hồ sơ du lịch của người gọi) và `visitedPlaceIds`. Không có tên, email hay id người dùng | 4.1      |
+  | `search_places`   | các điểm đã kiểm, lọc theo loại, quận, mức giá, sở thích, đang mở lúc nào                         | 4.1      |
+  | `get_menu`        | món và vé của một điểm, giá là số nguyên VND                                                     | 4.1, 4.2 |
+  | `get_travel_time` | phút xe máy giữa hai điểm                                                                        | 4.1, 4.2 |
+  | `get_weather`     | của một ngày (`day`, mặc định ngày đi): khả năng mưa từng giờ, `rainyHours` (các giờ trên 60%), ngày lễ | 4.1, 4.2 |
+  | `compute_cost`    | tiền mỗi người và cả nhóm, code thuần                                                            | 4.2      |
+  | `validate_plan`   | kết quả các luật mục 4.5, code thuần                                                             | 4.2      |
+
+  Hồ sơ và dự báo được server đọc một lần khi lượt bắt đầu; tool trả từ bản đó. Hồ sơ không đọc được
+  hay ngày không có dự báo thì tool trả `{"error": ...}` cho model, lượt vẫn chạy. `visitedPlaceIds`
+  rỗng cho tới khi có tính năng check-in.
 - Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
   của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
 - Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi
@@ -471,9 +491,12 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 | `overlap`               | điểm bắt đầu trước khi điểm trước kết thúc (chạm nhau thì được)                                              |
 | `outside-opening-hours` | khoảng `start`–`end` của điểm không nằm trọn trong một khung mở cửa của ngày đó (`opening_hours`, khung qua nửa đêm như `["17:00","26:00"]` tính tới 02:00 hôm sau) |
 | `travel-too-long`       | khoảng trống giữa hai điểm liền nhau ngắn hơn `travel_times.minutes`. Bằng đúng thì được                      |
-| `over-budget`           | `cost.perPersonVnd` lớn hơn `budgetPerPersonVnd`. Bằng thì được                                               |
+| `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo; không có dự báo thì luật không chạy. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
+| `over-budget`           | `cost.perPersonVnd` lớn hơn `cost.budgetPerPersonVnd` (mức mỗi người hiệu lực, mục 3). Bằng thì được          |
+| `over-group-budget`     | request có `groupBudgetVnd` và `cost.totalVnd` lớn hơn nó. Bằng thì được                                      |
 
-Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước; `over-budget` cuối cùng.
+Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
+`travel-too-long`); rồi `over-budget`, cuối cùng `over-group-budget`.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -620,3 +643,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 05 Dec 2026 | Thêm: lịch sử chat. `conversationId`, `answers` trong request 4.1; `conversationId` trong response 4.1 và request 4.2; bước 6b; 4.6, 4.7; `conversation-not-found` (không breaking). |
 | 07 Dec 2026 | **Breaking, trước khi phát hành** (chưa có client): `POST /agent/suggest` lưu tin rồi trả `202` `{ conversationId, messageId, contextLimit }`, Agent chạy nền, câu trả lời là một tin của 4.7 (4.1) nhận qua Supabase Realtime (4.8). Thêm `id`, `contextTokens`, `kind` `error` trong 4.7. Không có `/v2`. |
 | 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
+| 10 Dec 2026 | Theo brief của môn: 7 tool (thêm `get_profile`, `get_weather`, mục 4.4); luật `rain-outdoor` và `over-group-budget` (4.5); `groupBudgetVnd`, `memberCapsVnd` trong TripRequest, `cost.groupBudgetVnd` (không breaking: trường và mã luật mới). Giới hạn giữ 12 lần gọi tool, 2 vòng sửa, 90 giây. |

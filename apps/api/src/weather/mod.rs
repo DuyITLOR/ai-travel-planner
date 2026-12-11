@@ -185,6 +185,47 @@ fn measure(v: Option<&Value>) -> Result<Option<f64>, WeatherError> {
 pub struct ForecastDay {
     pub date: NaiveDate,
     pub view: DayView,
+    /// Rain probability of each hour 00..23, when the source sent a complete hourly series
+    /// for this day. Not part of `GET /weather`: the agent's rain rule reads it
+    /// (docs/contract/agent.md section 4.5 `rain-outdoor`).
+    pub rain_by_hour: Option<[u8; 24]>,
+}
+
+/// Open-Meteo's optional `hourly.precipitation_probability`, by day. A day is kept only with
+/// all 24 hours as whole percents; anything else is left out, and the daily maximum stands in.
+fn hourly_rain(root: &Value) -> HashMap<NaiveDate, [u8; 24]> {
+    let mut filled: HashMap<NaiveDate, ([u8; 24], u32)> = HashMap::new();
+    let series = |name: &str| {
+        root.get("hourly")
+            .and_then(|h| h.get(name))
+            .and_then(Value::as_array)
+    };
+    let (Some(time), Some(rain)) = (series("time"), series("precipitation_probability")) else {
+        return HashMap::new();
+    };
+    for (t, p) in time.iter().zip(rain) {
+        // "2026-12-10T13:00"
+        let Some((day, clock)) = t.as_str().and_then(|s| s.split_once('T')) else {
+            continue;
+        };
+        let (Ok(date), Some(hour), Ok(percent)) = (
+            NaiveDate::parse_from_str(day, "%Y-%m-%d"),
+            clock.get(..2).and_then(|h| h.parse::<usize>().ok()),
+            percent(Some(p)),
+        ) else {
+            continue;
+        };
+        let entry = filled.entry(date).or_insert(([0; 24], 0));
+        if let Some(slot) = entry.0.get_mut(hour) {
+            *slot = percent;
+            entry.1 |= 1 << hour;
+        }
+    }
+    filled
+        .into_iter()
+        .filter(|(_, (_, seen))| *seen == (1 << 24) - 1)
+        .map(|(date, (hours, _))| (date, hours))
+        .collect()
 }
 
 /// Maps every day of Open-Meteo's daily forecast. Bad JSON, a missing series or days that are
@@ -205,6 +246,8 @@ pub fn parse_forecast(body: &[u8]) -> Result<Vec<ForecastDay>, WeatherError> {
     let precipitation = series("precipitation_sum")?;
     let temp_max = series("temperature_2m_max")?;
     let temp_min = series("temperature_2m_min")?;
+
+    let hourly = hourly_rain(&root);
 
     let mut days: Vec<ForecastDay> = Vec::with_capacity(time.len());
     for (i, t) in time.iter().enumerate() {
@@ -238,6 +281,7 @@ pub fn parse_forecast(body: &[u8]) -> Result<Vec<ForecastDay>, WeatherError> {
                 rainy: rain_probability_max >= RAINY_FROM_PERCENT,
                 holiday: None,
             },
+            rain_by_hour: hourly.get(&date).copied(),
         });
     }
     Ok(days)
@@ -314,6 +358,18 @@ fn build_view(days: &[ForecastDay], holidays: &Holidays) -> WeatherView {
     }
 }
 
+/// One day as the agent reads it: the day of `GET /weather` plus the rain of each hour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DayOutlook {
+    pub date: NaiveDate,
+    /// 0 for today (Asia/Ho_Chi_Minh), 1 for tomorrow, ...
+    pub days_ahead: usize,
+    pub view: DayView,
+    /// Rain probability of each hour 00..23; the day's maximum in every hour when the source
+    /// has no hourly numbers for the day.
+    pub rain_by_hour: [u8; 24],
+}
+
 struct Forecast {
     at: DateTime<Utc>,
     days: Vec<ForecastDay>,
@@ -382,6 +438,35 @@ impl CachedWeather {
                 None => Err(e),
             },
         }
+    }
+
+    /// The 14 days of `get`, each with its hourly rain, for the agent's `get_weather` tool and
+    /// rain rule. Empty when there is no forecast to serve: the agent then works without one.
+    pub async fn outlook(&self) -> Vec<DayOutlook> {
+        let Ok(view) = self.get().await else {
+            return Vec::new();
+        };
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let hourly = |day: &str| {
+            slot.forecast
+                .as_ref()
+                .and_then(|f| f.days.iter().find(|d| d.view.day == day))
+                .and_then(|d| d.rain_by_hour)
+        };
+        view.days
+            .into_iter()
+            .enumerate()
+            .filter_map(|(days_ahead, view)| {
+                let date = NaiveDate::parse_from_str(&view.day, "%Y-%m-%d").ok()?;
+                let rain_by_hour = hourly(&view.day).unwrap_or([view.rain_probability_max; 24]);
+                Some(DayOutlook {
+                    date,
+                    days_ahead,
+                    view,
+                    rain_by_hour,
+                })
+            })
+            .collect()
     }
 
     /// Asks the source for the forecast, then for the holidays of its years at once. Each
@@ -653,5 +738,83 @@ mod tests {
             cache.get().await,
             Err(WeatherError::Unavailable(_))
         ));
+    }
+
+    /// `forecast_from` plus an hourly series: `wet` percent at 14:00 of every day, 5 elsewhere.
+    fn forecast_with_hours(first: NaiveDate, days: usize, wet: u64) -> Vec<u8> {
+        let mut root: Value = serde_json::from_slice(&forecast_from(first, days, 70)).unwrap();
+        let mut time = Vec::new();
+        let mut rain = Vec::new();
+        for d in first.iter_days().take(days) {
+            for h in 0..24 {
+                time.push(format!("{}T{h:02}:00", d.format("%Y-%m-%d")));
+                rain.push(if h == 14 { wet } else { 5 });
+            }
+        }
+        root["hourly"] = json!({ "time": time, "precipitation_probability": rain });
+        root.to_string().into_bytes()
+    }
+
+    #[test]
+    fn hourly_rain_is_kept_per_day_when_the_source_sends_it() {
+        let days = parse_forecast(&forecast_with_hours(date(2026, 12, 10), 16, 85)).unwrap();
+        let hours = days[0].rain_by_hour.expect("a complete day");
+        assert_eq!(hours[14], 85);
+        assert_eq!(hours[13], 5);
+        // The daily view is what it was without the hourly series.
+        assert_eq!(days[0].view.rain_probability_max, 70);
+    }
+
+    #[test]
+    fn a_forecast_without_hours_or_with_a_short_day_has_no_hourly_rain() {
+        let days = parse_forecast(&forecast_from(date(2026, 12, 10), 16, 70)).unwrap();
+        assert_eq!(days[0].rain_by_hour, None);
+
+        let mut root: Value =
+            serde_json::from_slice(&forecast_with_hours(date(2026, 12, 10), 16, 85)).unwrap();
+        // Drop the first hour of the first day: that day is incomplete, the next is whole.
+        root["hourly"]["time"].as_array_mut().unwrap().remove(0);
+        root["hourly"]["precipitation_probability"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let days = parse_forecast(root.to_string().as_bytes()).unwrap();
+        assert_eq!(days[0].rain_by_hour, None);
+        assert!(days[1].rain_by_hour.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_outlook_has_hourly_rain_or_the_daily_maximum_in_every_hour() {
+        let now = at(2026, 12, 10, 3, 0);
+        let clock: Clock = Arc::new(move || now);
+        let hourly = CachedWeather::new(
+            Arc::new(FixedWeatherSource::new(Ok(forecast_with_hours(
+                date(2026, 12, 10),
+                16,
+                85,
+            )))),
+            clock.clone(),
+        );
+        let days = hourly.outlook().await;
+        assert_eq!(days.len(), DAYS);
+        assert_eq!((days[0].days_ahead, days[0].date), (0, date(2026, 12, 10)));
+        assert_eq!(days[3].days_ahead, 3);
+        assert_eq!((days[0].rain_by_hour[14], days[0].rain_by_hour[9]), (85, 5));
+
+        let daily = CachedWeather::new(
+            Arc::new(FixedWeatherSource::new(Ok(forecast_from(
+                date(2026, 12, 10),
+                16,
+                70,
+            )))),
+            clock.clone(),
+        );
+        assert_eq!(daily.outlook().await[0].rain_by_hour, [70; 24]);
+
+        let down = CachedWeather::new(
+            Arc::new(FixedWeatherSource::new(Err(SourceError("down".into())))),
+            clock,
+        );
+        assert!(down.outlook().await.is_empty());
     }
 }
