@@ -2,12 +2,7 @@
 //! (injected with `AppState::with_notebook`, so tests reach no network). Place existence is
 //! not the store's business: the handler checks it against `AppState::places` first.
 
-use std::{
-    collections::HashMap,
-    future::Future,
-    pin::Pin,
-    sync::Mutex,
-};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Mutex};
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use uuid::Uuid;
@@ -243,4 +238,3 @@ impl NotebookStore for InMemoryNotebookStore {
         })
     }
 }
-

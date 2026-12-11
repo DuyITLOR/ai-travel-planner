@@ -28,7 +28,11 @@ export async function PlaceReviews({ placeId }: { placeId: string }) {
         <div className={styles.reviews}>
           <div className={styles.summary}>
             <span className={styles.average}>{averageLabel(data.average)}</span>
-            <span role="img" className={styles.stars} aria-label={`${averageLabel(data.average)} trên 5 sao`}>
+            <span
+              role="img"
+              className={styles.stars}
+              aria-label={`${averageLabel(data.average)} trên 5 sao`}
+            >
               {starText(data.average)}
             </span>
             <span className={appStyles.small}>({data.count} review)</span>
@@ -45,7 +49,11 @@ export async function PlaceReviews({ placeId }: { placeId: string }) {
                   <div className={styles.reviewBody}>
                     <span className={styles.reviewAuthor}>{r.author.displayName}</span>
                     <span className={styles.reviewMeta}>
-                      <span role="img" className={styles.stars} aria-label={`${r.rating} trên 5 sao`}>
+                      <span
+                        role="img"
+                        className={styles.stars}
+                        aria-label={`${r.rating} trên 5 sao`}
+                      >
                         {starText(r.rating)}
                       </span>
                       · {dateLabel(r.updatedAt)}
