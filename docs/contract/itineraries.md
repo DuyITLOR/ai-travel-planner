@@ -9,8 +9,11 @@ Server chỉ lưu **id địa điểm, giờ, id món và số lượng**. Tên,
 server tính lại từ dữ liệu địa điểm bằng đúng bộ luật của `docs/contract/agent.md` mục 4.5; client không gửi số
 tiền nào. **Lịch còn vi phạm thì không được lưu** (`422 plan-rejected`).
 
-Lịch là **riêng tư**: mỗi người chỉ đọc và ghi lịch của chính mình. api chạy mọi truy vấn dưới quyền của người
-gọi, nên RLS trong `supabase/migrations/*_create_itineraries.sql` vẫn là lớp chặn cuối.
+Lịch là **riêng tư**: mỗi người chỉ đọc và ghi lịch của chính mình, trừ khi **lưu vào một nhóm**
+(`tripId`, nhóm của `docs/contract/trips.md`): khi đó mọi thành viên của nhóm đọc được lịch, còn sửa và xoá
+vẫn chỉ người đã lưu. Lịch chỉ tới được nhóm qua bước lưu này, tức là sau khi qua bộ luật với mức tiền của
+nhóm (mục 3.2 "Lưu vào nhóm"). api chạy mọi truy vấn dưới quyền của người gọi, nên RLS trong
+`supabase/migrations/*_create_itineraries.sql` và `*_itineraries_in_trips.sql` vẫn là lớp chặn cuối.
 Test: `apps/api/tests/itineraries_contract.rs` đọc bảng lỗi ở mục 2 của file này.
 
 ## 1. Quy ước
@@ -36,6 +39,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `validation`             | 400    | Invalid request                | body sai luật ở mục 3.2                                                                        | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
 | `unauthenticated`        | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer` |                                                                                                |
 | `itinerary-not-found`    | 404    | Itinerary not found            | không có lịch với `id` này, `id` sai dạng, hoặc lịch là của người khác (cùng một body)         |                                                                                                |
+| `trip-not-found`         | 404    | Trip not found                 | `tripId` (mục 3.2) hay `{tripId}` (4.7) không phải một nhóm mà người gọi là thành viên, hoặc sai dạng (cùng một body) |                                                                                                |
 | `profile-not-found`      | 404    | Profile not found              | chỉ `POST /itineraries`: tài khoản chưa có hồ sơ người dùng (dòng `profiles`) để gắn lịch      |                                                                                                |
 | `method-not-allowed`     | 405    | Method not allowed             | method không có ở mục 4 cho đường dẫn đó. Kèm header `Allow`                                   |                                                                                                |
 | `body-too-large`         | 413    | Request body too large         | body lớn hơn 16 KiB                                                                            |                                                                                                |
@@ -54,6 +58,8 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
   "title": "Thứ Bảy ăn vặt Quận 1",
   "source": "manual",
   "conversationId": null,
+  "tripId": null,
+  "mine": true,
   "origin": "227 Nguyễn Văn Cừ, Quận 5",
   "request": {
     "day": "2026-12-12",
@@ -136,14 +142,16 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `title`          | tên lịch, 1 tới 80 ký tự                                                                                                                                |
 | `source`         | `agent` hoặc `manual`: lịch đến từ đâu. Tập mở: bản sau có thể thêm mã                                                                                  |
 | `conversationId` | cuộc chat của Agent đã dựng lịch này (`docs/contract/agent.md` 4.7), hoặc `null`                                                                        |
+| `tripId`         | nhóm mà lịch được lưu vào (mục 3.2 "Lưu vào nhóm"), hoặc `null`                                                                                        |
+| `mine`           | `true` khi người gọi là người đã lưu lịch: chỉ người đó sửa (4.5) và xoá (4.6) được                                                                     |
 | `origin`         | điểm xuất phát người dùng gõ, tối đa 120 ký tự, hoặc `null`. Chỉ để hiển thị, không vào luật                                                            |
-| `request`        | TripRequest của `docs/contract/agent.md` mục 3. Lịch đã lưu chỉ giữ một mức tiền: `budgetPerPersonVnd` là mức đã gộp lúc lưu (mục 3.2), không có `groupBudgetVnd` hay `memberCapsVnd` |
+| `request`        | TripRequest của `docs/contract/agent.md` mục 3. Lịch đã lưu chỉ giữ một mức tiền: `budgetPerPersonVnd` là mức đã gộp lúc lưu (mục 3.2), không có `groupBudgetVnd` hay `memberCapsVnd`. Lịch của nhóm thì khác: `people`, `groupBudgetVnd` và `memberCapsVnd` là của nhóm **lúc đọc** |
 | `dayCount`       | số ngày của chuyến, 1 tới 7. Ngày thứ `i` (từ 0) là `request.day` cộng `i` ngày                                                                        |
 | `days`           | `dayCount` phần tử DayView (bên dưới), theo thứ tự ngày                                                                                                 |
 | `stops`          | mọi điểm dừng của mọi ngày, ngày trước rồi tới giờ. Mỗi phần tử là Stop của `docs/contract/agent.md` mục 3 (tên, giá, `travelMinutesFromPrevious` do server điền) kèm `note` |
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
 | `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3) cho **cả chuyến**: `perPersonVnd` là tổng các ngày, tính lại mỗi lần đọc                      |
-| `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi |
+| `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi, hoặc khi nhóm của lịch đổi (mục 3.2 "Lưu vào nhóm") |
 | `complete`       | `true` đúng khi `violations` rỗng                                                                                                                       |
 | `createdAt`      | lúc tạo                                                                                                                                                 |
 | `updatedAt`      | lần lưu gần nhất                                                                                                                                        |
@@ -168,6 +176,7 @@ về tiền của cả chuyến không có `day`. Lịch một ngày giữ đún
   "title": "Thứ Bảy ăn vặt Quận 1",
   "source": "manual",
   "conversationId": null,
+  "tripId": null,
   "origin": "227 Nguyễn Văn Cừ, Quận 5",
   "request": {
     "day": "2026-12-12",
@@ -194,6 +203,7 @@ về tiền của cả chuyến không có `day`. Lịch một ngày giữ đún
 | `title`           | bắt buộc; chuỗi, sau khi cắt khoảng trắng hai đầu còn 1 tới 80 ký tự                                                  | `/title`                                       |
 | `source`          | `agent` hoặc `manual`; thiếu hay `null` là `manual`                                                                   | `/source`                                      |
 | `conversationId`  | thiếu, `null`, hoặc UUID 36 ký tự. Không phải một cuộc chat của người gọi thì được lưu là `null`                      | `/conversationId`                              |
+| `tripId`          | thiếu, `null`, hoặc UUID 36 ký tự: lưu lịch vào nhóm này (xem "Lưu vào nhóm" bên dưới)                                | `/tripId`                                      |
 | `origin`          | thiếu, `null`, hoặc chuỗi tối đa 120 ký tự; chuỗi rỗng sau khi cắt khoảng trắng là `null`                             | `/origin`                                      |
 | `request`         | bắt buộc; TripRequest với đúng luật của `docs/contract/agent.md` mục 3                                                | `/request/<trường>`                            |
 | `days`            | thiếu, `null`, hoặc mảng 1 tới 7 phần tử `{ "stops": [...] }`; mỗi `stops` theo đúng luật của `stops` bên dưới. Có `days` thì `stops` bị bỏ qua | `/days`, `/days/<d>/stops/<i>/...`               |
@@ -218,6 +228,18 @@ phải `validation`.
 `memberCapsVnd`. Lịch qua luật thì `budgetPerPersonVnd` được lưu là số nhỏ nhất trong: `budgetPerPersonVnd`,
 các `memberCapsVnd`, và `groupBudgetVnd` chia `people` làm tròn xuống. Một lịch chung một giá cho mọi người
 nên mức gộp này giữ đúng cả ba giới hạn ở những lần đọc và sửa sau.
+
+**Lưu vào nhóm.** Có `tripId` thì người gọi phải là thành viên của nhóm đó, không thì `404 trip-not-found`
+và không có gì được lưu (bước 7 của mục 4). Server thay ba giá trị của `request` bằng của nhóm trước khi chạy
+bộ luật: `people` là số thành viên, `groupBudgetVnd` là `budgetVnd` của nhóm, `memberCapsVnd` là các cap mà
+thành viên đã đặt; `budgetPerPersonVnd` client gửi vẫn là trần của riêng lịch này. Như vậy cap thấp nhất ràng
+buộc mọi thành viên và tổng của cả nhóm không vượt `budgetVnd`. Lịch vi phạm thì `422 plan-rejected`: lịch
+không bao giờ tới nhóm mà chưa qua bộ luật.
+
+**Thay đổi nhóm là thay đổi lịch** (`docs/contract/trips.md` mục 3): mỗi lần đọc lịch của nhóm (4.4), bộ luật
+chạy lại với số thành viên, `budgetVnd` và các cap **hiện tại** của nhóm. Có người vào nhóm, tổng ngân sách hay
+một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false`; người đã lưu sửa
+lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
 khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo thì luật không chạy.
@@ -258,6 +280,7 @@ nào vẫn có mặt trong `days`, với `stops` rỗng.
   "people": 2,
   "dayCount": 1,
   "stopCount": 4,
+  "tripId": null,
   "updatedAt": "2026-12-10T05:20:11.000Z"
 }
 ```
@@ -272,7 +295,8 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`
 6. Các trường → `400 validation`
-7. Lịch tồn tại và là của người gọi → `404 itinerary-not-found`
+7. Lịch tồn tại và là của người gọi → `404 itinerary-not-found`; `tripId` là nhóm của người gọi →
+   `404 trip-not-found`
 8. Bộ luật (`docs/contract/agent.md` 4.5) → `422 plan-rejected`
 9. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
 
@@ -294,19 +318,26 @@ Gửi lại cùng body tạo thêm một lịch nữa: client chỉ gửi một 
 
 ### 4.4 `GET /itineraries/{id}` — một lịch
 
-`200`: Itinerary, với `cost` và `violations` tính lại lúc đọc.
+`200`: Itinerary, với `cost` và `violations` tính lại lúc đọc. Đọc được lịch của chính mình, và lịch đã lưu vào
+một nhóm mà người gọi là thành viên (`mine` = `false`). Mọi lịch khác: `404 itinerary-not-found`.
 
 ### 4.5 `PUT /itineraries/{id}` — thay toàn bộ một lịch
 
 Body: ItineraryInput (đủ như lúc tạo). `200`: Itinerary sau khi lưu. Lịch còn vi phạm → `422 plan-rejected`,
-bản đã lưu giữ nguyên. Gửi lại cùng body cho cùng kết quả (chỉ `updatedAt` mới hơn).
+bản đã lưu giữ nguyên. Gửi lại cùng body cho cùng kết quả (chỉ `updatedAt` mới hơn). Chỉ người đã lưu: thành
+viên khác của nhóm nhận `404 itinerary-not-found`, như người ngoài.
 
 ### 4.6 `DELETE /itineraries/{id}` — xoá một lịch
 
-`204`, không có body. Xoá rồi thì `id` đó trả `404 itinerary-not-found`.
+`204`, không có body. Xoá rồi thì `id` đó trả `404 itinerary-not-found`. Chỉ người đã lưu, như 4.5.
+
+### 4.7 `GET /trips/{tripId}/itineraries` — các lịch đã lưu vào một nhóm
+
+`200`: `{ "itineraries": ItinerarySummary[] }`, mọi lịch mà thành viên đã lưu vào nhóm, sửa gần nhất trước,
+tối đa 50. Người gọi không phải thành viên, nhóm không có, hoặc `{tripId}` sai dạng → `404 trip-not-found`.
 
 `Allow` của `405`: `/itineraries/check` → `POST`; `/itineraries` → `GET, HEAD, POST`;
-`/itineraries/{id}` → `GET, HEAD, PUT, DELETE`.
+`/itineraries/{id}` → `GET, HEAD, PUT, DELETE`; `/trips/{tripId}/itineraries` → `GET, HEAD`.
 
 ## 5. Thay đổi
 
@@ -317,3 +348,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | ----------- | -------- |
 | 10 Dec 2026 | Bản đầu. |
 | 10 Dec 2026 | Thêm chuyến nhiều ngày (1–7): `days` trong ItineraryInput, `dayCount`, `days` trong Itinerary và ItineraryCheck, `dayCount` trong ItinerarySummary, `day` của vi phạm. Mức tiền của `request` là cho cả chuyến. Lịch một ngày không đổi. |
+| 11 Dec 2026 | Lưu vào nhóm: `tripId` trong ItineraryInput, `tripId` và `mine` trong Itinerary, `tripId` trong ItinerarySummary, `GET /trips/{tripId}/itineraries` (4.7), lỗi `trip-not-found`. Bộ luật dùng mức tiền của nhóm lúc lưu và lúc đọc. |

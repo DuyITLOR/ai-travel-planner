@@ -3,7 +3,8 @@
 Một **trip** là nhóm cùng đi (F4 của brief, mục 4): một tổng ngân sách cho cả nhóm, mỗi thành viên tự đặt
 mức chi tối đa của riêng mình (cap), và người khác vào nhóm bằng link mời. Đây cũng là "trip" mà
 `docs/contract/save-plan.md` nói tới: plan thuộc một trip, validator dùng `budgetVnd` của trip và cap thấp
-nhất trong các thành viên.
+nhất trong các thành viên. Lịch được lưu vào nhóm qua `tripId` của `docs/contract/itineraries.md` (mục 3.2
+"Lưu vào nhóm"), và các thành viên đọc chúng ở `GET /trips/{tripId}/itineraries` (mục 4.7 của file đó).
 
 api chạy mọi truy vấn dưới quyền của người gọi (vai trò `authenticated` của Postgres kèm `sub` của token),
 nên RLS và quyền cột trong `supabase/migrations/*_create_trips.sql` là lớp chặn cuối: một người không đọc
