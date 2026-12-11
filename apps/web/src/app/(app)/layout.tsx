@@ -8,7 +8,7 @@ import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { NOTEBOOK_PATH, SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
@@ -77,7 +77,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <RouteIcon size={22} />
             <span className={styles.navLabel}>Lịch trình</span>
           </NavLink>
-          <NavLink href="/notebook" className={styles.navLink}>
+          <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
             <BookmarkIcon size={22} />
             <span className={styles.navLabel}>Sổ địa điểm</span>
           </NavLink>

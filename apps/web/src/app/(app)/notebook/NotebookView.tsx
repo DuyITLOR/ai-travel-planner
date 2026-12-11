@@ -10,6 +10,7 @@ import { TicketIcon } from '@/components/icons/TicketIcon';
 import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
 import { PlacesMap, type MapPoint } from '@/components/PlacesMap';
 import { ReviewDialog } from '@/components/ReviewDialog';
+import { EXPLORE_PATH } from '@/lib/auth/routes';
 import { lora } from '@/lib/fonts';
 import type { NotebookStats } from '@/lib/notebook/view';
 import { starText } from '@/lib/notebook/view';
@@ -130,7 +131,7 @@ export function NotebookView({
                 ? 'Bấm Lưu ở trang địa điểm để thêm nơi bạn muốn ghé.'
                 : 'Đến nơi đã lưu rồi bấm Check-in để ghi lại hành trình.'}
             </p>
-            <Link href="/explore" className={styles.pillButton}>
+            <Link href={EXPLORE_PATH} className={styles.pillButton}>
               <CompassIcon size={20} />
               Khám phá {stats.total} địa điểm
             </Link>

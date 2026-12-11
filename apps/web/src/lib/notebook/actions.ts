@@ -2,6 +2,7 @@
 
 import { CheckInInput, ReviewInput } from '@atp/shared';
 import { revalidatePath } from 'next/cache';
+import { NOTEBOOK_PATH } from '@/lib/auth/routes';
 import { ApiProblem, checkInApi, reviewApi, setSavedApi } from '@/lib/notebook/api';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
@@ -12,7 +13,6 @@ import { currentUser } from '@/lib/supabase/server';
 /** `signInRequired`: phiên đã hết, web hiện link đăng nhập cạnh lỗi. */
 export type ActionState = { error?: string; signInRequired?: boolean; ok?: boolean; at?: number };
 
-const NOTEBOOK = '/notebook';
 const SIGN_IN_FIRST = 'Đăng nhập để dùng sổ địa điểm.';
 const TRY_AGAIN = 'Không lưu được. Thử lại sau.';
 
@@ -48,7 +48,7 @@ function problemMessage(e: unknown): string {
 }
 
 function refresh(placeId: string) {
-  revalidatePath(NOTEBOOK);
+  revalidatePath(NOTEBOOK_PATH);
   revalidatePath(`/places/${placeId}`);
 }
 
