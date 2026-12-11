@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import Image from 'next/image';
 import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
+import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
@@ -75,6 +76,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href="/itinerary" className={styles.navLink}>
             <RouteIcon size={22} />
             <span className={styles.navLabel}>Lịch trình</span>
+          </NavLink>
+          <NavLink href="/notebook" className={styles.navLink}>
+            <BookmarkIcon size={22} />
+            <span className={styles.navLabel}>Sổ địa điểm</span>
           </NavLink>
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}
