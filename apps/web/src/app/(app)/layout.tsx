@@ -5,11 +5,12 @@ import { type ReactNode, Suspense } from 'react';
 import { DataCredits } from '@/components/DataCredits';
 import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { CalendarIcon } from '@/components/icons/CalendarIcon';
+import { FlagIcon } from '@/components/icons/FlagIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { NOTEBOOK_PATH, SIGN_IN_PATH } from '@/lib/auth/routes';
+import { NOTEBOOK_PATH, SIGN_IN_PATH, TRIPS_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
@@ -70,7 +71,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <UsersIcon size={22} />
             <span className={styles.navLabel}>Cộng đồng</span>
           </NavLink>
-          <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
+          <NavLink href="/trips/new" className={styles.navLink}>
             <CalendarIcon size={22} />
             <span className={styles.navLabel}>Lập lịch</span>
           </NavLink>
@@ -81,6 +82,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
             <BookmarkIcon size={22} />
             <span className={styles.navLabel}>Sổ địa điểm</span>
+          </NavLink>
+          <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
+            <FlagIcon size={22} />
+            <span className={styles.navLabel}>Nhóm</span>
           </NavLink>
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}

@@ -8,17 +8,21 @@ import type { ReactNode } from 'react';
 export function NavLink({
   href,
   match = [],
+  exclude = [],
   className,
   children,
 }: {
   href: string;
   /** Tiền tố khác cũng tính là "đang ở đây" (vd. /places thuộc mục Khám phá). */
   match?: string[];
+  /** Tiền tố thuộc mục khác dù nằm dưới `href` (vd. /trips/new là Lập lịch, không phải Nhóm). */
+  exclude?: string[];
   className?: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const active = [href, ...match].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const under = (p: string) => pathname === p || pathname.startsWith(`${p}/`);
+  const active = [href, ...match].some(under) && !exclude.some(under);
   return (
     <Link href={href} className={className} aria-current={active ? 'page' : undefined}>
       {children}

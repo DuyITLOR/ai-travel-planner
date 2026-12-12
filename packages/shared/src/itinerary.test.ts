@@ -77,6 +77,26 @@ describe('ItineraryCheck và ItinerarySummary', () => {
   });
 });
 
+describe('lưu vào nhóm (mục 3.2)', () => {
+  it('ví dụ của contract có tripId null, mine true', () => {
+    const parsed = Itinerary.parse(exampleAfter('### 3.1 Itinerary'));
+    expect(parsed.tripId).toBeNull();
+    expect(parsed.mine).toBe(true);
+    expect(ItinerarySummary.parse(exampleAfter('### 3.4 ItinerarySummary')).tripId).toBeNull();
+  });
+
+  it('nhận tripId là UUID, từ chối chuỗi khác và mine thiếu', () => {
+    const example = exampleAfter('### 3.1 Itinerary') as Record<string, unknown>;
+    const tripId = '70000000-0000-4000-8000-000000000001';
+    expect(Itinerary.parse({ ...example, tripId, mine: false }).tripId).toBe(tripId);
+    expect(Itinerary.safeParse({ ...example, tripId: 'nhom-1' }).success).toBe(false);
+    const withoutMine = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'mine'));
+    expect(Itinerary.safeParse(withoutMine).success).toBe(false);
+    const summary = exampleAfter('### 3.4 ItinerarySummary') as Record<string, unknown>;
+    expect(ItinerarySummary.parse({ ...summary, tripId }).tripId).toBe(tripId);
+  });
+});
+
 describe('tiền của nhóm (agent.md mục 3)', () => {
   const request = {
     day: '2026-12-12',

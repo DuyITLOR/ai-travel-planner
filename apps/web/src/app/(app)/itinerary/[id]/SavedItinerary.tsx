@@ -5,11 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { conversationHref } from '@/lib/agent/history';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { SIGN_IN_PATH, tripPath } from '@/lib/auth/routes';
 import { deleteItinerary } from '@/lib/itinerary/api';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
 import { type PlannerPlace, draftFrom } from '@/lib/itinerary/manual';
 import { weekdayName } from '@/lib/itinerary/request';
+import type { GroupOption } from '@/lib/trips/groups';
 import styles from '../itinerary.module.css';
 import { ManualBuilder } from '../ManualBuilder';
 import { CostPanel, ScheduleTimeline, vnd } from '../ScheduleTimeline';
@@ -23,9 +24,11 @@ const LIST_PATH = '/itinerary';
 export function SavedItinerary({
   initial,
   places,
+  groups,
 }: {
   initial: Itinerary;
   places: PlannerPlace[];
+  groups: GroupOption[];
 }) {
   const router = useRouter();
   const [itinerary, setItinerary] = useState(initial);
@@ -38,6 +41,7 @@ export function SavedItinerary({
   const draftKey = useRef(0);
 
   const { request } = itinerary;
+  const group = itinerary.tripId ? groups.find((g) => g.id === itinerary.tripId) : undefined;
   const multi = itinerary.days.length > 1;
   const last = itinerary.days[itinerary.days.length - 1]?.day ?? request.day;
   const subtitle = [
@@ -81,6 +85,8 @@ export function SavedItinerary({
           itineraryId={itinerary.id}
           source={itinerary.source === 'agent' ? 'agent' : 'manual'}
           conversationId={itinerary.conversationId}
+          groups={groups}
+          tripId={itinerary.tripId}
           initial={{
             title: itinerary.title,
             origin: itinerary.origin,
@@ -152,48 +158,67 @@ export function SavedItinerary({
 
             <aside className={styles.aside}>
               <CostPanel cost={itinerary.cost} dayCount={itinerary.days.length} />
+              {itinerary.tripId && (
+                <p className={styles.agentLine}>
+                  Đã lưu vào{' '}
+                  <Link href={tripPath(itinerary.tripId)}>
+                    {group ? `nhóm “${group.name}”` : 'một nhóm'}
+                  </Link>
+                  : chi phí và luật tính với số người, tổng ngân sách và cap thấp nhất hiện tại của
+                  nhóm.
+                </p>
+              )}
               <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.submit}
-                  onClick={() => {
-                    setJustSaved(false);
-                    setFailure(null);
-                    setEditing(true);
-                  }}
-                >
-                  Chỉnh sửa
-                </button>
-                {confirming ? (
-                  <div className={styles.actionRow}>
+                {itinerary.mine ? (
+                  <>
                     <button
                       type="button"
-                      className={`${styles.secondary} ${styles.danger}`}
-                      disabled={deleting}
-                      onClick={() => void remove()}
+                      className={styles.submit}
+                      onClick={() => {
+                        setJustSaved(false);
+                        setFailure(null);
+                        setEditing(true);
+                      }}
                     >
-                      {deleting ? 'Đang xoá…' : 'Xoá hẳn'}
+                      Chỉnh sửa
                     </button>
-                    <button
-                      type="button"
-                      className={styles.secondary}
-                      disabled={deleting}
-                      onClick={() => setConfirming(false)}
-                    >
-                      Giữ lại
-                    </button>
-                  </div>
+                    {confirming ? (
+                      <div className={styles.actionRow}>
+                        <button
+                          type="button"
+                          className={`${styles.secondary} ${styles.danger}`}
+                          disabled={deleting}
+                          onClick={() => void remove()}
+                        >
+                          {deleting ? 'Đang xoá…' : 'Xoá hẳn'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondary}
+                          disabled={deleting}
+                          onClick={() => setConfirming(false)}
+                        >
+                          Giữ lại
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.secondary}
+                        onClick={() => setConfirming(true)}
+                      >
+                        Xoá lịch
+                      </button>
+                    )}
+                    {confirming && (
+                      <p className={styles.footNote}>Xoá rồi không khôi phục được lịch này.</p>
+                    )}
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    className={styles.secondary}
-                    onClick={() => setConfirming(true)}
-                  >
-                    Xoá lịch
-                  </button>
-                )}
-                {confirming && (
-                  <p className={styles.footNote}>Xoá rồi không khôi phục được lịch này.</p>
+                  <p className={styles.footNote}>
+                    Lịch của một thành viên khác trong nhóm: bạn xem được, chỉ người lưu sửa hay
+                    xoá.
+                  </p>
                 )}
                 <p className={styles.footNote}>
                   <Link href={LIST_PATH}>Tất cả lịch trình</Link>

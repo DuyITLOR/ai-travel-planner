@@ -9,4 +9,5 @@ export * from './notebook';
 export * from './plan';
 export * from './posts';
 export * from './travelProfile';
+export * from './trips';
 export * from './weather';
