@@ -1,17 +1,19 @@
 'use client';
 
 import { POST_BODY_MAX } from '@atp/shared';
-import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
+import { useActionState, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import {
   checkPostImage,
   newImagePath,
   POST_IMAGE_BUCKET,
   POST_IMAGES_MAX,
 } from '@/lib/posts/image';
+import { insertEmoji } from '@/lib/posts/emoji';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import appStyles from '../app.module.css';
 import { createPost, type ActionState } from './actions';
 import styles from './community.module.css';
+import { EmojiPicker } from './EmojiPicker';
 import { PlacePicker, type PlaceOption } from './PlacePicker';
 import { SubmitText } from './PostControls';
 
@@ -89,6 +91,33 @@ export function Composer({
     ]);
   }
 
+  // Con trỏ cần đặt lại sau khi chèn emoji (chữ đổi thì trình duyệt đưa con trỏ về cuối).
+  const caretAfterRender = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    const at = caretAfterRender.current;
+    caretAfterRender.current = null;
+    if (!el || at === null) return;
+    el.setSelectionRange(at, at);
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+
+  /** Chèn emoji tại con trỏ (textarea giữ vị trí con trỏ cả khi focus đang ở bảng emoji). */
+  function addEmoji(emoji: string) {
+    const el = bodyRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    const next = insertEmoji(text, start, end, emoji, POST_BODY_MAX);
+    if (!next) {
+      setLocalError(`Bài đăng tối đa ${POST_BODY_MAX} ký tự.`);
+      return;
+    }
+    setLocalError(null);
+    caretAfterRender.current = next.caret;
+    setText(next.text);
+  }
+
   function removeImage(index: number) {
     setLocalError(null);
     setImages((prev) => prev.filter((_, i) => i !== index));
@@ -141,7 +170,7 @@ export function Composer({
 
   return (
     <form onSubmit={onSubmit} className={styles.composer} aria-busy={busy}>
-      {/* Một hàng: avatar | ô nhập | ảnh | địa điểm | Đăng. */}
+      {/* Một hàng: avatar | ô nhập | ảnh | emoji | địa điểm | Đăng. */}
       <div className={styles.composerTop}>
         {avatarSrc ? (
           // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
@@ -203,6 +232,7 @@ export function Composer({
             disabled={busy || images.length >= POST_IMAGES_MAX}
           />
         </label>
+        <EmojiPicker onPick={addEmoji} disabled={busy} />
         <PlacePicker places={places} selected={place} onChange={setPlace} />
         <SubmitText
           label="Đăng"
