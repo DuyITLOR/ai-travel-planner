@@ -1679,7 +1679,9 @@
   color: var(--ink-muted);
 }
 
-/* ---------- Bản đồ lộ trình (RouteMap): ghim đánh số nối theo thứ tự đi, chọn ngày ---------- */
+/* ---------- Bản đồ lộ trình (RouteMap): ghim đánh số nối theo thứ tự đi, chọn ngày ----------
+   Đường bộ của GET /directions vẽ nét liền; khi chờ hay khi api lỗi, đường thẳng nét đứt. Nét
+   đổi bằng `setPaintProperty` trong RouteMap.tsx, màu lấy từ hai biến dưới đây. */
 .routeMap {
   --route-line: var(--brand);
   --route-casing: #ffffff;

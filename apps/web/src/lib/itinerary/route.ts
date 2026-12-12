@@ -1,5 +1,6 @@
-// Bản đồ lộ trình của một lịch: các điểm theo thứ tự đi, nối bằng đường thẳng (api không trả hình
-// dạng đường đi; thời gian xe máy giữa hai điểm đã hiện trên dòng lịch).
+// Bản đồ lộ trình của một lịch: các điểm theo thứ tự đi, nối bằng đường bộ lấy từ
+// `GET /directions` (docs/contract/directions.md), hay bằng đường thẳng khi chưa có hoặc không lấy
+// được. Thời gian xe máy giữa hai điểm đã hiện trên dòng lịch.
 
 /** Một điểm dừng trên bản đồ, `order` đếm từ 1 theo thứ tự trong ngày. */
 export type RoutePoint = {
@@ -45,6 +46,18 @@ export function routeDays(days: { day: string; stops: Stop[] }[], places: Coords
     });
     return { day, points, missing };
   });
+}
+
+/**
+ * Dãy id để hỏi đường đi: id của các điểm vẽ được, theo thứ tự, gộp các id trùng liền nhau. Bỏ một
+ * điểm thiếu toạ độ có thể làm A, X, A thành A, A, mà contract không nhận hai id liền nhau trùng.
+ */
+export function routePlaceIds(points: Pick<RoutePoint, 'placeId'>[]): string[] {
+  const ids: string[] = [];
+  for (const { placeId } of points) {
+    if (ids.at(-1) !== placeId) ids.push(placeId);
+  }
+  return ids;
 }
 
 function validCoords(lat: number, lon: number): boolean {

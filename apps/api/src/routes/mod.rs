@@ -1,4 +1,5 @@
 mod agent;
+mod directions;
 mod health;
 mod itineraries;
 mod notebook;
@@ -132,5 +133,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/weather",
             get(weather::weather).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Đường đi giữa các điểm: docs/contract/directions.md.
+        .route(
+            "/directions",
+            get(directions::directions).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
 }

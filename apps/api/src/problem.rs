@@ -4,7 +4,8 @@
 //! `docs/contract/travel-profile.md` and `ProblemType::WEATHER` the table of
 //! `docs/contract/weather.md` and `ProblemType::ITINERARIES` the table of
 //! `docs/contract/itineraries.md` and `ProblemType::NOTEBOOK` the table of
-//! `docs/contract/notebook.md`; the contract tests (`tests/*_contract.rs`) fail if code
+//! `docs/contract/notebook.md` and `ProblemType::DIRECTIONS` the table of
+//! `docs/contract/directions.md`; the contract tests (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
 use axum::{
@@ -46,6 +47,7 @@ pub enum ProblemType {
     ItineraryNotFound,
     PlaceNotFound,
     CheckinRequired,
+    DirectionsUnavailable,
 }
 
 impl ProblemType {
@@ -149,6 +151,17 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/directions.md`.
+    pub const DIRECTIONS: [ProblemType; 7] = [
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::PlaceNotFound,
+        Self::MethodNotAllowed,
+        Self::Internal,
+        Self::DatabaseUnavailable,
+        Self::DirectionsUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -178,6 +191,7 @@ impl ProblemType {
             Self::ItineraryNotFound => "itinerary-not-found",
             Self::PlaceNotFound => "place-not-found",
             Self::CheckinRequired => "checkin-required",
+            Self::DirectionsUnavailable => "directions-unavailable",
         }
     }
 
@@ -205,9 +219,10 @@ impl ProblemType {
             Self::PlanRejected | Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AgentFailed => StatusCode::BAD_GATEWAY,
-            Self::DatabaseUnavailable | Self::AgentUnavailable | Self::WeatherUnavailable => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::DatabaseUnavailable
+            | Self::AgentUnavailable
+            | Self::WeatherUnavailable
+            | Self::DirectionsUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -240,6 +255,7 @@ impl ProblemType {
             Self::ItineraryNotFound => "Itinerary not found",
             Self::PlaceNotFound => "Place not found",
             Self::CheckinRequired => "Check-in required",
+            Self::DirectionsUnavailable => "Directions unavailable",
         }
     }
 
