@@ -57,6 +57,8 @@
   --chat-col: 768px;
   --sidebar-w: 272px;
   --sidebar-w-collapsed: 80px;
+  /* Cột lịch sử của trang chat (trips/new/chat.module.css). */
+  --chat-history-w: 260px;
   --gutter: 32px;
 
   color-scheme: light;
@@ -296,6 +298,14 @@
   display: flex;
   justify-content: flex-end;
   padding: 16px var(--gutter) 0;
+}
+
+/* Trang chat có cột lịch sử (máy tính): cột đứng sát thanh bên và cao hết màn hình, nên thanh trên
+   và dòng ghi nguồn cũng dịch sang phải theo nó. */
+@media (min-width: 901px) {
+  .content:has([data-chat-history]) {
+    padding-left: var(--chat-history-w);
+  }
 }
 
 /* Trang có banner (Khám phá): thẻ tài khoản nổi ở góc phải trên banner như mockup. */

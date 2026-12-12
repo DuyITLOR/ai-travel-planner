@@ -4,12 +4,11 @@ import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
 import { DataCredits } from '@/components/DataCredits';
 import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
-import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { NOTEBOOK_PATH, SIGN_IN_PATH } from '@/lib/auth/routes';
+import { ITINERARY_PATH, NOTEBOOK_PATH, SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
@@ -70,11 +69,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <UsersIcon size={22} />
             <span className={styles.navLabel}>Cộng đồng</span>
           </NavLink>
-          <NavLink href="/trips/new" match={['/trips']} className={styles.navLink}>
-            <CalendarIcon size={22} />
-            <span className={styles.navLabel}>Lập lịch</span>
-          </NavLink>
-          <NavLink href="/itinerary" className={styles.navLink}>
+          {/* Chat với Agent (/trips/new) là phần phụ của Lịch trình, mở từ trang Lịch trình. */}
+          <NavLink href={ITINERARY_PATH} match={['/trips']} className={styles.navLink}>
             <RouteIcon size={22} />
             <span className={styles.navLabel}>Lịch trình</span>
           </NavLink>

@@ -117,6 +117,16 @@ pub fn agent_context_tokens_from_env() -> u64 {
     }
 }
 
+/// `OSRM_URL`: the OSRM server behind `GET /directions` (docs/contract/directions.md). Unset
+/// or empty is the public server. Kept out of `Config` so a missing value never stops the api.
+pub fn osrm_url_from_env() -> String {
+    env::var("OSRM_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| crate::directions::source::DEFAULT_OSRM_URL.to_string())
+}
+
 /// `1` or `true` (any case); anything else, including an unset variable, is off.
 fn is_truthy(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")

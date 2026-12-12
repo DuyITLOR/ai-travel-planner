@@ -3,6 +3,7 @@
 // sửa struct trong apps/api/src và schema tương ứng ở đây cùng một PR.
 export * from './agent';
 export * from './auth';
+export * from './directions';
 export * from './health';
 export * from './itinerary';
 export * from './notebook';
