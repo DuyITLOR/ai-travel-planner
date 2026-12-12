@@ -510,7 +510,7 @@ Designed and implemented project-specific development skills following the team'
 
 Implemented: skills under `.claude/skills/` and hooks to prevent edits on `main` and automatically format modified files.
 
-Changed: updated permission settings to ensure sensitive operations require explicit approval.
+Changed: removed the deny list; reading `.env`, force-push and `reset --hard` now go through the permission prompt instead of being refused. Pushing to `main` is still refused by branch protection.
 
 ## 2026-12-01 — explore map (Duy)
 
