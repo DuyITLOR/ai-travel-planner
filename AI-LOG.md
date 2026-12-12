@@ -4,10 +4,13 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Tools
 
-| Tool                   | Used for                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                   |
-| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, these hand-in documents |
+| Tool                   | Used for                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                       |
+| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, these hand-in documents     |
+| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run |
+| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)    |
+| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                        |
 
 ## Data that leaves our system
 
@@ -448,3 +451,126 @@ Changed: the first count of "tests in the same commit" was a guess; replaced by 
 `git log` (62 of 115).
 Rejected: claiming full marks for criterion 2; the app's agent and the CLI differ (see the report).
 By hand: the claimed scores, which the team checks before the tag.
+
+## A note on the next entries
+
+Duy's and Đạt's machines failed before they could send their own notes. Dâng wrote the entries
+below on 2026-12-12 with Claude Code, from their commits (`git log pa2..main --author=...`) and
+the commit messages. They state what the history shows. "Asked for" is the task each one worked
+on, not a quoted prompt. Đạt's commits carry a Claude Code co-author line (21 of 66); Duy's
+commits name no tool except ChatGPT for two illustrations.
+
+## 2026-12-04 — the planning agent (Đạt)
+
+Tool: Claude Code.
+Asked for: an agent behind `/agent/suggest` and `/agent/schedule` that works through tools, with
+the brief's limits.
+Kept: contract first (`docs/contract/agent.md`, a31beee), then two tool-calling loops over the
+OpenAI-compatible gateway, with 12 tool calls, 90 s and 2 repair rounds. The model never sets a
+name or a price; the server checks the result against the rules. Tests came in their own commits
+right after each part (fa1b7a6, 2eea851, dd17eb7, 8a88770).
+Changed: the same day, a planning step before the tool loop, questions with options answered in
+one form, the context size in each reply, and plain text instead of markdown in answers.
+By hand: trying the chat on `/trips/new` against the gateway.
+
+## 2026-12-07 — the agent's reply arrives later (Đạt)
+
+Tool: Claude Code.
+Asked for: stop `/agent/suggest` from holding the connection until the agent finishes.
+Changed: the request used to wait up to 90 s and often ended in `502` on the slow gateway. Now
+the message is saved first, the answer is `202`, and the agent runs in the background and appends
+one message, delivered through Supabase Realtime (contract 9565152 and 4778aea, code 7c33db0).
+Changed: on the first turn of a new conversation a reply that came 3.4 s later was saved but
+never shown: the channel was not following the table yet. The web now also rereads the
+conversation every 4 s while it waits (44213de); Realtime stays the fast path.
+
+## 2026-12-10 — limits, tools and the gateway (Đạt)
+
+Tool: Claude Code.
+Asked for: the seven tools of the brief, the rain and group-budget rules, and an agent that
+survives the slow gateway.
+Kept: `get_profile`, `search_places`, `get_menu`, `get_travel_time`, `get_weather`,
+`compute_cost`, `validate_plan`; `rain-outdoor` from the hourly forecast; `over-budget` on the
+lowest member cap and `over-group-budget` on the group total (98315d8).
+Rejected: a 300 s agent deadline (ca377c0) added the same morning for the slow gateway. The
+contract went back to the brief's 90 s per run and 120 s per turn (0dd5e6d).
+Changed: Gemini's OpenAI-compatible endpoint answered `400` when a tool call came back without
+its `extra_content` (a thought signature); the agent now sends it back (0faa2e8).
+
+## 2026-12-10 — saved itineraries (Đạt)
+
+Tool: Claude Code.
+Asked for: save, read, replace and delete itineraries; the wizard and a manual builder.
+Kept: contract first (e99c1ae), then the tables with owner-only RLS, the api, and the web tab.
+Changed: itineraries grew from one day to up to seven with a trip-wide budget, again contract
+first (3ed09ac), then the database, the api, the shared schema and the web.
+
+## 2026-12-10 — the agent CLI and the eval run (Đạt)
+
+Tool: Claude Code.
+Asked for: run the class eval's requests and commit a passing run.
+Kept: the eval and its dev set added exactly as published (b8b2dd5), never edited. The CLI
+(fbe7bcc) logs the seven tools with the brief's names and arguments, lets the model order the
+candidate places once per request, places the times greedily, and runs the eval's rules as
+`validate_plan`. The run with `gemini-3.5-flash` passes: 0 violations, 75/75 tool calls, p90
+28 s (cf4aeab).
+Not done: the app's agent loop still names its tool arguments by our contract (`placeId`), not
+by the brief (`place`). The eval measures the CLI. Stated in the self-assessment.
+
+## 2026-12-09 — place data and photos (Đạt)
+
+Tool: Claude Code.
+Asked for: photos for the 150 shared places.
+Changed: 55 places already had photos listed, but `places.json` had not been rebuilt since;
+rebuilding gave 118 of 150 (d89de06). The other 32 got photos from the web (08efff7).
+
+## 2026-11-27 — harness: skills and hooks (Duy)
+
+Tool: Claude Code.
+Asked for: plan, implement and review skills with our Rust and Next conventions, and hooks.
+Kept: skills under `.claude/skills/` (3f8a60e); hooks that refuse edits on `main` and format
+every edited file (67db9e0).
+Changed: the deny list in `.claude/settings.json` was removed (83cdfbb). Reading `.env`,
+force-push, `reset --hard` and `--no-verify` now go through the permission prompt instead of
+being refused; pushing to `main` is still refused by branch protection.
+
+## 2026-12-01 — the explore map (Duy)
+
+Tool: Claude Code.
+Asked for: a real map on explore and place pages.
+Changed: MapLibre with OpenFreeMap tiles (the browser fetches tiles directly, so the web rules
+were updated first, 60da8d7). The pins went through four versions in one day: clusters, softer
+clusters, one pin per place at street zoom, then a dot with its name for every place.
+Changed: `pnpm dev` started only the web; fixed to start web and api (5483814).
+
+## 2026-12-09 — weather and the redesign (Duy)
+
+Tool: Claude Code; ChatGPT for the two illustrations.
+Asked for: a 14-day weather strip with holidays for HCMC (F6), and a calmer look.
+Kept: contract first (da1cd19), revised the same day to slice 14 days from today and bound the
+fallback (acb2155); the api caches the last good copy for an hour and drops days Open-Meteo has
+not filled instead of failing (b925331).
+Changed: the sidebar layout and forest-green palette (d38d9ec); the illustrations were made with
+ChatGPT for this app.
+
+## 2026-12-10 — deploy and CD (Duy)
+
+Tool: Claude Code.
+Asked for: deploy to a shared VPS and deploy on every green `main`.
+Kept: Docker images and a compose project with memory limits behind the VPS's Caddy (0e21e5e);
+CI and CD on a self-hosted runner capped at 1.8 GB and 1.5 CPU; forks stay on GitHub-hosted
+runners (94330bd); each CD run recorded as a production deployment (377f831).
+Changed: after Google login the callback sent users to `0.0.0.0:3000`; URLs are now built on the
+host the browser used (e7f0271, a61b328, 22add15).
+By hand: the VPS facts stay in a local file kept out of git, since the repo is public.
+
+## 2026-12-11 — the place notebook (Duy)
+
+Tool: Claude Code.
+Asked for: save places, check in, and review (F3).
+Kept: contract first (934a818), then the tables, the api, the shared schemas and the web.
+Changed: the tests came after the code, in their own commits (4a611d4, 69250e4), not before it.
+Changed: a review the same day found the tables granted more columns than the api writes
+(df12943), and that notes and reviews accepted control characters (contract baea6f1, then
+e02e5b1 and f1419a0). Accessibility fixes followed: errors shown next to the button, the star
+picker as a native radio group, buttons that name their place.
