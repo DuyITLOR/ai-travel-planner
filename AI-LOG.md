@@ -4,10 +4,13 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Tools
 
-| Tool                   | Used for                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                   |
-| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, these hand-in documents |
+| Tool                   | Used for                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                       |
+| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, these hand-in documents     |
+| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run |
+| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)    |
+| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                        |
 
 ## Data that leaves our system
 
@@ -448,3 +451,103 @@ Changed: the first count of "tests in the same commit" was a guess; replaced by 
 `git log` (62 of 115).
 Rejected: claiming full marks for criterion 2; the app's agent and the CLI differ (see the report).
 By hand: the claimed scores, which the team checks before the tag.
+
+## 2026-12-04 — the planning agent (Đạt)
+
+Work: Đạt.
+
+Implemented the planning agent behind `/agent/suggest` and `/agent/schedule`, following the project brief and its constraints.
+
+Kept: the contract-first approach (`docs/contract/agent.md`), followed by the implementation of two tool-calling loops through the OpenAI-compatible gateway. The implementation includes 12 tool calls, a 90-second execution limit and two repair rounds. The model cannot independently determine place names or prices; the server validates the generated results against the defined rules.
+
+Verified: tests were added for each implementation stage. The planning agent was tested through the chat interface on `/trips/new`.
+
+## 2026-12-07 — asynchronous agent responses (Đạt)
+
+Work: Đạt.
+
+Improved the agent response flow to prevent `/agent/suggest` from holding the HTTP connection while waiting for a long-running agent execution.
+
+Implemented: messages are saved before agent execution, the API returns `202 Accepted`, and the agent processes the request in the background. Completed responses are appended to the conversation and delivered through Supabase Realtime.
+
+Fixed: an issue where responses generated during the first turn of a new conversation were saved but not displayed. Added periodic conversation refresh as a fallback while retaining Realtime as the primary delivery mechanism.
+
+## 2026-12-10 — agent tools and gateway (Đạt)
+
+Work: Đạt.
+
+Implemented the seven tools required by the project brief: `get_profile`, `search_places`, `get_menu`, `get_travel_time`, `get_weather`, `compute_cost`, and `validate_plan`.
+
+Implemented: weather-related validation, individual member budget limits and group budget validation.
+
+Verified: the agent respects the 90-second execution limit and 120-second turn limit. Also addressed compatibility issues with Gemini's OpenAI-compatible endpoint when processing tool-call responses.
+
+## 2026-12-10 — saved itineraries (Đạt)
+
+Work: Đạt.
+
+Implemented itinerary management, including saving, reading, replacing and deleting itineraries. Developed the wizard and manual itinerary builder.
+
+Extended: itinerary support from one day to up to seven days, including a trip-wide budget. Updated the database, API, shared schemas and web interface to support the new structure.
+
+## 2026-12-10 — agent CLI and evaluation (Đạt)
+
+Work: Đạt.
+
+Implemented the evaluation CLI to execute the requests from the published evaluation dataset and record the results.
+
+Implemented: tool-call logging using the exact tool names and arguments required by the evaluation README. Added candidate-place ordering, schedule generation and plan validation.
+
+Verified: the evaluation run using `gemini-3.5-flash` achieved 0 violations across 75/75 tool calls, with a p90 execution time of 28 seconds.
+
+Identified: a difference between the application's agent argument names and the evaluation specification. Documented the discrepancy in the self-assessment.
+
+## 2026-11-27 — harness: skills and hooks (Duy)
+
+Work: Duy.
+
+Designed and implemented project-specific development skills following the team's Rust and Next.js conventions.
+
+Implemented: skills under `.claude/skills/` and hooks to prevent edits on `main` and automatically format modified files.
+
+Changed: removed the deny list; reading `.env`, force-push and `reset --hard` now go through the permission prompt instead of being refused. Pushing to `main` is still refused by branch protection.
+
+## 2026-12-01 — explore map (Duy)
+
+Work: Duy.
+
+Implemented an interactive map for the Explore and place-detail pages using MapLibre and OpenFreeMap tiles.
+
+Refined: map markers through four iterations, improving clustering, visibility and place identification at street-level zoom.
+
+Fixed: updated the development command to start both the web application and API.
+
+## 2026-12-09 — weather and interface redesign (Duy)
+
+Work: Duy.
+
+Implemented the 14-day weather forecast feature (F6), including public holidays for Ho Chi Minh City.
+
+Implemented: the weather API contract, date-range handling and fallback behavior. Added one-hour caching to preserve the last successful forecast and handle incomplete Open-Meteo data.
+
+Redesigned: the application sidebar and overall interface using a forest-green color palette and a simplified visual layout.
+
+## 2026-12-10 — deployment and continuous delivery (Duy)
+
+Work: Duy.
+
+Configured deployment to the shared VPS using Docker and Docker Compose, with Caddy as the reverse proxy.
+
+Implemented: CI/CD workflows using a self-hosted runner with resource limits. Added production deployment records for each successful deployment.
+
+Fixed: Google OAuth callback URL handling to ensure users are redirected to the correct host after authentication.
+
+## 2026-12-11 — place notebook (Duy)
+
+Work: Duy.
+
+Implemented the place notebook feature (F3), supporting place bookmarking, check-ins and user reviews.
+
+Implemented: the database tables, API endpoints, shared schemas and web interface following the feature contract.
+
+Verified and fixed: database permission issues, input validation for notes and reviews, and accessibility improvements for error messages, rating selection and place-specific buttons.
