@@ -195,6 +195,20 @@ const dayTime = new Intl.DateTimeFormat('vi-VN', {
   hour12: false,
 });
 
+/** Opening of every message the Lịch trình form writes (`requestMessage` in lib/itinerary/request.ts). */
+const FORM_PREFIX = 'Lập lịch đi chơi TP.HCM ';
+
+/**
+ * The text of one history row. Conversations started from the Lịch trình form all open with the
+ * same words, so the cut-off rows looked identical: drop them and lead with the day instead.
+ */
+export function historyLabel(title: string): string {
+  if (!title.startsWith(FORM_PREFIX)) return title;
+  const rest = title.slice(FORM_PREFIX.length).trim();
+  if (!rest) return title;
+  return rest.charAt(0).toLocaleUpperCase('vi-VN') + rest.slice(1);
+}
+
 /** `updatedAt` (UTC) as a short Ho Chi Minh City date and time, e.g. `09:14 05/12`. */
 export function formatUpdatedAt(iso: string): string {
   const date = new Date(iso);

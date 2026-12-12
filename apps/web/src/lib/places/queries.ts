@@ -14,13 +14,13 @@ export async function listPlaces(): Promise<PlaceSummary[]> {
   return data as unknown as PlaceSummary[];
 }
 
-/** Mọi địa điểm kèm thực đơn, cho màn xếp lịch thủ công (tab Lịch trình). */
+/** Mọi địa điểm kèm thực đơn và toạ độ, cho màn xếp lịch thủ công và bản đồ lộ trình. */
 export async function listPlannerPlaces(): Promise<PlannerPlace[]> {
   const supabase = await supabaseServer();
   const { data, error } = await supabase
     .from('places')
     .select(
-      'id, name, category, district, typical_duration_min, menu_items(item_id, name, kind, price_vnd)',
+      'id, name, category, district, typical_duration_min, lat, lon, menu_items(item_id, name, kind, price_vnd)',
     )
     .order('name')
     .order('item_id', { referencedTable: 'menu_items' });

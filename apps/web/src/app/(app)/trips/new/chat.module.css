@@ -46,6 +46,53 @@
   cursor: pointer;
 }
 
+/* Hàng đầu khung chat trên điện thoại: lối về form Lịch trình bên trái, "Cuộc mới" bên phải. */
+.threadBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.threadBar .newChat {
+  margin-left: auto;
+}
+
+/* Hai lớp để thắng màu liên kết chung `.shell a` của app.module.css. */
+.threadBar .backToForm,
+.history .backToForm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.history .backToForm {
+  flex: none;
+  margin-bottom: 4px;
+}
+
+.threadBar .backToForm:hover,
+.history .backToForm:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.backToForm:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
 /* ---------- Tin nhắn ---------- */
 .log {
   display: flex;
@@ -1448,7 +1495,7 @@ button.option:active:not(:disabled) {
    padding; nút "Cuộc mới" của khung chat nhường cho nút ở đầu cột.
    Điện thoại: không có cột, danh sách nằm trên màn hình trống (bấm "Cuộc mới" để về đó). */
 .withHistory {
-  --history-w: 260px;
+  --history-w: var(--chat-history-w);
 }
 
 .history {
@@ -1473,6 +1520,11 @@ button.option:active:not(:disabled) {
     display: none;
   }
 
+  /* Cột lịch sử đã có lối về form và nút cuộc trò chuyện mới. */
+  .withHistory .threadBar {
+    display: none;
+  }
+
   .history {
     position: absolute;
     inset: 0 auto 0 0;
@@ -1489,6 +1541,28 @@ button.option:active:not(:disabled) {
 
   .historyInline {
     display: none;
+  }
+}
+
+/* Máy tính có thanh bên dọc: cột lịch sử cao hết màn hình, đứng ngay cạnh thanh bên (rộng hay thu
+   gọn), thay vì một hộp lơ lửng giữa thanh trên và dòng ghi nguồn. `.content` chừa chỗ cho nó
+   (app.module.css), nên khung chat không cần padding nữa. */
+@media (min-width: 901px) {
+  .withHistory {
+    padding-left: 0;
+  }
+
+  .history {
+    position: fixed;
+    inset: 0 auto 0 var(--sidebar-w);
+    z-index: 1;
+    padding-top: 28px;
+    border-right: 1px solid var(--line-soft);
+    transition: left 220ms var(--ease-out);
+  }
+
+  [data-sidebar='collapsed'] .history {
+    left: var(--sidebar-w-collapsed);
   }
 }
 

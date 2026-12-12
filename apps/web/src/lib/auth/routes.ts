@@ -6,13 +6,15 @@ export const DEFAULT_AFTER_SIGN_IN = '/';
 export const TRAVEL_PROFILE_PATH = '/profile/travel';
 /** Sổ địa điểm (F3), cần đăng nhập. */
 export const NOTEBOOK_PATH = '/notebook';
+/** Lịch trình: form tạo lịch (chat với Agent ở `CHAT_PATH` là lối phụ của nó), cần đăng nhập. */
+export const ITINERARY_PATH = '/itinerary';
 /** Khám phá địa điểm, khách xem được. */
 export const EXPLORE_PATH = '/explore';
 
 /** Route cần đăng nhập. Thêm tiền tố khi làm trang mới (lịch trình, nhóm, sổ địa điểm...). */
 export const PROTECTED_PREFIXES = [
   '/trips',
-  '/itinerary',
+  ITINERARY_PATH,
   '/groups',
   NOTEBOOK_PATH,
   '/profile',

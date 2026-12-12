@@ -11,7 +11,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { schedule, suggest } from '@/lib/agent/api';
-import { type Choices, type Chosen, conversationHref } from '@/lib/agent/history';
+import { SparkleIcon } from '@/components/icons/SparkleIcon';
+import { CHAT_PATH, type Choices, type Chosen, conversationHref } from '@/lib/agent/history';
 import { awaitReply } from '@/lib/agent/reply';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { createItinerary, itineraryHref } from '@/lib/itinerary/api';
@@ -27,6 +28,7 @@ import {
   weekdayName,
 } from '@/lib/itinerary/request';
 import { type Resume, loadResume, sameRequest, saveResume } from '@/lib/itinerary/resume';
+import { routeDays } from '@/lib/itinerary/route';
 import { interestLabel } from '@/lib/profile/labels';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
@@ -36,6 +38,7 @@ import { type FormValues, type RainDay, ItineraryForm, peopleOf } from './Itiner
 import styles from './itinerary.module.css';
 import { type BuilderInitial, ManualBuilder } from './ManualBuilder';
 import { RideScene } from './RideScene';
+import { RouteMap } from './RouteMap';
 import { SavedList } from './SavedList';
 import { StepBar } from './StepBar';
 
@@ -410,6 +413,13 @@ export function ItineraryWizard({
           {TITLE[stage.name]}
         </h1>
         {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
+        {/* Chat tự do với Agent là lối phụ của Lịch trình (không còn mục riêng trên thanh bên). */}
+        {stage.name === 'form' && (
+          <Link href={CHAT_PATH} className={styles.chatLink}>
+            <SparkleIcon size={16} />
+            Hỏi Agent bằng chat
+          </Link>
+        )}
       </div>
       {/* Màn xếp tay bỏ qua các bước của Agent nên không hiện thanh sáu bước. */}
       {!manual && <StepBar current={STEP[stage.name]} />}
@@ -424,9 +434,7 @@ export function ItineraryWizard({
         <div role="status" className={styles.asked}>
           <strong>Agent cần hỏi thêm</strong>
           <span>{asked.text}</span>
-          <Link href={conversationHref(asked.conversationId)}>
-            Trả lời tiếp trong trang Lập lịch
-          </Link>
+          <Link href={conversationHref(asked.conversationId)}>Trả lời tiếp trong khung chat</Link>
         </div>
       )}
 
@@ -579,6 +587,19 @@ export function ItineraryWizard({
               : multi
                 ? `Lưu cả chuyến ${dayCount} ngày`
                 : 'Lưu lịch'
+          }
+          route={
+            <RouteMap
+              // Các ngày đã chốt rồi ngày đang xem lại; mở sẵn ngày đang xem.
+              days={routeDays(
+                [
+                  ...(trip?.done ?? []).map((d) => ({ day: d.request.day, stops: d.plan.stops })),
+                  { day: stage.offer.request.day, stops: stage.plan.stops },
+                ],
+                places,
+              )}
+              initialDay={(trip?.done ?? []).length}
+            />
           }
           progress={
             multi ? (
