@@ -35,6 +35,10 @@ From the repo root after `pnpm install --frozen-lockfile`; each covers TS and Ru
 - Save or share a plan the validator rejected, or replay a stored idempotent response before checking membership.
 - Return 500 for bad client input; return the problem `type` the contract names.
 - Make a check unable to fail: no `--passWithNoTests`, `|| true` or `continue-on-error` in a check.
+- Let the model add up money or state a price: names, prices and every amount come from the data through code (`parse_draft` reads ids, times and quantities only).
+- Let a tool take a user or member id from the model's arguments: it comes from the session (`AuthUser`) and the trip.
+- Save or share a plan that reached a limit (12 tool calls, 90 s, 2 repair rounds) without the red warning (`limitReached`).
+- Write `toolCalls` or `seconds` into a plan that differ from its tool log.
 
 ## Permissions
 
