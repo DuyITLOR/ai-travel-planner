@@ -12,18 +12,41 @@ Submitted tag: `pa3`
 | Agent CLI eval, dev set  | [`runs/dev/`](runs/dev/): `plans.jsonl`, `tool-log.jsonl`, `eval-report.txt` (ends in `PASS`), `eval-summary.json`       |
 | Pull requests            | `git log --first-parent main`: every change reached `main` as a merge commit of a PR with the four required checks green |
 | CI run for the tag `pa3` | https://github.com/DuyITLOR/ai-travel-planner/actions/workflows/ci.yml?query=branch%3Apa3                                |
+| Video, under 5 minutes   | VIDEO_LINK                                                                                                               |
+| Test accounts            | [below](#test-accounts): four members of one group, password `123456`                                                    |
+
+## Test accounts
+
+Four accounts in one group on the deployment, made only for grading: no real data, small caps.
+Sign in at https://ai-travel-planner.duyitlor.dev/sign-in with the email and the password `123456`.
+
+| Email                     | Role in the group "Ngao du bốn phương" | Cap (VND) |
+| ------------------------- | -------------------------------------- | --------- |
+| `pa3.member1@example.com` | owner                                  | 300,000   |
+| `pa3.member2@example.com` | member                                 | 250,000   |
+| `pa3.member3@example.com` | member                                 | 200,000   |
+| `pa3.member4@example.com` | member                                 | 150,000   |
+
+The group's total is 1,000,000 VND, so the lowest cap (150,000) binds every member. To see criteria 1,
+3 and 4 end to end: sign in as `pa3.member1`, open `/itinerary`, choose "Cả nhóm" and the group, let the
+agent score, keep or drop places (confirmation 1), then review and press Save (confirmation 2). The other
+three accounts then see the plan under `/trips`. A plan whose cost per person is over 150,000 VND is
+refused with `422 plan-rejected` and never reaches the group.
+
+The agent calls `gemini-3.5-flash` on Google's free tier, which allows a small number of requests per
+day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video shows a full run.
 
 ## Where each criterion lives
 
-| #   | Criterion                                 | Where                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Search and groups on the deployment       | Search: `/explore` (filters, map, place pages, notebook). Groups: `/trips` ([`docs/contract/trips.md`](docs/contract/trips.md)): a total budget, a cap each member sets for themselves, 7-day invite links, at most 8 members. RLS in [`supabase/migrations/*_create_trips.sql`](supabase/migrations/) and [`*_trips_invite_set_by_database.sql`](supabase/migrations/)                                             |
-| 2   | The agent works through 7 tools           | [`apps/api/src/agent/`](apps/api/src/agent/): `get_profile`, `search_places`, `get_menu`, `get_travel_time`, `get_weather`, `compute_cost`, `validate_plan` ([`docs/contract/agent.md`](docs/contract/agent.md)). Limits in [`agent/run.rs`](apps/api/src/agent/run.rs): `MAX_TOOL_CALLS = 12`, `DEADLINE = 90 s`, `REPAIR_ROUNDS = 2`                                                                              |
-| 3   | Two confirmations before anything is kept | The six steps of `/itinerary`: the user confirms the places the agent scored (step 3 "Chọn điểm"), then reviews the checked schedule and presses Save (step 6 "Xem lại và lưu"). Nothing reaches a group without that Save: see "Saving into a group" below                                                                                                                                                         |
-| 4   | Backend validator                         | [`apps/api/src/agent/validator.rs`](apps/api/src/agent/validator.rs), run by the agent (`validate_plan`), by `POST /itineraries/check`, and again on every save and read ([`docs/contract/itineraries.md`](docs/contract/itineraries.md)): `outside-opening-hours`, `overlap`, `travel-too-long`, `rain-outdoor`, `over-budget` / `over-group-budget` (plus `outside-trip-window`, `unknown-place`, `unknown-item`) |
-| 5   | Agent CLI and the committed eval run      | [`apps/api/src/bin/agent_eval.rs`](apps/api/src/bin/agent_eval.rs) on [`eval/dev-set/`](eval/dev-set/) with the unmodified [`eval/eval.mjs`](eval/eval.mjs); result in [`runs/dev/`](runs/dev/)                                                                                                                                                                                                                     |
-| 6   | Tests first, one part per commit          | Contract commit, then code with its tests, per feature; see "History" below                                                                                                                                                                                                                                                                                                                                         |
-| 7   | AI-LOG                                    | [`AI-LOG.md`](AI-LOG.md), PA#3 entries from 2026-12-09                                                                                                                                                                                                                                                                                                                                                              |
+| #   | Criterion                                 | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Search and groups on the deployment       | Search: `/explore` (filters, map, place pages, notebook). Groups: `/trips` ([`docs/contract/trips.md`](docs/contract/trips.md)): a total budget, a cap each member sets for themselves, 7-day invite links, at most 8 members. RLS in [`supabase/migrations/*_create_trips.sql`](supabase/migrations/) and [`*_trips_invite_set_by_database.sql`](supabase/migrations/)                                                                                                                             |
+| 2   | The agent works through 7 tools           | [`apps/api/src/agent/`](apps/api/src/agent/): `get_profile`, `search_places`, `get_menu`, `get_travel_time`, `get_weather`, `compute_cost`, `validate_plan` ([`docs/contract/agent.md`](docs/contract/agent.md)). Limits in [`agent/run.rs`](apps/api/src/agent/run.rs): `MAX_TOOL_CALLS = 12`, `DEADLINE = 90 s`, `REPAIR_ROUNDS = 2`, applied to each of the two turns (`/agent/suggest` scores places, `/agent/schedule` builds the schedule); reaching one shows a red warning (`limitReached`) |
+| 3   | Two confirmations before anything is kept | The six steps of `/itinerary`: the user confirms the places the agent scored (step 3 "Chọn điểm"), then reviews the checked schedule and presses Save (step 6 "Xem lại và lưu"). Nothing reaches a group without that Save: see "Saving into a group" below                                                                                                                                                                                                                                         |
+| 4   | Backend validator                         | [`apps/api/src/agent/validator.rs`](apps/api/src/agent/validator.rs), run by the agent (`validate_plan`), by `POST /itineraries/check`, and again on every save and read ([`docs/contract/itineraries.md`](docs/contract/itineraries.md)): `outside-opening-hours`, `overlap`, `travel-too-long`, `rain-outdoor`, `over-budget` / `over-group-budget` (plus `outside-trip-window`, `unknown-place`, `unknown-item`)                                                                                 |
+| 5   | Agent CLI and the committed eval run      | [`apps/api/src/bin/agent_eval.rs`](apps/api/src/bin/agent_eval.rs) on [`eval/dev-set/`](eval/dev-set/) with the unmodified [`eval/eval.mjs`](eval/eval.mjs); result in [`runs/dev/`](runs/dev/)                                                                                                                                                                                                                                                                                                     |
+| 6   | Tests first, one part per commit          | Contract commit, then code with its tests, per feature; see "History" below                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 7   | AI-LOG                                    | [`AI-LOG.md`](AI-LOG.md), PA#3 entries from 2026-12-09                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Saving into a group
 
@@ -115,6 +138,10 @@ git clone https://github.com/DuyITLOR/ai-travel-planner && cd ai-travel-planner
 git checkout pa3
 pnpm install --frozen-lockfile  # Node 20, pnpm 10, rustup (Rust 1.100.0 from rust-toolchain.toml)
 pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
+# the agent on a data folder and a requests file (writes plans.jsonl, tool-log.jsonl, usage.jsonl);
+# the model comes from LLM_GATEWAY_* (apps/api/.env), --no-model ranks by interests without one:
+cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
+  --data data --requests eval/dev-set/requests.jsonl --out runs/dev
 # the committed eval run (no model call):
 node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl \
   --plans runs/dev/plans.jsonl --tools runs/dev/tool-log.jsonl
