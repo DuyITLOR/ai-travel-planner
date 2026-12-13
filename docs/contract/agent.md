@@ -61,6 +61,9 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
 6b. Có `conversationId` (luôn có ở 4.2) thì đó phải là cuộc của người gọi, không thì `404 conversation-not-found`.
    Database không dùng được thì `503 database-unavailable`. Bước này chạy trước model, để không tốn
    lượt model cho một cuộc không được phép.
+6c. Chỉ `/agent/schedule`: mọi `placeIds` phải là ứng viên của tin `candidates` **mới nhất** trong cuộc đó
+   (xác nhận 1 chỉ chọn trong những gì Agent đã đề xuất), không thì `400 validation` với pointer
+   `/placeIds/<i>` cho từng id lạ. Cuộc chưa có tin `candidates` nào thì mọi id đều lạ.
 7. Model đã cấu hình, không thì `503 agent-unavailable`.
 8. Chỉ `/agent/schedule`: tải menu và thời gian đi giữa các điểm của `placeIds`, không được thì
    `503 database-unavailable`. Rồi lưu tin `selection` (4.7) vào cuộc; không lưu được thì
@@ -383,10 +386,10 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 | Trường           | Luật                                                                                |
 | ---------------- | ----------------------------------------------------------------------------------- |
 | `request`        | một TripRequest (mục 3)                                                             |
-| `placeIds`       | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1, theo thứ tự hiện trên thẻ |
+| `placeIds`       | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1, theo thứ tự hiện trên thẻ. Mỗi id phải nằm trong `candidates` của tin `candidates` mới nhất của cuộc (bước 6c) |
 | `pinnedIds`      | tuỳ chọn, mặc định `[]`. Mảng 0–12 id, không trùng, mỗi id phải có trong `placeIds`: các điểm người dùng ghim. Chỉ để lưu và hiện lại; chưa có nghĩa "bắt buộc có trong lịch" |
 | `droppedIds`     | tuỳ chọn, mặc định `[]`. Mảng 0–12 id dạng `p` + 3 chữ số, không trùng, không id nào có trong `placeIds`: các điểm người dùng bỏ. Chỉ để lưu và hiện lại; không tra database (bước 6 chỉ tra `placeIds`) |
-| `conversationId` | **bắt buộc**. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6), thường là cuộc có tin `candidates` vừa hiện |
+| `conversationId` | **bắt buộc**. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6), có tin `candidates` vừa hiện |
 
 **Lưu tin rồi trả `202`.** Server tải menu và thời gian đi, rồi lưu một tin `selection` (4.7) vào
 cuộc **trước** khi chạy Agent, như 4.1. Không lưu được thì trả lỗi như mục 2 (bước 8) và model không
@@ -644,3 +647,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 07 Dec 2026 | **Breaking, trước khi phát hành** (chưa có client): `POST /agent/suggest` lưu tin rồi trả `202` `{ conversationId, messageId, contextLimit }`, Agent chạy nền, câu trả lời là một tin của 4.7 (4.1) nhận qua Supabase Realtime (4.8). Thêm `id`, `contextTokens`, `kind` `error` trong 4.7. Không có `/v2`. |
 | 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
 | 10 Dec 2026 | Theo brief của môn: 7 tool (thêm `get_profile`, `get_weather`, mục 4.4); luật `rain-outdoor` và `over-group-budget` (4.5); `groupBudgetVnd`, `memberCapsVnd` trong TripRequest, `cost.groupBudgetVnd` (không breaking: trường và mã luật mới). Giới hạn giữ 12 lần gọi tool, 2 vòng sửa, 90 giây. |
+| 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |
