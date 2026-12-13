@@ -264,7 +264,14 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
       const parsed = StoredMessage.safeParse(m);
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
     }
+    // Section 4.7: an offer made for a group carries its `tripId`, a uuid.
+    const forGroup = {
+      ...good[2]!,
+      payload: { ...good[2]!.payload, tripId: '7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d' },
+    };
+    expect(StoredMessage.safeParse(forGroup).success).toBe(true);
     const bad = [
+      { ...forGroup, payload: { ...forGroup.payload, tripId: 'nhóm 1' } },
       { ...good[0], payload: {} },
       { ...good[0], role: 'assistant' },
       { ...good[1], payload: [] },

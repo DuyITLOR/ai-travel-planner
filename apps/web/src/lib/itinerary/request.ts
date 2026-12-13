@@ -86,6 +86,15 @@ export function groupFields(
   };
 }
 
+/**
+ * Nhóm gửi kèm lượt Agent (`tripId`, docs/contract/agent.md mục 3 "Lượt có nhóm"): chỉ khi form chọn
+ * "Cả nhóm" và đã có một nhóm được chọn. Khi đó server lấy số người, tổng tiền và các cap từ nhóm,
+ * không từ tin nhắn hay form; đi một mình thì không gửi nhóm nào.
+ */
+export function agentTripId(who: 'solo' | 'group', tripId: string | null): string | null {
+  return who === 'group' && tripId ? tripId : null;
+}
+
 /** Lỗi của form theo trường, hoặc `{}` khi gửi được. */
 export function validate(input: ItineraryInput, today: string): Partial<Record<string, string>> {
   const errors: Partial<Record<string, string>> = {};

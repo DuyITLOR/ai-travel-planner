@@ -282,6 +282,8 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         request: TripRequest,
         candidates: z.array(Candidate).min(1).max(12),
         warnings: z.array(z.string()),
+        /** Nhóm của lượt (mục 3 "Lượt có nhóm"); vắng khi lượt không có nhóm. */
+        tripId: z.string().uuid().optional(),
       })
       .passthrough(),
   ),
@@ -376,5 +378,6 @@ export const AGENT_PROBLEMS = {
   'agent-unavailable': { status: 503, title: 'The planning agent is unavailable' },
   'database-unavailable': { status: 503, title: 'Database unavailable' },
   'conversation-not-found': { status: 404, title: 'Conversation not found' },
+  'trip-not-found': { status: 404, title: 'Trip not found' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
 export type AgentProblemSlug = keyof typeof AGENT_PROBLEMS;
