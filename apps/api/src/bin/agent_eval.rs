@@ -12,15 +12,100 @@
 //! Model: `LLM_GATEWAY_*` trong `apps/api/.env`, như api. `--no-model` (hoặc thiếu biến) thì
 //! xếp hạng địa điểm theo sở thích, không gọi model. Model chỉ nhận mã sở thích và danh sách
 //! địa điểm, không bao giờ tên hay email người dùng.
+//!
+//! `usage.jsonl`: mỗi request một dòng, số lần gọi model và token gateway báo trong `usage`
+//! (`promptTokens`, `completionTokens`); `callsWithoutUsage` đếm câu trả lời không kèm `usage`.
 
-use std::{fs, io::Write, path::PathBuf, time::Instant};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, bail};
 use atp_api::{
-    agent::llm::{ChatModel, GatewayModel},
+    agent::llm::{ChatModel, GatewayModel, Message, ModelFuture, ToolChoice},
     config::LlmGatewayConfig,
     trip_eval::{self, data::Dataset, request::Request},
 };
+
+/// The model the eval runs with, counting the tokens the gateway reports for each completion.
+struct Counting {
+    inner: Box<dyn ChatModel>,
+    calls: AtomicU64,
+    without_usage: AtomicU64,
+    prompt: AtomicU64,
+    completion: AtomicU64,
+}
+
+/// What one request used: the counters' difference across its run.
+#[derive(Clone, Copy, Default)]
+struct Spent {
+    calls: u64,
+    without_usage: u64,
+    prompt: u64,
+    completion: u64,
+}
+
+impl Counting {
+    fn new(inner: Box<dyn ChatModel>) -> Self {
+        Self {
+            inner,
+            calls: AtomicU64::new(0),
+            without_usage: AtomicU64::new(0),
+            prompt: AtomicU64::new(0),
+            completion: AtomicU64::new(0),
+        }
+    }
+
+    fn spent(&self) -> Spent {
+        Spent {
+            calls: self.calls.load(Ordering::Relaxed),
+            without_usage: self.without_usage.load(Ordering::Relaxed),
+            prompt: self.prompt.load(Ordering::Relaxed),
+            completion: self.completion.load(Ordering::Relaxed),
+        }
+    }
+}
+
+impl Spent {
+    fn since(self, before: Spent) -> Spent {
+        Spent {
+            calls: self.calls - before.calls,
+            without_usage: self.without_usage - before.without_usage,
+            prompt: self.prompt - before.prompt,
+            completion: self.completion - before.completion,
+        }
+    }
+}
+
+impl ChatModel for Counting {
+    fn complete<'a>(
+        &'a self,
+        messages: &'a [Message],
+        tools: &'a [serde_json::Value],
+        choice: ToolChoice,
+        timeout: Duration,
+    ) -> ModelFuture<'a> {
+        Box::pin(async move {
+            let reply = self.inner.complete(messages, tools, choice, timeout).await;
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            match reply.as_ref().ok().and_then(|r| r.usage.as_ref()) {
+                Some(u) => {
+                    self.prompt.fetch_add(u.prompt_tokens, Ordering::Relaxed);
+                    self.completion
+                        .fetch_add(u.completion_tokens, Ordering::Relaxed);
+                }
+                None => {
+                    self.without_usage.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            reply
+        })
+    }
+}
 
 struct Args {
     data: PathBuf,
@@ -69,10 +154,10 @@ async fn main() -> anyhow::Result<()> {
         .map(Request::parse)
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let model: Option<Box<dyn ChatModel>> = match (args.no_model, LlmGatewayConfig::from_env()) {
+    let model: Option<Counting> = match (args.no_model, LlmGatewayConfig::from_env()) {
         (false, Some(cfg)) => {
             eprintln!("model: {}", cfg.model);
-            Some(Box::new(GatewayModel::from_config(&cfg)?))
+            Some(Counting::new(Box::new(GatewayModel::from_config(&cfg)?)))
         }
         (false, None) => {
             eprintln!("LLM_GATEWAY_* is not set: ranking by interests only");
@@ -84,11 +169,35 @@ async fn main() -> anyhow::Result<()> {
     fs::create_dir_all(&args.out).with_context(|| format!("creating {}", args.out.display()))?;
     let mut plans = fs::File::create(args.out.join("plans.jsonl"))?;
     let mut log = fs::File::create(args.out.join("tool-log.jsonl"))?;
+    let mut usage = fs::File::create(args.out.join("usage.jsonl"))?;
+    let mut total = Spent::default();
 
     let mut failed = 0;
     for req in &requests {
         let clock = Instant::now();
-        let mut run = trip_eval::run(&data, req, model.as_deref()).await;
+        let before = model.as_ref().map(Counting::spent).unwrap_or_default();
+        let mut run = trip_eval::run(&data, req, model.as_ref().map(|m| m as &dyn ChatModel)).await;
+        let spent = model
+            .as_ref()
+            .map(|m| m.spent().since(before))
+            .unwrap_or_default();
+        total = Spent {
+            calls: total.calls + spent.calls,
+            without_usage: total.without_usage + spent.without_usage,
+            prompt: total.prompt + spent.prompt,
+            completion: total.completion + spent.completion,
+        };
+        writeln!(
+            usage,
+            "{}",
+            serde_json::json!({
+                "requestId": req.id,
+                "modelCalls": spent.calls,
+                "callsWithoutUsage": spent.without_usage,
+                "promptTokens": spent.prompt,
+                "completionTokens": spent.completion,
+            })
+        )?;
         run.plan.seconds = (clock.elapsed().as_secs_f64() * 10.0).ceil() / 10.0;
 
         writeln!(plans, "{}", serde_json::to_string(&run.plan)?)?;
@@ -100,12 +209,15 @@ async fn main() -> anyhow::Result<()> {
             Some(why) => format!("interests ({why})"),
         };
         eprintln!(
-            "{}: {} stops, {} tool calls, {:.1} s, ranked by {ranked_by}, {} violation(s)",
+            "{}: {} stops, {} tool calls, {:.1} s, ranked by {ranked_by}, {} violation(s), {} model call(s), {} + {} tokens",
             req.id,
             run.plan.stops.len(),
             run.plan.tool_calls,
             run.plan.seconds,
-            run.violations.len()
+            run.violations.len(),
+            spent.calls,
+            spent.prompt,
+            spent.completion
         );
         for v in &run.violations {
             eprintln!("  [{}] {}", v.rule, v.message);
@@ -118,6 +230,10 @@ async fn main() -> anyhow::Result<()> {
         "{} plan(s) written to {}, {failed} with violations",
         requests.len(),
         args.out.display()
+    );
+    eprintln!(
+        "model: {} call(s), {} without usage, {} prompt + {} completion tokens",
+        total.calls, total.without_usage, total.prompt, total.completion
     );
     Ok(())
 }

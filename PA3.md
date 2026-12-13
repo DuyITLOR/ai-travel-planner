@@ -70,6 +70,36 @@ order, the model (`gemini-3.5-flash` through the gateway) only ranks the candida
 greedy scheduler places the times. `--no-model` ranks by shared interests without a model and also
 passes.
 
+## Data, tokens and price
+
+**Data version.** The run uses the product owners' [`data/`](data/) as checked on November 24, 2026
+([`data/README.md`](data/README.md)). Between November 27 and December 9 only the `images` of
+`places.json` changed, which the eval does not read ([`eval/README.md`](eval/README.md)). The checker
+is the version of December 10, 2026, and the weather is the dev set's frozen `weather.json`. Nothing in
+`data/`, `eval/dev-set/` or `eval/eval.mjs` changed after the committed run (`cf4aeab`).
+
+**Tokens for one plan.** [`agent_eval`](apps/api/src/bin/agent_eval.rs) counts the `usage` the gateway
+returns for each model call and writes it to `usage.jsonl`. The model is called once per plan, to rank
+the candidate places, and once more only if the first answer fails. Measured on the 12 dev-set requests
+on December 13, 2026 ([`runs/tokens/`](runs/tokens/)):
+
+| Model                       | Plans with a model answer | Input tokens, mean (range) | Output tokens, mean (range) |
+| --------------------------- | ------------------------- | -------------------------- | --------------------------- |
+| `gemini-3.5-flash` (Google) | 3 of 12                   | 5,078 (4,806 to 5,275)     | 239 (231 to 243)            |
+| `qwen3.6-27b` (self-hosted) | 12 of 12                  | 4,994 (4,602 to 5,265)     | 257 (157 to 333)            |
+
+During the Gemini run Google answered 503 (high demand), 429 or timed out for 9 of the 12 requests;
+those plans fell back to ranking by interests, so that run is not the committed one. The three Gemini
+answers match the Qwen figures, so about 5,000 input and 250 output tokens per plan is what the
+fallback architecture costs.
+
+**Price.** At US$1.50 per 1M input tokens and US$9 per 1M output tokens for `gemini-3.5-flash` (rates
+listed by third-party price trackers on December 9, 2026; Google's own pricing page no longer lists
+this model), one plan costs about **US$0.01** (5,078 × 1.50 + 239 × 9, divided by 10⁶) and the 12-request
+dev set about US$0.12. On `gemini-3.5-flash-lite` (Google's price: US$0.30 input, US$2.50 output) it is
+about US$0.002. The self-hosted Qwen costs nothing per token. These figures are for the CLI; the agent
+in the web app calls tools over several turns, so one of its plans uses more tokens.
+
 ## History
 
 - Contracts first: each feature's `docs/contract/*.md` change is its own commit before the handler
