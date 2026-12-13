@@ -29,7 +29,7 @@ use super::{
     validator::Checked,
 };
 
-/// Section 4.4: tool calls per request.
+/// Section 4.4: tool calls per request, whoever starts them: the planner's own searches count.
 pub const MAX_TOOL_CALLS: usize = 12;
 /// Section 4.4: time per request.
 pub const DEADLINE: Duration = Duration::from_secs(90);
@@ -70,7 +70,7 @@ struct Stats {
     cached_calls: usize,
     /// What the planning step of `/agent/suggest` did; empty when it did not run.
     plan: &'static str,
-    /// Searches the server ran for the plan, a widened one twice; not in `tool_calls`.
+    /// Searches the server ran for the plan, a widened one twice; already in `tool_calls`.
     plan_searches: usize,
     /// Format reminders the planning step needed (section 4.4: at most one).
     plan_reprompts: usize,
@@ -458,7 +458,8 @@ async fn plan_step(
             let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
                 .await
                 .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
-            // Section 4.4: the server's searches are not among the model's 12 tool calls.
+            // Section 4.4: every tool call of the turn counts toward the 12, the server's
+            // searches too, so the model's loop gets what is left of them.
             stats.plan_searches = progress
                 .steps
                 .iter()
@@ -467,6 +468,7 @@ async fn plan_step(
                     _ => 1,
                 })
                 .sum::<usize>();
+            stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
             PlanStep::Seed(seed_messages(&request, &ran), progress)
         }
