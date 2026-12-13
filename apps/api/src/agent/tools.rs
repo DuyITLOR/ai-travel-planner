@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::{
     model::{
-        PlaceData, QUANTITY_MAX, TripRequest, format_hhmm, is_place_id, parse_day, parse_hhmm,
-        weekday_key,
+        PlaceData, QUANTITY_MAX, TripRequest, Violation, format_hhmm, is_place_id, parse_day,
+        parse_hhmm, weekday_key,
     },
     store::{PlaceQuery, PlaceStore, StoreError},
     validator::{
@@ -577,6 +577,8 @@ pub async fn run_suggest_tool(
 pub struct ScheduleContext<'a> {
     pub request: &'a TripRequest,
     pub allowed: &'a HashSet<String>,
+    /// Section 4.2 `pinnedIds`: each must be in the schedule (rule `pinned-missing`).
+    pub pinned: &'a [String],
     pub data: &'a PlaceData,
     pub briefing: &'a Briefing,
 }
@@ -602,7 +604,26 @@ impl ScheduleContext<'_> {
     /// Section 4.5 on a draft, with the trip day's rain when the forecast covers it.
     pub fn check(&self, draft: &[DraftStop]) -> Checked {
         let rain = self.briefing.rain(&self.request.day);
-        check_with(self.request, draft, self.allowed, self.data, rain.as_ref())
+        let mut checked = check_with(self.request, draft, self.allowed, self.data, rain.as_ref());
+        // Last in `violations`, in the order of `pinnedIds` (section 4.5).
+        for id in self.pinned {
+            if checked.stops.iter().any(|s| &s.place_id == id) {
+                continue;
+            }
+            let name = self
+                .data
+                .places
+                .get(id)
+                .map_or(id.as_str(), |p| p.name.as_str());
+            checked.violations.push(Violation {
+                rule: "pinned-missing",
+                message: format!("{name} đã được ghim nhưng chưa có trong lịch."),
+                place_id: Some(id.clone()),
+                amount_vnd: None,
+                limit_vnd: None,
+            });
+        }
+        checked
     }
 
     pub fn run(&self, name: &str, args: &Value) -> ToolOutcome {
