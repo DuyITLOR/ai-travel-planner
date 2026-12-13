@@ -595,6 +595,57 @@ async fn s4_2_an_itinerary_with_a_violation_is_422_and_is_not_saved() {
     assert!(store.is_empty());
 }
 
+/// Saves `body` as Linh and expects `422 plan-rejected` naming `rule`, with nothing stored.
+/// One case per request a reviewer sends to Save (rubric criterion 4); the gap shorter than the
+/// ride is `s4_2_an_itinerary_with_a_violation_is_422_and_is_not_saved` above.
+async fn save_is_rejected_for(body: Value, rule: &str) {
+    let store = store();
+    let app = app_with(store.clone());
+    let res = create(&app, LINH, body).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert!(
+        rules(&res.json).iter().any(|r| r == rule),
+        "{rule} missing from {}",
+        res.json
+    );
+    assert!(store.is_empty(), "a rejected plan was stored");
+}
+
+#[tokio::test]
+async fn s4_2_save_rejects_a_stop_while_the_place_is_closed() {
+    let mut body = example();
+    // Quán Một opens at 08:00; the day starts at 05:00 so only the opening hours are broken.
+    body["request"]["start"] = json!("05:00");
+    body["stops"][1]["start"] = json!("06:00");
+    body["stops"][1]["end"] = json!("07:00");
+    save_is_rejected_for(body, "outside-opening-hours").await;
+}
+
+#[tokio::test]
+async fn s4_2_save_rejects_an_invented_place() {
+    let mut body = example();
+    body["stops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "placeId": "p999", "start": "13:00", "end": "14:00" }));
+    save_is_rejected_for(body, "unknown-place").await;
+}
+
+#[tokio::test]
+async fn s4_2_save_rejects_an_invented_menu_item() {
+    let mut body = example();
+    body["stops"][1]["items"] = json!([{ "itemId": "p001-invented", "quantity": 1 }]);
+    save_is_rejected_for(body, "unknown-item").await;
+}
+
+#[tokio::test]
+async fn s4_2_save_rejects_a_plan_over_the_cap_per_person() {
+    let mut body = example();
+    // The two stops cost 105 000 per person (2 × 30 000 + 45 000).
+    body["request"]["budgetPerPersonVnd"] = json!(100_000);
+    save_is_rejected_for(body, "over-budget").await;
+}
+
 #[tokio::test]
 async fn s4_2_fields_are_checked_before_the_rules() {
     let app = app();
