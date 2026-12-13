@@ -77,6 +77,51 @@ describe('ItineraryCheck và ItinerarySummary', () => {
   });
 });
 
+describe('cảnh báo không chặn lưu (mục 3.1 warnings, 3.2 "Luật mưa")', () => {
+  const unchecked = {
+    rule: 'rain-unchecked',
+    message: 'Chưa có dự báo thời tiết cho ngày 2026-12-13: chưa kiểm tra mưa ở Quán Hai.',
+    placeId: 'p002',
+  };
+
+  it('ví dụ của contract có warnings rỗng ở lịch và ở mỗi ngày', () => {
+    const parsed = Itinerary.parse(exampleAfter('### 3.1 Itinerary'));
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.days[0]?.warnings).toEqual([]);
+    const check = ItineraryCheck.parse(exampleAfter('### 3.3 ItineraryCheck'));
+    expect(check.warnings).toEqual([]);
+    expect(check.days[0]?.warnings).toEqual([]);
+  });
+
+  it('nhận rain-unchecked kèm day, lịch vẫn complete', () => {
+    const example = exampleAfter('### 3.1 Itinerary') as Record<string, unknown>;
+    const parsed = Itinerary.parse({ ...example, warnings: [{ ...unchecked, day: '2026-12-13' }] });
+    expect(parsed.complete).toBe(true);
+    expect(parsed.warnings[0]).toMatchObject({ rule: 'rain-unchecked', day: '2026-12-13' });
+    expect(
+      Itinerary.safeParse({ ...example, warnings: [{ ...unchecked, day: '13/12' }] }).success,
+    ).toBe(false);
+    expect(Itinerary.safeParse({ ...example, warnings: ['mưa'] }).success).toBe(false);
+  });
+
+  it('dữ liệu cũ không có warnings đọc là []', () => {
+    const example = exampleAfter('### 3.1 Itinerary') as {
+      days: Record<string, unknown>[];
+    } & Record<string, unknown>;
+    const older = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'warnings'));
+    const days = example.days.map((d) =>
+      Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'warnings')),
+    );
+    expect(Object.keys(older)).not.toContain('warnings');
+    const parsed = Itinerary.parse({ ...older, days });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.days[0]?.warnings).toEqual([]);
+    const check = exampleAfter('### 3.3 ItineraryCheck') as Record<string, unknown>;
+    const olderCheck = Object.fromEntries(Object.entries(check).filter(([k]) => k !== 'warnings'));
+    expect(ItineraryCheck.parse(olderCheck).warnings).toEqual([]);
+  });
+});
+
 describe('lưu vào nhóm (mục 3.2)', () => {
   it('ví dụ của contract có tripId null, mine true', () => {
     const parsed = Itinerary.parse(exampleAfter('### 3.1 Itinerary'));

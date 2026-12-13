@@ -32,9 +32,11 @@ import {
   toDayInputs,
 } from '@/lib/itinerary/manual';
 import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
+import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
 import type { GroupOption } from '@/lib/trips/groups';
 import styles from './itinerary.module.css';
+import { RuleWarnings } from './RuleWarnings';
 import { SaveTarget } from './SaveTarget';
 import { CostPanel, vnd } from './ScheduleTimeline';
 
@@ -306,9 +308,7 @@ export function ManualBuilder({
     status = (
       <div role="status" className={styles.ok}>
         <strong>Lịch đạt mọi luật kiểm tra{checking ? ' · đang kiểm tra lại…' : ''}</strong>
-        <span>
-          Giờ mở cửa · không chồng giờ · đường đi xe máy · mưa ở điểm ngoài trời · ngân sách
-        </span>
+        <span>{checkedRulesLine(checked.warnings)}</span>
       </div>
     );
   }
@@ -752,6 +752,7 @@ export function ManualBuilder({
 
       <aside className={styles.aside}>
         {status}
+        {checked && <RuleWarnings warnings={checked.warnings} label={(w) => dayLabel(w.day)} />}
         {checked && <CostPanel cost={checked.cost} dayCount={checked.days.length} />}
         {failure && (
           <div role="alert" className={styles.alert}>

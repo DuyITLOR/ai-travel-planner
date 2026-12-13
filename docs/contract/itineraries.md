@@ -5,7 +5,7 @@ của chuyến (ngày đầu, khung giờ mỗi ngày, số người, trần chi
 "Xem lại và lưu" của tab Lịch trình) hoặc do người dùng tự xếp (`source` = `manual`); cả hai dùng chung một
 tài nguyên, một bộ endpoint và một bộ luật, nên nơi nào cần lưu hay đọc một lịch đều gọi được.
 
-Server chỉ lưu **id địa điểm, giờ, id món và số lượng**. Tên, giá, thời gian đi lại, chi phí và vi phạm luôn do
+Server chỉ lưu **id địa điểm, giờ, id món và số lượng**. Tên, giá, thời gian đi lại, chi phí, vi phạm và cảnh báo luôn do
 server tính lại từ dữ liệu địa điểm bằng đúng bộ luật của `docs/contract/agent.md` mục 4.5; client không gửi số
 tiền nào. **Lịch còn vi phạm thì không được lưu** (`422 plan-rejected`).
 
@@ -106,7 +106,8 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
         "totalVnd": 130000,
         "budgetPerPersonVnd": 500000
       },
-      "violations": []
+      "violations": [],
+      "warnings": []
     }
   ],
   "stops": [
@@ -135,6 +136,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     "budgetPerPersonVnd": 500000
   },
   "violations": [],
+  "warnings": [],
   "complete": true,
   "createdAt": "2026-12-10T05:20:11.000Z",
   "updatedAt": "2026-12-10T05:20:11.000Z"
@@ -157,22 +159,25 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
 | `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3) cho **cả chuyến**: `perPersonVnd` là tổng các ngày, tính lại mỗi lần đọc                      |
 | `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi, hoặc khi nhóm của lịch đổi (mục 3.2 "Lưu vào nhóm") |
-| `complete`       | `true` đúng khi `violations` rỗng                                                                                                                       |
+| `warnings`       | cảnh báo **không chặn lưu**, tính lại lúc đọc như `violations`, của mọi ngày, theo thứ tự ngày rồi thứ tự điểm. Mỗi phần tử là RuleWarning của `docs/contract/agent.md` mục 3 (`rule`, `message`, `placeId`), kèm `day` như vi phạm của chuyến nhiều ngày (bên dưới). Mã hiện có: `rain-unchecked` (mục 3.2 "Luật mưa"). Luôn có mặt, có thể rỗng |
+| `complete`       | `true` đúng khi `violations` rỗng; `warnings` không tính                                                                                                |
 | `createdAt`      | lúc tạo                                                                                                                                                 |
 | `updatedAt`      | lần lưu gần nhất                                                                                                                                        |
 
 **DayView** (phần tử của `days`):
 
 ```json
-{ "day": "2026-12-12", "stops": [], "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 }, "violations": [] }
+{ "day": "2026-12-12", "stops": [], "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 }, "violations": [], "warnings": [] }
 ```
 
 `day` là ngày `YYYY-MM-DD`; `stops` là các điểm của ngày đó như `stops` ở trên; `cost` là tiền của riêng ngày đó
 (`budgetPerPersonVnd` vẫn là mức của cả chuyến); `violations` là vi phạm của riêng ngày đó, không gồm
-`over-budget` và `over-group-budget` của chuyến nhiều ngày (mục 3.2).
+`over-budget` và `over-group-budget` của chuyến nhiều ngày (mục 3.2); `warnings` là cảnh báo của riêng ngày đó,
+không có `day`.
 
 **Vi phạm của chuyến nhiều ngày** (`dayCount` > 1) có thêm `day` (`YYYY-MM-DD`) khi thuộc về một ngày; vi phạm
 về tiền của cả chuyến không có `day`. Lịch một ngày giữ đúng Violation của `docs/contract/agent.md` mục 3.
+Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `dayCount` > 1, không có khi lịch một ngày.
 
 ### 3.2 ItineraryInput (body của `POST /itineraries` và `PUT /itineraries/{id}`)
 
@@ -247,7 +252,11 @@ một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` v
 lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
-khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo thì luật không chạy.
+khác. Ngày ngoài 7 ngày dự báo, hoặc khi server không có dự báo (nguồn thời tiết lỗi), luật không chạy được cho
+ngày đó: không có vi phạm, lịch vẫn lưu được và `complete` không đổi, nhưng **mỗi điểm ngoài trời**
+(`indoor_outdoor` = `outdoor`) của ngày đó có một cảnh báo `rain-unchecked` trong `warnings` (`placeId` là điểm
+đó), để không điểm nào hiện như đã kiểm tra mưa khi chưa kiểm tra. Điểm trong nhà, hay ngày có dự báo, không có
+cảnh báo này. Lần đọc sau, khi ngày đã vào 7 ngày dự báo, luật chạy và cảnh báo mất.
 
 ### 3.3 ItineraryCheck
 
@@ -259,17 +268,19 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
       "day": "2026-12-12",
       "stops": [],
       "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
-      "violations": []
+      "violations": [],
+      "warnings": []
     }
   ],
   "stops": [],
   "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
   "violations": [],
+  "warnings": [],
   "complete": true
 }
 ```
 
-`dayCount`, `days`, `stops` (không có `note`), `cost`, `violations`, `complete` như mục 3.1. Ngày không có điểm
+`dayCount`, `days`, `stops` (không có `note`), `cost`, `violations`, `warnings`, `complete` như mục 3.1. Ngày không có điểm
 nào vẫn có mặt trong `days`, với `stops` rỗng.
 
 ### 3.4 ItinerarySummary
@@ -311,7 +322,7 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
 
 Body: `{ "request", "days" }` hoặc `{ "request", "stops" }` theo mục 3.2 (mỗi `stops` được rỗng); các trường khác bị bỏ qua.
-`200`: ItineraryCheck. Vi phạm nằm trong `violations` của response `200`, không phải lỗi: màn xếp lịch thủ
+`200`: ItineraryCheck. Vi phạm nằm trong `violations` (cảnh báo trong `warnings`) của response `200`, không phải lỗi: màn xếp lịch thủ
 công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời gian đi lại và luật đang vướng.
 
 ### 4.2 `POST /itineraries` — lưu một lịch mới
@@ -370,3 +381,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 11 Dec 2026 | Lưu vào nhóm: `tripId` trong ItineraryInput, `tripId` và `mine` trong Itinerary, `tripId` trong ItinerarySummary, `GET /trips/{tripId}/itineraries` (4.7), lỗi `trip-not-found`. Bộ luật dùng mức tiền của nhóm lúc lưu và lúc đọc. |
 | 13 Dec 2026 | Chỉ api ghi được lịch và điểm dừng; ghi thẳng qua PostgREST bị từ chối (`42501`). |
 | 13 Dec 2026 | `Idempotency-Key` cho `POST /itineraries`: bấm Lưu hai lần hay gửi lại request chỉ tạo một lịch; lỗi `idempotency-key-missing`, `idempotency-key-reused`. |
+| 13 Dec 2026 | Thêm `warnings` (RuleWarning của `docs/contract/agent.md` mục 3, không chặn lưu, không tính vào `complete`) trong Itinerary, ItineraryCheck và DayView. Ngày không có dự báo: mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (mục 3.2 "Luật mưa"). Client đọc dữ liệu cũ không có `warnings` là `[]`. |

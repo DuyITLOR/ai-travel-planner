@@ -35,6 +35,9 @@ pub struct Checked {
     pub stops: Vec<StopView>,
     pub cost: CostView,
     pub violations: Vec<Violation>,
+    /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked`). Never blocks
+    /// and never counts towards `complete`; the same shape as a Violation.
+    pub warnings: Vec<Violation>,
 }
 
 impl Checked {
@@ -139,7 +142,8 @@ impl Rain {
     }
 }
 
-/// Section 4.5 without a forecast: `rain-outdoor` does not run.
+/// Section 4.5 without a forecast: `rain-outdoor` cannot run, so every outdoor stop comes back
+/// as a `rain-unchecked` warning instead.
 pub fn check(
     request: &TripRequest,
     draft: &[DraftStop],
@@ -150,7 +154,8 @@ pub fn check(
 }
 
 /// Section 4.5. `allowed` is the request's `placeIds`. Stops come back in time order; places
-/// and items the data does not have are dropped and reported.
+/// and items the data does not have are dropped and reported. `rain` is `None` when the day has
+/// no forecast: an outdoor stop is then a `rain-unchecked` warning, not a violation.
 pub fn check_with(
     request: &TripRequest,
     draft: &[DraftStop],
@@ -165,6 +170,7 @@ pub fn check_with(
     ordered.sort_by_key(|s| (s.start, s.end));
 
     let mut violations = Vec::new();
+    let mut warnings = Vec::new();
     let mut stops: Vec<StopView> = Vec::new();
     // Previous kept stop: place id and end, for the travel time.
     let mut previous: Option<(String, u32)> = None;
@@ -279,21 +285,33 @@ pub fn check_with(
             }
         }
 
-        if place.indoor_outdoor == "outdoor"
-            && d.end > d.start
-            && let Some((hour, percent)) = rain.and_then(|r| r.wet_hour(d.start, d.end))
-        {
-            violations.push(violation(
-                "rain-outdoor",
-                format!(
-                    "{} ở ngoài trời, mà lúc {} khả năng mưa là {}% (trên {}%).",
-                    place.name,
-                    format_hhmm(hour * 60),
-                    percent,
-                    RAIN_LIMIT_PERCENT
-                ),
-                pid,
-            ));
+        if place.indoor_outdoor == "outdoor" && d.end > d.start {
+            match rain {
+                Some(r) => {
+                    if let Some((hour, percent)) = r.wet_hour(d.start, d.end) {
+                        violations.push(violation(
+                            "rain-outdoor",
+                            format!(
+                                "{} ở ngoài trời, mà lúc {} khả năng mưa là {}% (trên {}%).",
+                                place.name,
+                                format_hhmm(hour * 60),
+                                percent,
+                                RAIN_LIMIT_PERCENT
+                            ),
+                            pid,
+                        ));
+                    }
+                }
+                // No forecast for the day: say so rather than pass the stop silently.
+                None => warnings.push(violation(
+                    "rain-unchecked",
+                    format!(
+                        "Chưa có dự báo thời tiết cho ngày {}: chưa kiểm tra mưa ở {} (điểm ngoài trời).",
+                        request.day, place.name
+                    ),
+                    pid,
+                )),
+            }
         }
 
         let cost_per_person_vnd = stop_cost(&items);
@@ -353,6 +371,7 @@ pub fn check_with(
         stops,
         cost,
         violations,
+        warnings,
     }
 }
 
@@ -737,6 +756,38 @@ mod tests {
                 .violations
                 .is_empty()
         );
+    }
+
+    fn warning_codes(checked: &Checked) -> Vec<&'static str> {
+        checked.warnings.iter().map(|w| w.rule).collect()
+    }
+
+    #[test]
+    fn without_a_forecast_an_outdoor_stop_is_a_rain_unchecked_warning() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        let checked = check_with(&req, &draft, &all(), &outdoor_data(), None);
+        assert!(checked.violations.is_empty());
+        assert_eq!(warning_codes(&checked), ["rain-unchecked"]);
+        assert_eq!(checked.warnings[0].place_id.as_deref(), Some("p001"));
+        assert!(checked.warnings[0].message.contains(&req.day));
+    }
+
+    #[test]
+    fn an_indoor_stop_or_a_forecast_day_has_no_rain_warning() {
+        let req = request("08:00", "21:00", 500_000);
+        let draft = [stop("p001", "13:00", "15:00", &[])];
+        assert!(
+            check_with(&req, &draft, &all(), &data(), None)
+                .warnings
+                .is_empty()
+        );
+        let dry = rain(&[], 0);
+        let checked = check_with(&req, &draft, &all(), &outdoor_data(), Some(&dry));
+        assert!(checked.warnings.is_empty());
+        let wet = rain(&[14], 90);
+        let checked = check_with(&req, &draft, &all(), &outdoor_data(), Some(&wet));
+        assert!(checked.warnings.is_empty());
     }
 
     #[test]

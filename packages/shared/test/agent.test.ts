@@ -9,6 +9,7 @@ import {
   AgentQuestion,
   AgentViolation,
   Candidate,
+  RuleWarning,
   Conversation,
   ConversationList,
   ScheduleReply,
@@ -136,6 +137,32 @@ describe('agent schemas', () => {
   it('ignores fields it does not know', () => {
     const reply = { ...scheduleExample(), weather: { rain: 0.1 } };
     expect(ScheduleReply.safeParse(reply).success).toBe(true);
+  });
+
+  it('ruleWarnings holds RuleWarnings, read as [] on a message stored before it existed', () => {
+    const example = scheduleExample();
+    const parsed = ScheduleReply.parse(example);
+    // The example: no forecast, so the outdoor p091 is a warning and the plan is still complete.
+    expect(parsed.complete).toBe(true);
+    expect(parsed.ruleWarnings).toEqual([
+      expect.objectContaining({ rule: 'rain-unchecked', placeId: 'p091' }),
+    ]);
+    const older = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'ruleWarnings'));
+    expect(ScheduleReply.parse(older).ruleWarnings).toEqual([]);
+    expect(ScheduleReply.safeParse({ ...example, ruleWarnings: ['mưa'] }).success).toBe(false);
+  });
+
+  it('the RuleWarning example parses; a code it does not know too, placeId absent but not null', () => {
+    const doc = contract.slice(
+      contract.indexOf('### RuleWarning'),
+      contract.indexOf('### Question'),
+    );
+    const [example] = examplesIn(doc);
+    expect(RuleWarning.parse(example)).toEqual(example);
+    expect(RuleWarning.safeParse({ rule: 'heat-unchecked', message: 'Chưa có.' }).success).toBe(
+      true,
+    );
+    expect(RuleWarning.safeParse({ ...example, placeId: null }).success).toBe(false);
   });
 });
 
