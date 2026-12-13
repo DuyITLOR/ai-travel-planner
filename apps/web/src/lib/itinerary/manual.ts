@@ -21,6 +21,9 @@ export type PlannerPlace = {
   category: Category;
   district: string;
   typical_duration_min: number;
+  /** Toạ độ, cho bản đồ lộ trình. */
+  lat: number;
+  lon: number;
   menu_items: MenuItem[];
 };
 

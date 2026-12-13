@@ -1,6 +1,6 @@
 import { Icon, type IconProps } from './Icon';
 
-/** Tờ lịch (mục Lập lịch). */
+/** Tờ lịch. */
 export function CalendarIcon(props: IconProps) {
   return (
     <Icon {...props}>

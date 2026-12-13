@@ -1,7 +1,8 @@
 'use client';
 
 import type { ConversationSummary } from '@atp/shared';
-import { conversationHref, formatUpdatedAt, groupByDay } from '@/lib/agent/history';
+import { conversationHref, formatUpdatedAt, groupByDay, historyLabel } from '@/lib/agent/history';
+import { BackToForm } from './BackToForm';
 import styles from './chat.module.css';
 
 export type HistoryState =
@@ -50,6 +51,7 @@ export function HistoryList({ state, activeId, onOpen, onRetry, onNewChat, varia
       className={variant === 'sidebar' ? styles.history : styles.historyInline}
       aria-label="Lịch sử trò chuyện"
     >
+      {variant === 'sidebar' && <BackToForm />}
       {onNewChat && (
         <button type="button" className={styles.historyNew} onClick={onNewChat}>
           <PenIcon />
@@ -88,7 +90,7 @@ export function HistoryList({ state, activeId, onOpen, onRetry, onNewChat, varia
                       onOpen(c.id);
                     }}
                   >
-                    {c.title}
+                    {historyLabel(c.title)}
                   </a>
                 </li>
               ))}

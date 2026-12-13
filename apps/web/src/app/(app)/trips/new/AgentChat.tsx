@@ -35,6 +35,7 @@ import styles from './chat.module.css';
 import { ContextMeter } from './ContextMeter';
 import { EmptyState } from './EmptyState';
 import { AnsweredMessage } from './AnsweredMessage';
+import { BackToForm } from './BackToForm';
 import { HistoryList, type HistoryState } from './HistoryList';
 import { QuestionForm } from './QuestionForm';
 import { ScheduleView } from './ScheduleView';
@@ -666,25 +667,29 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
           aria-busy={busy !== null}
           aria-label="Trò chuyện với Agent"
         >
-          {!empty && (
-            <button type="button" className={styles.newChat} onClick={newChat}>
-              <svg
-                aria-hidden="true"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
-              </svg>
-              Cuộc mới
-            </button>
-          )}
+          {/* Điện thoại: lối về form Lịch trình và nút cuộc mới; máy tính có cả hai ở cột lịch sử. */}
+          <div className={styles.threadBar}>
+            <BackToForm />
+            {!empty && (
+              <button type="button" className={styles.newChat} onClick={newChat}>
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </svg>
+                Cuộc mới
+              </button>
+            )}
+          </div>
 
           <div className={styles.log} role="log" aria-live="polite">
             {lines.map((l) => (

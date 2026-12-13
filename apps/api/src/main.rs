@@ -5,8 +5,13 @@ use atp_api::{
     agent::llm::GatewayModel,
     auth::JwtVerifier,
     build_app,
-    config::{Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env},
+    config::{
+        Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env,
+        osrm_url_from_env,
+    },
     db::Db,
+    directions::{source::OsrmSource, store::PgPlaceCoords},
+    weather::system_clock,
 };
 use tracing_subscriber::{EnvFilter, fmt};
 
@@ -26,9 +31,16 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env()?;
     let db = Db::connect(config.database_url.as_deref())?;
-    let mut state = AppState::new(db)
+    let osrm_url = osrm_url_from_env();
+    tracing::info!(osrm = %osrm_url, "directions use OSRM");
+    let mut state = AppState::new(db.clone())
         .with_auth(JwtVerifier::from_env())
-        .with_forecast_rules(true);
+        .with_forecast_rules(true)
+        .with_directions(
+            Arc::new(OsrmSource::new(&osrm_url)),
+            Arc::new(PgPlaceCoords::new(db)),
+            system_clock(),
+        );
     match LlmGatewayConfig::from_env() {
         Some(gateway) => {
             let planner = agent_planner_from_env();

@@ -15,6 +15,7 @@ export function DraftReview({
   saving,
   saveLabel = 'Lưu lịch',
   progress,
+  route,
   target,
   onSave,
   onEditManually,
@@ -22,13 +23,15 @@ export function DraftReview({
   onRebuild,
 }: {
   plan: ScheduleReply;
-  /** Cuộc chat chứa lịch này (đã nằm trong lịch sử của trang Lập lịch). */
+  /** Cuộc chat chứa lịch này (đã nằm trong lịch sử chat). */
   chatHref: string;
   saving: boolean;
   /** Chuyến nhiều ngày, chưa tới ngày cuối: nút chính chốt ngày này rồi sang ngày sau. */
   saveLabel?: string;
   /** Các ngày đã chốt của chuyến nhiều ngày, hiện trên cột phải. */
   progress?: ReactNode;
+  /** Bản đồ lộ trình (có chọn ngày nếu chuyến nhiều ngày), trên danh sách lịch. */
+  route?: ReactNode;
   /** Ô "Lưu vào" (riêng mình hay một nhóm), hiện ngay trên nút lưu. */
   target?: ReactNode;
   onSave: () => void;
@@ -79,6 +82,7 @@ export function DraftReview({
               ))}
             </ul>
           )}
+          {route}
           <ScheduleTimeline stops={plan.stops} />
         </section>
 
@@ -113,7 +117,7 @@ export function DraftReview({
               </button>
             </div>
             <p className={styles.footNote}>
-              Xác nhận lần 2/2 · Lịch này đã nằm trong <Link href={chatHref}>lịch sử Lập lịch</Link>
+              Xác nhận lần 2/2 · Lịch này đã nằm trong <Link href={chatHref}>lịch sử chat</Link>
             </p>
           </div>
         </aside>

@@ -2,6 +2,7 @@ pub mod agent;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod directions;
 pub mod itineraries;
 pub mod notebook;
 pub mod plans;
@@ -38,6 +39,11 @@ use crate::{
     auth::JwtVerifier,
     config::Config,
     db::Db,
+    directions::{
+        CachedDirections,
+        source::{DEFAULT_OSRM_URL, OsrmSource, RouteSource},
+        store::{PgPlaceCoords, PlaceCoords},
+    },
     itineraries::{pg::PgItineraryStore, store::ItineraryStore},
     notebook::{pg::PgNotebookStore, store::NotebookStore},
     plans::store::{InMemoryPlanStore, PlanStore},
@@ -89,13 +95,16 @@ pub struct AppState {
     pub agent_context_tokens: u64,
     /// The forecast and holidays behind `GET /weather` (docs/contract/weather.md), cached.
     pub weather: Arc<CachedWeather>,
+    /// Road routes between itinerary stops (docs/contract/directions.md), cached.
+    pub directions: Arc<CachedDirections>,
 }
 
 impl AppState {
     /// Mặc định: plan lưu trong bộ nhớ, bài đăng và hồ sơ du lịch trong Postgres (không có
     /// database thì 503), chưa có khoá kiểm tra token nên mọi request cần đăng nhập nhận 401,
     /// địa điểm và lịch sử chat của Agent ở Postgres, chưa có model nên /agent/* nhận 503,
-    /// thời tiết từ Open-Meteo và Nager.Date (dựng client, chưa gửi request nào).
+    /// thời tiết từ Open-Meteo và Nager.Date, đường đi từ OSRM công khai với toạ độ trong
+    /// Postgres (dựng client, chưa gửi request nào).
     pub fn new(db: Db) -> Self {
         Self {
             posts: Arc::new(PgPostStore::new(db.clone())),
@@ -103,6 +112,11 @@ impl AppState {
             trips: Arc::new(PgTripStore::new(db.clone())),
             itineraries: Arc::new(PgItineraryStore::new(db.clone())),
             notebook: Arc::new(PgNotebookStore::new(db.clone())),
+            directions: Arc::new(CachedDirections::new(
+                Arc::new(OsrmSource::new(DEFAULT_OSRM_URL)),
+                Arc::new(PgPlaceCoords::new(db.clone())),
+                system_clock(),
+            )),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             model: None,
@@ -171,6 +185,17 @@ impl AppState {
     pub fn with_weather(mut self, source: Arc<dyn WeatherSource>, clock: Clock) -> Self {
         self.weather = Arc::new(CachedWeather::new(source, clock));
         self.forecast_rules = true;
+        self
+    }
+
+    /// A new, empty route cache in front of `source` and `coords`, reading the time from `clock`.
+    pub fn with_directions(
+        mut self,
+        source: Arc<dyn RouteSource>,
+        coords: Arc<dyn PlaceCoords>,
+        clock: Clock,
+    ) -> Self {
+        self.directions = Arc::new(CachedDirections::new(source, coords, clock));
         self
     }
 

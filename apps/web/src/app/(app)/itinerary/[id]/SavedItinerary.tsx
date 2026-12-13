@@ -10,9 +10,11 @@ import { deleteItinerary } from '@/lib/itinerary/api';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
 import { type PlannerPlace, draftFrom } from '@/lib/itinerary/manual';
 import { weekdayName } from '@/lib/itinerary/request';
+import { routeDays } from '@/lib/itinerary/route';
 import type { GroupOption } from '@/lib/trips/groups';
 import styles from '../itinerary.module.css';
 import { ManualBuilder } from '../ManualBuilder';
+import { RouteMap } from '../RouteMap';
 import { CostPanel, ScheduleTimeline, vnd } from '../ScheduleTimeline';
 
 const LIST_PATH = '/itinerary';
@@ -140,6 +142,14 @@ export function SavedItinerary({
               </h2>
               {itinerary.origin && (
                 <p className={styles.agentLine}>Xuất phát từ: {itinerary.origin}</p>
+              )}
+              {places.length > 0 && (
+                <RouteMap
+                  days={routeDays(
+                    itinerary.days.map((d) => ({ day: d.day, stops: d.stops })),
+                    places,
+                  )}
+                />
               )}
               {multi ? (
                 itinerary.days.map((d, i) => (

@@ -15,7 +15,7 @@ export function NavLink({
   href: string;
   /** Tiền tố khác cũng tính là "đang ở đây" (vd. /places thuộc mục Khám phá). */
   match?: string[];
-  /** Tiền tố thuộc mục khác dù nằm dưới `href` (vd. /trips/new là Lập lịch, không phải Nhóm). */
+  /** Tiền tố thuộc mục khác dù nằm dưới `href` (vd. /trips/new là chat của Lịch trình, không phải Nhóm). */
   exclude?: string[];
   className?: string;
   children: ReactNode;

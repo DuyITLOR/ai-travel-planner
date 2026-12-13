@@ -1,5 +1,6 @@
 import {
   AGENT_PROBLEMS,
+  DIRECTIONS_PROBLEMS,
   ITINERARY_PROBLEMS,
   PROBLEM_TYPE_BASE,
   SAVE_PLAN_PROBLEMS,
@@ -19,6 +20,7 @@ export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
 /** Slugs of the contracts this client knows; a 5xx with another slug is treated as `internal`. */
 const KNOWN_SLUGS = new Set<string>([
   ...Object.keys(AGENT_PROBLEMS),
+  ...Object.keys(DIRECTIONS_PROBLEMS),
   ...Object.keys(ITINERARY_PROBLEMS),
   ...Object.keys(SAVE_PLAN_PROBLEMS),
   ...Object.keys(WEATHER_PROBLEMS),
