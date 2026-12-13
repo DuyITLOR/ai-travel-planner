@@ -6,7 +6,7 @@
 //! `selection`), answers `202` and runs the agent in the background. The `GET` checks have their
 //! own order: method, sign-in, id, database.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -23,7 +23,8 @@ use crate::{
     AppState,
     agent::{
         conversations::{
-            ConversationError, LIST_MAX, MessageKind, NewMessage, Role, Target, title_of,
+            ConversationError, LIST_MAX, MessageKind, NewMessage, Role, StoredMessage, Target,
+            title_of,
         },
         llm::ChatModel,
         model::{
@@ -176,6 +177,23 @@ async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> R
             .map_err(conversation_problem),
         None => Ok(()),
     }
+}
+
+/// The place ids of the latest `candidates` message (section 4.2 step 6c); none without one.
+fn latest_offer(messages: &[StoredMessage]) -> HashSet<&str> {
+    messages
+        .iter()
+        .rev()
+        .find(|m| m.kind == MessageKind::Candidates)
+        .and_then(|m| m.payload.as_ref())
+        .and_then(|p| p.get("candidates"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| c.get("placeId").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Appends the message that ends a background turn (sections 4.1, 4.2); nobody waits on it, so
@@ -440,7 +458,28 @@ async fn handle_schedule(
         return Err(validation(missing));
     }
     // 6b. The conversation is the caller's
-    check_conversation(&state, user, Some(conversation_id)).await?;
+    let conversation = state
+        .conversations
+        .get(user, conversation_id)
+        .await
+        .map_err(conversation_problem)?;
+    // 6c. Only places the agent offered in the conversation's latest `candidates` message:
+    // confirmation 1 picks among them, and a request sent straight here cannot skip it.
+    let offered = latest_offer(&conversation.messages);
+    let not_offered: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| !offered.contains(id.as_str()))
+        .map(|(i, _)| {
+            field_error(
+                &format!("/placeIds/{i}"),
+                "not among the places the agent offered in this conversation",
+            )
+        })
+        .collect();
+    if !not_offered.is_empty() {
+        return Err(validation(not_offered));
+    }
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;
     // 8. The chosen places' menus and travel times, then the `selection` message: the schedule

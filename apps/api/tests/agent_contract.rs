@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use atp_api::{
     AppState,
     agent::{
-        conversations::{InMemoryConversationStore, Mode},
+        conversations::{InMemoryConversationStore, MessageKind, Mode, NewMessage, Role},
         llm::{
             ChatModel, GatewayModel, MAX_ANSWER_BYTES, Message, ModelError, ModelFuture, Reply,
             ToolCall, ToolChoice, Usage, parse_reply, read_capped, request_body, request_body_with,
@@ -107,13 +107,43 @@ fn config() -> Config {
 /// required) without a suggest turn first.
 const CONVERSATION: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e0f);
 
-/// A history store in `mode` that already holds LINH's `CONVERSATION`.
+/// LINH's conversations for step 6c of section 4.2: the latest offer held only p001 and p091;
+/// no offer yet; an older offer of p126, then a newer one without it.
+const NARROW: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e10);
+const NO_OFFER: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e11);
+const TWO_OFFERS: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e12);
+
+/// The agent's `candidates` message (section 4.1) offering `ids`.
+fn offer(ids: &[&str]) -> NewMessage {
+    let candidates: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "placeId": id, "name": id, "score": 80, "reason": "Hợp sở thích." }))
+        .collect();
+    NewMessage {
+        role: Role::Assistant,
+        kind: MessageKind::Candidates,
+        text: "Đây là các điểm hợp nhất.".into(),
+        payload: Some(
+            json!({ "request": trip("2026-12-05"), "candidates": candidates, "warnings": [] }),
+        ),
+        context_tokens: None,
+    }
+}
+
+/// A history store in `mode` that already holds LINH's `CONVERSATION`, where the agent offered
+/// every fixture place (step 6c), and the three conversations above.
 fn seeded_history(mode: Mode) -> Arc<InMemoryConversationStore> {
-    Arc::new(InMemoryConversationStore::new(mode).with_conversation(
-        LINH,
-        CONVERSATION,
-        "Mai đi bảo tàng",
-    ))
+    Arc::new(
+        InMemoryConversationStore::new(mode)
+            .with_conversation(LINH, CONVERSATION, "Mai đi bảo tàng")
+            .with_message(LINH, CONVERSATION, offer(&FIXTURE_IDS))
+            .with_conversation(LINH, NARROW, "Hai điểm")
+            .with_message(LINH, NARROW, offer(&["p001", "p091"]))
+            .with_conversation(LINH, NO_OFFER, "Chưa có đề xuất")
+            .with_conversation(LINH, TWO_OFFERS, "Hai lần đề xuất")
+            .with_message(LINH, TWO_OFFERS, offer(&["p001", "p126"]))
+            .with_message(LINH, TWO_OFFERS, offer(&["p001", "p091"])),
+    )
 }
 
 /// Places from the data set, a working in-memory history holding `CONVERSATION`, no model.
@@ -330,6 +360,17 @@ async fn messages_of(app: &Router, user: Uuid, id: &str) -> Vec<Value> {
     let res = send_raw(app, req).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     res.json["messages"].as_array().unwrap().clone()
+}
+
+/// The messages of a seeded conversation after the agent's offer `seeded_history` put first.
+async fn messages_after_offer(app: &Router, user: Uuid, id: &str) -> Vec<Value> {
+    let mut all = messages_of(app, user, id).await;
+    assert_eq!(
+        all.first().map(|m| m["kind"].clone()),
+        Some(json!("candidates"))
+    );
+    all.remove(0);
+    all
 }
 
 /// The first agent message after `after`, read at most 400 times 5 ms apart.
@@ -748,6 +789,70 @@ async fn s2_6_400_unknown_place_id_before_the_model_check() {
     .await;
     assert_problem(&res, ProblemType::Validation);
     assert_eq!(pointers(&res), vec!["/placeIds/1"]);
+}
+
+/// A 4.2 body for `ids` into `conversation`.
+fn body_into(conversation: Uuid, ids: &[&str]) -> Value {
+    let mut body = plan_body("2026-12-05", ids);
+    body["conversationId"] = json!(conversation.to_string());
+    body
+}
+
+#[tokio::test]
+async fn s2_6c_400_for_a_place_the_agent_did_not_offer() {
+    let model = Scripted::new(vec![]);
+    let res = post(
+        &app_with(&model),
+        "/agent/schedule",
+        body_into(NARROW, &["p001", "p126", "p091"]),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), vec!["/placeIds/1"]);
+    assert_eq!(
+        model.calls(),
+        0,
+        "the model never runs for places nobody confirmed"
+    );
+}
+
+#[tokio::test]
+async fn s2_6c_400_when_the_conversation_has_no_offer_yet() {
+    let model = Scripted::new(vec![]);
+    let res = post(
+        &app_with(&model),
+        "/agent/schedule",
+        body_into(NO_OFFER, &["p001", "p091"]),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), vec!["/placeIds/0", "/placeIds/1"]);
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s2_6c_only_the_latest_offer_counts() {
+    let model = Scripted::new(vec![]);
+    let res = post(
+        &app_with(&model),
+        "/agent/schedule",
+        body_into(TWO_OFFERS, &["p126"]),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), vec!["/placeIds/0"]);
+}
+
+#[tokio::test]
+async fn s2_6c_offered_places_are_accepted() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let res = post(
+        &app_with(&model),
+        "/agent/schedule",
+        body_into(NARROW, &["p091", "p001"]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.json);
 }
 
 #[tokio::test]
@@ -2855,7 +2960,10 @@ fn s4_1_the_contract_examples_are_a_202_and_4_7_messages() {
 }
 #[tokio::test]
 async fn s4_2_schedule_saved_into_the_conversation() {
-    let model = Scripted::new(vec![question("Ngày nào?"), says(example_answer())]);
+    let model = Scripted::new(vec![
+        candidates(&["p001", "p091", "p126"]),
+        says(example_answer()),
+    ]);
     let app = app_history(&model, &history(Mode::Working));
     let id = start_conversation(&app, LINH, "Mai đi bảo tàng").await;
     let t = schedule_turn(
@@ -2871,7 +2979,8 @@ async fn s4_2_schedule_saved_into_the_conversation() {
         .iter()
         .map(|m| m["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["text", "question", "selection", "schedule"]);
+    // Confirmation 1 picks among an offer (section 4.2 step 6c), so the agent offered first.
+    assert_eq!(kinds, ["text", "candidates", "selection", "schedule"]);
     assert_eq!(messages[2]["id"], t.accepted["messageId"]);
     let last = &messages[3];
     assert_eq!(last, &t.reply);
@@ -2976,7 +3085,7 @@ async fn s4_6_401_then_503() {
 async fn s4_7_reads_messages_in_order() {
     let model = Scripted::new(vec![
         question("Mấy người?"),
-        question("Mấy giờ?"),
+        candidates(&["p001", "p091", "p126"]),
         says(example_answer()),
     ]);
     let app = app_history(&model, &history(Mode::Working));
@@ -2991,7 +3100,7 @@ async fn s4_7_reads_messages_in_order() {
         "conversationId": id
     });
     let t = turn(&app, body).await;
-    assert_eq!(t.reply["kind"], "question");
+    assert_eq!(t.reply["kind"], "candidates");
     scheduled(
         &app,
         with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
@@ -3012,7 +3121,7 @@ async fn s4_7_reads_messages_in_order() {
             ("user", "text"),
             ("assistant", "question"),
             ("user", "answers"),
-            ("assistant", "question"),
+            ("assistant", "candidates"),
             ("user", "selection"),
             ("assistant", "schedule"),
         ]
@@ -3043,7 +3152,7 @@ async fn s4_7_reads_messages_in_order() {
 #[tokio::test]
 async fn s4_7_context_tokens_of_a_reply_and_null_elsewhere() {
     let model = Scripted::new(vec![
-        with_usage(question("Mấy người?"), 2000, 48),
+        with_usage(candidates(&["p001", "p091", "p126"]), 2000, 48),
         with_usage(says(example_answer()), 5000, 300),
     ]);
     let app = app_history(&model, &history(Mode::Working));
@@ -3339,7 +3448,7 @@ async fn s2_8_503_when_the_menus_cannot_be_loaded() {
     // Step 8 failed before the selection was saved: nothing in the conversation, no model call.
     let app = app_history(&model, &history);
     assert!(
-        messages_of(&app, LINH, &CONVERSATION.to_string())
+        messages_after_offer(&app, LINH, &CONVERSATION.to_string())
             .await
             .is_empty()
     );
@@ -3373,7 +3482,7 @@ async fn s4_2_202_saves_the_selection_then_the_schedule() {
     assert_eq!(res.json["contextLimit"], 65536);
 
     // The selection is in the conversation as the `202` returns; the schedule is not.
-    let before = messages_of(&app, LINH, &id).await;
+    let before = messages_after_offer(&app, LINH, &id).await;
     assert_eq!(before.len(), 1, "{before:?}");
     let selection = &before[0];
     assert_eq!(selection["id"], message_id);
@@ -3399,7 +3508,7 @@ async fn s4_2_202_saves_the_selection_then_the_schedule() {
     assert_eq!(reply["kind"], "schedule");
     assert!(reply["id"].as_i64().unwrap() > message_id);
     assert_eq!(reply["payload"]["complete"], true);
-    assert_eq!(messages_of(&app, LINH, &id).await.len(), 2);
+    assert_eq!(messages_after_offer(&app, LINH, &id).await.len(), 2);
     assert_eq!(model.calls(), 1);
 }
 
@@ -3410,7 +3519,7 @@ async fn s4_7_the_selection_lists_default_to_empty() {
     let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
     body["pinnedIds"] = Value::Null;
     let t = schedule_turn(&app, body).await;
-    let messages = messages_of(&app, LINH, &CONVERSATION.to_string()).await;
+    let messages = messages_after_offer(&app, LINH, &CONVERSATION.to_string()).await;
     let selection = &messages[0];
     assert_eq!(selection["id"], t.accepted["messageId"]);
     assert_eq!(
@@ -3453,7 +3562,7 @@ async fn s4_2_past_120_seconds_the_turn_ends_with_agent_failed() {
     );
     let t = schedule_turn(&app, plan_body("2026-12-05", &["p001"])).await;
     assert_error_message(&t.reply, ProblemType::AgentFailed);
-    let all = messages_of(&app, LINH, &CONVERSATION.to_string()).await;
+    let all = messages_after_offer(&app, LINH, &CONVERSATION.to_string()).await;
     let kinds: Vec<&str> = all.iter().map(|m| m["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["selection", "error"]);
 }
