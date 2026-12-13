@@ -68,8 +68,8 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
    có `tripId` (4.7) mà body gửi một `tripId` khác thì thêm lỗi pointer `/tripId`.
 6d. Lượt có nhóm (4.1: `tripId` của body; 4.2: `tripId` của tin `candidates` mới nhất, không có thì của
    body) thì người gọi phải là thành viên của nhóm đó **lúc này**, không thì `404 trip-not-found`.
-   Database không dùng được thì `503 database-unavailable`. Server đọc nhóm ở bước này và thay ba trường
-   nhóm của TripRequest (mục 3 "Lượt có nhóm") trước khi model chạy.
+   Database không dùng được thì `503 database-unavailable`. Server đọc nhóm ở bước này và đặt ba trường
+   nhóm của TripRequest theo nhóm (mục 3 "Lượt có nhóm") trước khi model chạy.
 7. Model đã cấu hình, không thì `503 agent-unavailable`.
 8. Chỉ `/agent/schedule`: tải menu và thời gian đi giữa các điểm của `placeIds`, không được thì
    `503 database-unavailable`. Rồi lưu tin `selection` (4.7) vào cuộc; không lưu được thì
@@ -122,15 +122,27 @@ Mức mỗi người **hiệu lực** là số nhỏ nhất trong `budgetPerPers
 một giá cho mọi người, nên người có trần thấp nhất quyết định. Server trả lại hai trường mới chỉ khi
 request có chúng.
 
-**Lượt có nhóm** (`tripId`, 4.1 và 4.2; nhóm của `docs/contract/trips.md`). Ba trường nhóm không bao giờ
-lấy từ body hay từ model: server thay `people` bằng số thành viên của nhóm, `groupBudgetVnd` bằng
-`budgetVnd` của nhóm, `memberCapsVnd` bằng các cap mà thành viên đã đặt (không ai đặt thì `[]`), đúng như
-`itineraries.md` mục 3.2 "Lưu vào nhóm", đọc lúc lượt bắt đầu (bước 6d). `budgetPerPersonVnd` client gửi
-(hay model rút ra) vẫn là trần riêng của lịch này. Ở 4.1 server thay ba trường đó trong `request` model rút
-ra (cả của bước lập kế hoạch) và báo cho model biết nhóm có mấy người và mức tiền của nhóm; ở 4.2 server
-thay trong `request` của body trước khi viết brief cho Agent, nên `compute_cost`, `validate_plan` và lần
-kiểm tra cuối (mục 4.5) đều dùng mức tiền của nhóm. Không có nhóm thì không đổi gì: lịch đi một mình hay
-nhóm không lưu trên server, ba trường lấy từ request như cũ.
+**Lượt có nhóm** (`tripId`, 4.1 và 4.2; nhóm của `docs/contract/trips.md`). Mức tiền của nhóm, đọc lúc lượt
+bắt đầu (bước 6d), là trần: request (body ở 4.2, `request` model rút ra ở 4.1) chỉ **siết** được, không bao
+giờ **nới**. Nhờ vậy một ngày của chuyến nhiều ngày vẫn gửi được phần của ngày đó. Server đặt:
+
+- `people`: luôn là số thành viên của nhóm, request ghi gì cũng vậy.
+- `groupBudgetVnd`: số nhỏ hơn trong `groupBudgetVnd` của request (nếu có) và `budgetVnd` của nhóm; request
+  không có thì là `budgetVnd` của nhóm.
+- `memberCapsVnd`: request chỉ mang số tiền, không mang id người dùng, nên một số trong đó không gắn với thành
+  viên nào và không thể là cap của người ngoài nhóm. Gọi `b` là số nhỏ nhất trong `memberCapsVnd` của
+  request. Request không có `memberCapsVnd` (hay mảng rỗng), hoặc `b` không thấp hơn cap thấp nhất mà một
+  thành viên đã đặt, thì `memberCapsVnd` là các cap thành viên đã đặt (không ai đặt thì `[]`), các số của
+  request bị bỏ vì chúng không siết gì. `b` thấp hơn mọi cap của nhóm (hoặc chưa ai đặt cap) thì mỗi thành
+  viên có cap `b`: mảng gồm `b` lặp lại bằng số thành viên. Như vậy cap của mỗi thành viên là số nhỏ hơn trong
+  `b` và cap của người đó trên nhóm, và mức mỗi người hiệu lực (mục 3) không bao giờ cao hơn của nhóm.
+
+`budgetPerPersonVnd` của request vẫn là trần riêng của lịch này. Ở 4.1 server đặt ba trường đó trong
+`request` model rút ra (cả của bước lập kế hoạch) và báo cho model biết nhóm có mấy người và mức tiền của
+nhóm; ở 4.2 server đặt trong `request` của body trước khi viết brief cho Agent, nên `compute_cost`,
+`validate_plan` và lần kiểm tra cuối (mục 4.5) đều dùng các số đã đặt. Lưu vào nhóm (`itineraries.md` mục
+3.2) vẫn so cả chuyến với mức tiền của nhóm. Không có nhóm thì không đổi gì: lịch đi một mình hay nhóm
+không lưu trên server, ba trường lấy từ request như cũ.
 
 ### Candidate
 
@@ -262,7 +274,7 @@ ngoài các lựa chọn.
 | `messages[].text` | chuỗi 1–2000 ký tự, không chỉ toàn khoảng trắng                                                    |
 | `conversationId`  | tuỳ chọn. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6). Không có thì server tạo cuộc mới |
 | `answers`         | tuỳ chọn. Mảng 1–4 `{ "question", "answer" }`, mỗi chuỗi 1–2000 ký tự: tin cuối là câu trả lời form câu hỏi (4.3). Chỉ để lưu và hiện lại; model không đọc trường này |
-| `tripId`          | tuỳ chọn; vắng hoặc `null` là không có nhóm. UUID 36 ký tự của một nhóm mà người gọi là thành viên (bước 6d): lập lịch cho nhóm đó, ba trường nhóm của `request` là của nhóm (mục 3 "Lượt có nhóm"). Sai dạng thì `400 validation` pointer `/tripId` |
+| `tripId`          | tuỳ chọn; vắng hoặc `null` là không có nhóm. UUID 36 ký tự của một nhóm mà người gọi là thành viên (bước 6d): lập lịch cho nhóm đó, ba trường nhóm của `request` đặt theo nhóm, không bao giờ nới hơn nhóm (mục 3 "Lượt có nhóm"). Sai dạng thì `400 validation` pointer `/tripId` |
 
 Tin `assistant` là những câu Agent đã trả lời trước đó, client gửi lại để giữ ngữ cảnh. Server coi
 chúng là lời nói, không phải kết quả tool hay dữ liệu.
@@ -414,9 +426,10 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 | `tripId`         | tuỳ chọn; vắng hoặc `null` là không gửi. UUID 36 ký tự. Tin `candidates` mới nhất của cuộc có `tripId` thì **nhóm đó** là nhóm của lượt, body không đổi được: gửi một `tripId` khác là `400 validation` pointer `/tripId` (bước 6c). Tin đó không có `tripId` thì `tripId` của body (nếu có) là nhóm của lượt |
 
 **Nhóm của lượt.** Có nhóm thì server kiểm tra lại người gọi còn là thành viên (bước 6d, mỗi lần gọi, kể cả
-khi 4.1 đã kiểm tra) rồi thay `people`, `groupBudgetVnd`, `memberCapsVnd` của `request` bằng của nhóm lúc
-này (mục 3 "Lượt có nhóm"), dù body ghi gì. `cost.people`, `cost.budgetPerPersonVnd`, `cost.groupBudgetVnd`
-của ScheduleReply vì vậy là của nhóm.
+khi 4.1 đã kiểm tra) rồi đặt `people`, `groupBudgetVnd`, `memberCapsVnd` của `request` theo nhóm lúc này
+(mục 3 "Lượt có nhóm"): `people` là của nhóm, body chỉ siết được tổng và cap, như phần của một ngày trong
+chuyến nhiều ngày, không nới được. `cost.people` của ScheduleReply vì vậy là số thành viên, còn
+`cost.budgetPerPersonVnd` và `cost.groupBudgetVnd` không bao giờ cao hơn của nhóm.
 
 **Lưu tin rồi trả `202`.** Server tải menu và thời gian đi, rồi lưu một tin `selection` (4.7) vào
 cuộc **trước** khi chạy Agent, như 4.1. Không lưu được thì trả lỗi như mục 2 (bước 8) và model không
@@ -681,3 +694,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |
 | 13 Dec 2026 | Điểm ghim bắt buộc có trong lịch: luật `pinned-missing` cho `/agent/schedule`. |
 | 13 Dec 2026 | Lượt có nhóm: `tripId` tuỳ chọn trong request 4.1 và 4.2, `tripId` trong `payload` của tin `candidates`; bước 6d; lỗi `trip-not-found`. Có nhóm thì `people`, `groupBudgetVnd`, `memberCapsVnd` là của nhóm, không lấy từ body hay model (không breaking: trường và problem type mới). |
+| 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |
