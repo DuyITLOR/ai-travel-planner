@@ -118,7 +118,8 @@ request có chúng.
 
 ### Candidate
 
-Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do server điền từ `places`.
+Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). Mọi trường trừ `score` và `reason` do server
+điền từ `places`.
 
 ```json
 {
@@ -136,8 +137,9 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | Trường           | Luật                                                                      |
 | ---------------- | ------------------------------------------------------------------------- |
 | `ticketPriceVnd` | số nguyên, hoặc `null` khi dữ liệu không có giá vé                        |
-| `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm                          |
+| `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm; `0` ở điểm server thêm (model chưa chấm) |
 | `reason`         | một câu tiếng Việt, tối đa 300 ký tự                                       |
+| `addedByServer`  | `true` khi server thêm điểm này cho đủ 8 (mục 4.1); không có (không phải `false`) khi Agent chọn. Web cho người dùng phân biệt hai loại |
 
 ### ScheduleReply
 
@@ -346,9 +348,22 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 
 - `question`: còn thiếu ngày, khung giờ, số người hoặc mức chi; hoặc tin nhắn không phải chuyện lập lịch
   ở TP.HCM, khi đó `text` từ chối ngắn gọn và hỏi lại về chuyến đi. Agent không trả lời câu hỏi tự do.
-- `candidates`: 1–12 điểm, xếp theo `score` giảm dần, mỗi `placeId` một lần. Chỉ gồm điểm có giờ mở và
-  ít nhất một món (data/README.md). Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào
-  `warnings`. Bỏ xong không còn điểm nào thì là tin `error` với `agent-failed`.
+- `candidates`: 1–12 điểm, mỗi `placeId` một lần: trước là các điểm Agent chọn, xếp theo `score` giảm
+  dần; sau là các điểm server thêm (nếu có). Chỉ gồm điểm có giờ mở và ít nhất một món (data/README.md).
+  Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào `warnings`. Bỏ xong không còn điểm nào
+  thì là tin `error` với `agent-failed`.
+- **Ít nhất 8 điểm khi dữ liệu đủ.** Bỏ xong mà Agent còn dưới 8 điểm thì server thêm bằng code (không
+  gọi model) cho đủ 8, chỉ lấy điểm **đủ điều kiện**: mở cửa ngày `request.day` (`opening_hours` của thứ
+  đó có ít nhất một khung), có ít nhất một món, chưa có trong danh sách. Thứ tự lấy: trước các điểm mà
+  các lần `search_places` của lượt này (của model hay của bước lập kế hoạch, mục 4.4) đã trả về, theo thứ
+  tự chúng hiện ra; rồi các điểm còn lại của dữ liệu, điểm trùng nhiều sở thích hơn trước (so `interests`
+  của điểm với `request.interests` và sở thích trong hồ sơ của `get_profile`), bằng nhau thì theo
+  `placeId`. Điểm thêm có `addedByServer: true`, `score` 0 và `reason` đúng câu
+  `Server thêm để đủ 8 điểm: mở cửa ngày đi và có món trong dữ liệu.`
+- Dữ liệu không có đủ điểm đủ điều kiện để tới 8 thì `candidates` có ít hơn 8 điểm và `warnings` có câu
+  `Chỉ có <n> điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày <day> và có món, chưa đủ 8.`
+  (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`), sau câu về id bị bỏ nếu có. Danh sách
+  ngắn không bao giờ im lặng.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
 - `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi bước lập kế
@@ -654,3 +669,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | Thêm `limitReached` trong ScheduleReply: chạm giới hạn thì web hiện cảnh báo đỏ, kể cả khi lịch qua hết luật. |
 | 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |
 | 13 Dec 2026 | Điểm ghim bắt buộc có trong lịch: luật `pinned-missing` cho `/agent/schedule`. |
+| 13 Dec 2026 | Tin `candidates` có ít nhất 8 điểm khi dữ liệu đủ: server thêm điểm đủ điều kiện (`addedByServer`, mới trong Candidate), thiếu thì `warnings` nói vì sao (không breaking: trường mới). |
