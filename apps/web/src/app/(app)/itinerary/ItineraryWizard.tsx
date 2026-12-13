@@ -266,16 +266,16 @@ export function ItineraryWizard({
           conversationId: accepted.conversationId,
           text: reply.text,
           ...reply.payload,
-          // Không có nhóm: tổng và mức trần là số người dùng nhập ở form, gắn vào yêu cầu để
-          // server kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại. Có nhóm: yêu cầu
-          // đã mang số người, tổng và các cap của nhóm, server không đọc số của form.
+          // Tổng của nhóm và mức trần là số người dùng nhập ở form (phần của ngày này khi chuyến
+          // nhiều ngày): gắn vào yêu cầu để server kiểm tra ở bước xếp lịch và lúc lưu, không nhờ
+          // model chép lại. Có nhóm thì server chỉ dùng chúng khi chúng thấp hơn mức của nhóm.
           // Ngày và mức chi của ngày này cũng lấy từ form: Agent lập từng ngày của chuyến.
           request: {
             ...reply.payload.request,
             ...(v.days > 1
               ? { day, budgetPerPersonVnd: perPersonVnd(dayTotal, reply.payload.request.people) }
               : {}),
-            ...(group ? {} : groupFields(reply.payload.request.people, dayTotal, dayCap)),
+            ...groupFields(reply.payload.request.people, dayTotal, dayCap),
           },
         };
         remember({ values: v, offer, choices: {}, done: before });
