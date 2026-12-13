@@ -12,7 +12,9 @@ import { type PlannerPlace, draftFrom } from '@/lib/itinerary/manual';
 import { weekdayName } from '@/lib/itinerary/request';
 import { routeDays } from '@/lib/itinerary/route';
 import type { GroupOption } from '@/lib/trips/groups';
+import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import styles from '../itinerary.module.css';
+import { RuleWarnings } from '../RuleWarnings';
 import { ManualBuilder } from '../ManualBuilder';
 import { RouteMap } from '../RouteMap';
 import { CostPanel, ScheduleTimeline, vnd } from '../ScheduleTimeline';
@@ -128,12 +130,15 @@ export function SavedItinerary({
           ) : (
             <div role="status" className={styles.ok}>
               <strong>{justSaved ? 'Đã lưu thay đổi' : 'Lịch đã lưu'}</strong>
-              <span>
-                Đạt mọi luật: giờ mở cửa · không chồng giờ · đường đi xe máy · mưa ở điểm ngoài trời
-                · ngân sách
-              </span>
+              <span>Đạt mọi luật: {checkedRulesLine(itinerary.warnings)}</span>
             </div>
           )}
+          <RuleWarnings
+            warnings={itinerary.warnings}
+            label={(w) =>
+              multi && w.day ? `Ngày ${itinerary.days.findIndex((d) => d.day === w.day) + 1}: ` : ''
+            }
+          />
 
           <div className={styles.layout}>
             <section className={styles.card} aria-labelledby="saved-day">

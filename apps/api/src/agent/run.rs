@@ -1065,5 +1065,6 @@ async fn schedule_inner(
         cost: best.cost,
         violations: best.violations,
         warnings,
+        rule_warnings: best.warnings,
     })
 }

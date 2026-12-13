@@ -918,6 +918,9 @@ pub struct ScheduleReply {
     /// ScheduleReply): the web shows a red warning even when `complete` is true.
     pub limit_reached: bool,
     pub warnings: Vec<String>,
+    /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked` on a day
+    /// without a forecast). Never blocks and never counts towards `complete`.
+    pub rule_warnings: Vec<Violation>,
 }
 
 // ---------- chat history views (sections 4.6, 4.7) ----------

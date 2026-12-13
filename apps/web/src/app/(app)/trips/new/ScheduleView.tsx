@@ -54,10 +54,14 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
           </div>
         </div>
       )}
-      {plan.warnings.length > 0 && (
+      {(plan.warnings.length > 0 || plan.ruleWarnings.length > 0) && (
         <ul className={styles.notes}>
           {plan.warnings.map((w) => (
             <li key={w}>{w}</li>
+          ))}
+          {/* Cảnh báo của bộ luật (rain-unchecked, ...): không chặn, hiện như ghi chú. */}
+          {plan.ruleWarnings.map((w, i) => (
+            <li key={`${w.rule}-${w.placeId ?? ''}-${i}`}>{w.message}</li>
           ))}
         </ul>
       )}
