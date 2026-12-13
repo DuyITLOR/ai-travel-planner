@@ -35,8 +35,12 @@ export async function checkItinerary(
 }
 
 /** 4.2: lưu một lịch mới. Lịch còn vi phạm thì api trả `422 plan-rejected`. */
-export async function createItinerary(input: ItineraryInput) {
-  return apiCall('POST', '/itineraries', Itinerary, { token: await accessToken(), body: input });
+export async function createItinerary(input: ItineraryInput, idempotencyKey: string) {
+  return apiCall('POST', '/itineraries', Itinerary, {
+    token: await accessToken(),
+    body: input,
+    idempotencyKey,
+  });
 }
 
 /** 4.5: thay toàn bộ một lịch đã lưu. */

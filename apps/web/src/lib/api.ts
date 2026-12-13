@@ -66,6 +66,8 @@ type CallOptions = {
   /** Sent as JSON. */
   body?: unknown;
   signal?: AbortSignal;
+  /** `Idempotency-Key` header: created once per user action and reused for its retries. */
+  idempotencyKey?: string;
 };
 
 /**
@@ -88,11 +90,12 @@ export async function apiCall<T>(
   method: string,
   path: string,
   schema: Schema<T> | null,
-  { token, body, signal }: CallOptions = {},
+  { token, body, signal, idempotencyKey }: CallOptions = {},
 ): Promise<T | void> {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
+  if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
 
   const res = await fetch(`${API_URL}${path}`, {
     method,
