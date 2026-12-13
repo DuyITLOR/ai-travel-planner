@@ -2893,7 +2893,10 @@ fn s4_1_the_contract_examples_are_a_202_and_4_7_messages() {
 }
 #[tokio::test]
 async fn s4_2_schedule_saved_into_the_conversation() {
-    let model = Scripted::new(vec![question("Ngày nào?"), says(example_answer())]);
+    let model = Scripted::new(vec![
+        candidates(&["p001", "p091", "p126"]),
+        says(example_answer()),
+    ]);
     let app = app_history(&model, &history(Mode::Working));
     let id = start_conversation(&app, LINH, "Mai đi bảo tàng").await;
     let t = schedule_turn(
@@ -2909,7 +2912,8 @@ async fn s4_2_schedule_saved_into_the_conversation() {
         .iter()
         .map(|m| m["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["text", "question", "selection", "schedule"]);
+    // Confirmation 1 picks among an offer (section 4.2 step 6c), so the agent offered first.
+    assert_eq!(kinds, ["text", "candidates", "selection", "schedule"]);
     assert_eq!(messages[2]["id"], t.accepted["messageId"]);
     let last = &messages[3];
     assert_eq!(last, &t.reply);
@@ -3014,7 +3018,7 @@ async fn s4_6_401_then_503() {
 async fn s4_7_reads_messages_in_order() {
     let model = Scripted::new(vec![
         question("Mấy người?"),
-        question("Mấy giờ?"),
+        candidates(&["p001", "p091", "p126"]),
         says(example_answer()),
     ]);
     let app = app_history(&model, &history(Mode::Working));
@@ -3029,7 +3033,7 @@ async fn s4_7_reads_messages_in_order() {
         "conversationId": id
     });
     let t = turn(&app, body).await;
-    assert_eq!(t.reply["kind"], "question");
+    assert_eq!(t.reply["kind"], "candidates");
     scheduled(
         &app,
         with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
@@ -3050,7 +3054,7 @@ async fn s4_7_reads_messages_in_order() {
             ("user", "text"),
             ("assistant", "question"),
             ("user", "answers"),
-            ("assistant", "question"),
+            ("assistant", "candidates"),
             ("user", "selection"),
             ("assistant", "schedule"),
         ]
@@ -3081,7 +3085,7 @@ async fn s4_7_reads_messages_in_order() {
 #[tokio::test]
 async fn s4_7_context_tokens_of_a_reply_and_null_elsewhere() {
     let model = Scripted::new(vec![
-        with_usage(question("Mấy người?"), 2000, 48),
+        with_usage(candidates(&["p001", "p091", "p126"]), 2000, 48),
         with_usage(says(example_answer()), 5000, 300),
     ]);
     let app = app_history(&model, &history(Mode::Working));
