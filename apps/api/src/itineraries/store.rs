@@ -9,6 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::model::{Itinerary, ItineraryInput, LIST_MAX, Summary};
@@ -21,6 +22,9 @@ pub enum StoreError {
     ProfileNotFound,
     /// `trip_id` is not a trip the caller is a member of (section 3.2 "Lưu vào nhóm").
     TripNotFound,
+    /// Another request of the same caller stored this `Idempotency-Key` first (a race): read it
+    /// again with `find_by_key`.
+    KeyTaken,
     /// The database's own checks refused values the api had accepted. It is still the client's
     /// input, so it is answered as `validation`.
     Rejected,
@@ -32,10 +36,27 @@ pub enum StoreError {
 pub type StoreResult<T> = Result<T, StoreError>;
 pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = StoreResult<T>> + Send + 'a>>;
 
+/// The `Idempotency-Key` of a save (contract section 4.2) and what it was sent with: the request
+/// body as JSON, compared whole (field order does not matter in a `Value`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveKey {
+    pub key: String,
+    pub fingerprint: Value,
+}
+
 /// Every call acts as `user`. Writes touch only that user's own itineraries; reads also see the
 /// itineraries saved into a trip `user` is a member of.
 pub trait ItineraryStore: Send + Sync {
-    fn create(&self, user: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary>;
+    /// With `key`, the key is kept with the itinerary; one the caller already holds is
+    /// `KeyTaken`.
+    fn create(
+        &self,
+        user: Uuid,
+        input: ItineraryInput,
+        key: Option<SaveKey>,
+    ) -> StoreFuture<'_, Itinerary>;
+    /// The caller's itinerary saved with `key`, and the body it was saved with.
+    fn find_by_key(&self, user: Uuid, key: &str) -> StoreFuture<'_, Option<(Uuid, Value)>>;
     /// The caller's itineraries, last saved first, at most `LIST_MAX`.
     fn list(&self, user: Uuid) -> StoreFuture<'_, Vec<Summary>>;
     /// The itineraries saved into `trip`, last saved first, at most `LIST_MAX`; none when the
@@ -64,6 +85,8 @@ struct Inner {
     /// Members of each trip, as `trip_members` holds them.
     trip_members: HashMap<Uuid, HashSet<Uuid>>,
     itineraries: HashMap<Uuid, (Uuid, Itinerary)>,
+    /// `(user, Idempotency-Key)` → the itinerary and its body; removed with the itinerary.
+    keys: HashMap<(Uuid, String), (Uuid, Value)>,
     /// Each write is one millisecond after the previous one, so `updatedAt` always moves.
     clock: i64,
 }
@@ -161,13 +184,23 @@ impl InMemoryItineraryStore {
 }
 
 impl ItineraryStore for InMemoryItineraryStore {
-    fn create(&self, user: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
+    fn create(
+        &self,
+        user: Uuid,
+        input: ItineraryInput,
+        key: Option<SaveKey>,
+    ) -> StoreFuture<'_, Itinerary> {
         Box::pin(async move {
             let mut inner = self.lock();
             if !inner.accounts.contains(&user) {
                 return Err(StoreError::ProfileNotFound);
             }
             inner.may_save(user, &input)?;
+            if let Some(k) = &key
+                && inner.keys.contains_key(&(user, k.key.clone()))
+            {
+                return Err(StoreError::KeyTaken);
+            }
             let now = inner.tick();
             let itinerary = Itinerary {
                 id: Uuid::new_v4(),
@@ -179,8 +212,18 @@ impl ItineraryStore for InMemoryItineraryStore {
             inner
                 .itineraries
                 .insert(itinerary.id, (user, itinerary.clone()));
+            if let Some(k) = key {
+                inner
+                    .keys
+                    .insert((user, k.key), (itinerary.id, k.fingerprint));
+            }
             Ok(itinerary)
         })
+    }
+
+    fn find_by_key(&self, user: Uuid, key: &str) -> StoreFuture<'_, Option<(Uuid, Value)>> {
+        let found = self.lock().keys.get(&(user, key.to_string())).cloned();
+        Box::pin(async move { Ok(found) })
     }
 
     fn list(&self, user: Uuid) -> StoreFuture<'_, Vec<Summary>> {
@@ -250,6 +293,7 @@ impl ItineraryStore for InMemoryItineraryStore {
             match inner.itineraries.get(&id) {
                 Some((owner, _)) if *owner == user => {
                     inner.itineraries.remove(&id);
+                    inner.keys.retain(|_, (kept, _)| *kept != id);
                     Ok(())
                 }
                 _ => Err(StoreError::NotFound),

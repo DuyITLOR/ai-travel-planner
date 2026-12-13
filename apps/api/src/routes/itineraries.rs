@@ -8,10 +8,13 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::posts::{json_response, read_object, validation};
+use super::{
+    plans::IDEMPOTENCY_KEY,
+    posts::{json_response, read_object, validation},
+};
 use crate::{
     AppState,
     agent::{
@@ -26,13 +29,16 @@ use crate::{
             CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, apply_trip, check_trip,
             fold_budget, parse_check, parse_itinerary, place_ids, trip_dates,
         },
-        store::StoreError,
+        store::{SaveKey, StoreError},
     },
     problem::{Problem, ProblemType},
     trips::{model::Trip, store::StoreError as TripStoreError},
 };
 
 type IdPath = Result<Path<String>, PathRejection>;
+
+/// Section 4.2: the longest `Idempotency-Key`, as for `POST /plans/{planId}/save`.
+const MAX_KEY_LEN: usize = 255;
 
 fn not_found() -> Problem {
     Problem::new(ProblemType::ItineraryNotFound, "No itinerary with this id.")
@@ -61,6 +67,9 @@ fn to_problem(err: StoreError) -> Problem {
         ),
         // Bad client input is never a 500, even when it is the database that noticed.
         StoreError::TripNotFound => trip_not_found(),
+        // Only a race between two saves of one key gets here, and the route reads the key again
+        // first; answered as the reuse it is.
+        StoreError::KeyTaken => key_reused(),
         StoreError::Rejected => validation(vec![field_error(
             "",
             "contains a value the server cannot store",
@@ -71,6 +80,60 @@ fn to_problem(err: StoreError) -> Problem {
             Problem::internal()
         }
     }
+}
+
+fn key_reused() -> Problem {
+    Problem::new(
+        ProblemType::IdempotencyKeyReused,
+        "This Idempotency-Key was already used to save a different itinerary.",
+    )
+}
+
+/// Step 2 of section 4.2: no header is no key; one header must be 1 to 255 printable ASCII
+/// characters after trimming spaces; two headers are a guess, so refused.
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Problem> {
+    let mut keys = headers.get_all(IDEMPOTENCY_KEY).iter();
+    let Some(first) = keys.next() else {
+        return Ok(None);
+    };
+    std::str::from_utf8(first.as_bytes())
+        .ok()
+        .filter(|_| keys.next().is_none())
+        .map(|k| k.trim_matches(' '))
+        .filter(|k| {
+            !k.is_empty()
+                && k.len() <= MAX_KEY_LEN
+                && k.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        })
+        .map(|k| Some(k.to_string()))
+        .ok_or_else(|| {
+            Problem::new(
+                ProblemType::IdempotencyKeyMissing,
+                "Send at most one Idempotency-Key header of 1 to 255 printable ASCII characters, e.g. a UUID.",
+            )
+        })
+}
+
+/// The saved itinerary of `key`, when the caller already used it: `Ok(Some)` with the same body,
+/// `422 idempotency-key-reused` with another one.
+async fn replay(state: &AppState, user: Uuid, key: &SaveKey) -> Result<Option<Itinerary>, Problem> {
+    let Some((id, fingerprint)) = state
+        .itineraries
+        .find_by_key(user, &key.key)
+        .await
+        .map_err(to_problem)?
+    else {
+        return Ok(None);
+    };
+    if fingerprint != key.fingerprint {
+        return Err(key_reused());
+    }
+    state
+        .itineraries
+        .get(user, id)
+        .await
+        .map(Some)
+        .map_err(to_problem)
 }
 
 fn place_problem(err: PlaceStoreError) -> Problem {
@@ -224,26 +287,65 @@ async fn handle_create(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
+    // 2. Idempotency-Key, when there is one.
+    let key = idempotency_key(&headers)?;
     // 3. Content-Type, 4. size, 5. JSON.
     let obj = read_object(&headers, body).await?;
+    let key = key.map(|key| SaveKey {
+        key,
+        fingerprint: Value::Object(obj.clone()),
+    });
     // 6. The fields.
     let input = parse_itinerary(&obj).map_err(validation)?;
-    // 7. The trip, when there is one: the caller's, and its limits.
+    // 7. The trip, when there is one: the caller's, and its limits. Only then a stored save is
+    // handed back, so someone who left the trip never gets it.
     let input = with_trip_limits(&state, user, input).await?;
+    if let Some(key) = &key
+        && let Some(saved) = replay(&state, user, key).await?
+    {
+        return created(&state, user, saved, true).await;
+    }
     // 8. The rules.
     let data = place_data(&state, &input.place_ids()).await?;
     let rains = rains_on(&state, &input.dates()).await;
     reject_violations(&input, &data, &rains)?;
     // 9. Write; the store finds out whether the account has a `profiles` row.
-    let saved = state
+    let saved = match state
         .itineraries
-        .create(user, fold_budget(input))
+        .create(user, fold_budget(input), key.clone())
         .await
-        .map_err(to_problem)?;
-    let saved = with_trip_view(&state, user, saved).await?;
+    {
+        Ok(saved) => saved,
+        // Two saves of one key at once: the other one won; answer as its replay.
+        Err(StoreError::KeyTaken) => match &key {
+            Some(key) => replay(&state, user, key).await?.ok_or_else(key_reused)?,
+            None => return Err(key_reused()),
+        },
+        Err(e) => return Err(to_problem(e)),
+    };
+    created(&state, user, saved, false).await
+}
+
+/// `201` with the itinerary as the caller sees it now, its `Location`, and
+/// `Idempotent-Replayed: true` when it was saved by an earlier request.
+async fn created(
+    state: &AppState,
+    user: Uuid,
+    saved: Itinerary,
+    replayed: bool,
+) -> Result<Response, Problem> {
+    let saved = with_trip_view(state, user, saved).await?;
+    let data = place_data(state, &saved.input.place_ids()).await?;
+    let rains = rains_on(state, &saved.input.dates()).await;
     let mut res = json_response(StatusCode::CREATED, &view(&saved, user, &data, &rains));
     if let Ok(location) = HeaderValue::from_str(&format!("/itineraries/{}", saved.id)) {
         res.headers_mut().insert(header::LOCATION, location);
+    }
+    if replayed {
+        res.headers_mut().insert(
+            header::HeaderName::from_static("idempotent-replayed"),
+            HeaderValue::from_static("true"),
+        );
     }
     Ok(res)
 }
