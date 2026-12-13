@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { AgentStop, AgentViolation, Candidate, ScheduleReply, TripRequest } from './agent';
+import {
+  AgentStop,
+  AgentViolation,
+  Candidate,
+  RuleWarning,
+  ScheduleReply,
+  TripRequest,
+} from './agent';
 import { Vnd } from './plan';
 
 /**
@@ -46,6 +53,10 @@ export type ItineraryStop = z.infer<typeof ItineraryStop>;
 export const ItineraryViolation = AgentViolation.and(z.object({ day: Day.optional() }));
 export type ItineraryViolation = z.infer<typeof ItineraryViolation>;
 
+/** Section 3.1 `warnings`: a RuleWarning, with `day` on a trip of more than one day. */
+export const ItineraryWarning = RuleWarning.and(z.object({ day: Day.optional() }));
+export type ItineraryWarning = z.infer<typeof ItineraryWarning>;
+
 const DayCount = z.number().int().min(1).max(ITINERARY_DAYS_MAX);
 
 /** Section 3.1 DayView, with the stops of an itinerary. */
@@ -55,6 +66,7 @@ export const ItineraryDay = z
     stops: z.array(ItineraryStop),
     cost: Cost,
     violations: z.array(AgentViolation),
+    warnings: z.array(RuleWarning).default([]),
   })
   .passthrough();
 export type ItineraryDay = z.infer<typeof ItineraryDay>;
@@ -66,6 +78,7 @@ export const CheckDay = z
     stops: z.array(AgentStop),
     cost: Cost,
     violations: z.array(AgentViolation),
+    warnings: z.array(RuleWarning).default([]),
   })
   .passthrough();
 export type CheckDay = z.infer<typeof CheckDay>;
@@ -88,6 +101,8 @@ export const Itinerary = z
     stops: z.array(ItineraryStop),
     cost: Cost,
     violations: z.array(ItineraryViolation),
+    /** Never blocks a save; data from before 13 Dec 2026 lacks it. */
+    warnings: z.array(ItineraryWarning).default([]),
     complete: z.boolean(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -103,6 +118,7 @@ export const ItineraryCheck = z
     stops: z.array(AgentStop),
     cost: Cost,
     violations: z.array(ItineraryViolation),
+    warnings: z.array(ItineraryWarning).default([]),
     complete: z.boolean(),
   })
   .passthrough();
