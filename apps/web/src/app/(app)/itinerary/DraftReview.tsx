@@ -60,6 +60,17 @@ export function DraftReview({
             </ul>
           )}
         </div>
+      ) : plan.limitReached ? (
+        <div role="alert" className={styles.alert}>
+          <strong>Agent đã chạm giới hạn: lịch qua mọi luật, nhưng hãy xem kỹ trước khi lưu</strong>
+          {plan.warnings.length > 0 && (
+            <ul>
+              {plan.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       ) : (
         <div role="status" className={styles.ok}>
           <strong>Lịch đạt mọi luật kiểm tra</strong>
@@ -75,7 +86,7 @@ export function DraftReview({
             Lịch trong ngày
           </h2>
           <p className={styles.agentLine}>{plan.text}</p>
-          {plan.warnings.length > 0 && (
+          {plan.warnings.length > 0 && (broken || !plan.limitReached) && (
             <ul className={styles.notes}>
               {plan.warnings.map((w) => (
                 <li key={w}>{w}</li>

@@ -11,6 +11,8 @@ const vnd = (amount: number) => `${money.format(amount)}đ`;
  */
 export function ScheduleView({ plan }: { plan: ScheduleReply }) {
   const draft = !plan.complete || plan.violations.length > 0;
+  // Chạm giới hạn (12 lần gọi tool, 90 giây, 2 vòng sửa) cũng là cảnh báo đỏ, kể cả khi lịch qua luật.
+  const danger = draft || plan.limitReached;
   return (
     <section className={styles.panel} aria-labelledby="schedule-title">
       <h2 id="schedule-title" className={styles.panelTitle}>
@@ -18,7 +20,7 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
       </h2>
       <p className={styles.summary}>{plan.text}</p>
 
-      {draft && (
+      {danger && (
         <div role="alert" className={styles.danger}>
           <svg
             aria-hidden="true"
@@ -36,7 +38,11 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
             <path d="M12 9v4M12 17h.01" />
           </svg>
           <div className={styles.dangerBody}>
-            <strong>Lịch này chỉ là bản nháp: còn vi phạm, hãy kiểm tra trước khi đi.</strong>
+            <strong>
+              {draft
+                ? 'Lịch này chỉ là bản nháp: còn vi phạm, hãy kiểm tra trước khi đi.'
+                : 'Agent đã chạm giới hạn: lịch qua mọi luật, nhưng hãy xem kỹ trước khi đi.'}
+            </strong>
             {plan.violations.length > 0 && (
               <ul>
                 {plan.violations.map((v, i) => (

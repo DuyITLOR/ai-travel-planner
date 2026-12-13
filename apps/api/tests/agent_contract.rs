@@ -1233,6 +1233,73 @@ async fn s4_4_schedule_answers_after_the_12th_tool_call() {
     assert!(plan["warnings"][0].as_str().unwrap().contains("12"));
 }
 
+// ---------- section 3 ScheduleReply: limitReached, the red warning ----------
+
+#[tokio::test]
+async fn s3_limit_reached_after_12_tool_calls_even_when_the_plan_passes() {
+    let mut steps: Vec<Step> = (0..12)
+        .map(|_| {
+            calls(
+                "get_travel_time",
+                json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+            )
+        })
+        .collect();
+    steps.push(says(example_answer()));
+    let model = Scripted::new(steps);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
+}
+
+#[tokio::test]
+async fn s3_limit_reached_at_the_deadline_even_when_the_plan_passes() {
+    let model = Scripted::new(vec![calls("validate_plan", example_answer()), Step::Hang]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_deadline(Duration::from_millis(300));
+    let plan = scheduled(
+        &build_app(&config(), state),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
+}
+
+#[tokio::test]
+async fn s3_limit_reached_after_two_repair_rounds() {
+    let closed = say(json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]}));
+    let model = Scripted::with_fallback(vec![], Some(closed));
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-07", &["p002"])).await;
+    assert_eq!(plan["complete"], false);
+    assert_eq!(plan["limitReached"], true);
+}
+
+#[tokio::test]
+async fn s3_no_limit_reached_when_one_repair_round_fixes_the_plan() {
+    let closed = json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]});
+    let fixed = json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(closed), says(fixed)]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-07", &["p001", "p002"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], false);
+}
+
 #[tokio::test]
 async fn s4_4_suggest_answers_after_the_12th_tool_call() {
     // Two calls in the 12th turn: the one past the limit is answered but not run.

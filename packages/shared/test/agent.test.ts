@@ -122,6 +122,17 @@ describe('agent schemas', () => {
     expect(TripRequest.safeParse({ ...base, budgetPerPersonVnd: 0.5 }).success).toBe(false);
   });
 
+  it('limitReached is a boolean, read as false on a message stored before it existed', () => {
+    const example = scheduleExample();
+    expect(example.limitReached).toBe(false);
+    const hit = ScheduleReply.parse({ ...example, limitReached: true });
+    expect(hit.limitReached).toBe(true);
+    const older = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'limitReached'));
+    expect(Object.keys(older)).not.toContain('limitReached');
+    expect(ScheduleReply.parse(older).limitReached).toBe(false);
+    expect(ScheduleReply.safeParse({ ...example, limitReached: 'yes' }).success).toBe(false);
+  });
+
   it('ignores fields it does not know', () => {
     const reply = { ...scheduleExample(), weather: { rain: 0.1 } };
     expect(ScheduleReply.safeParse(reply).success).toBe(true);
