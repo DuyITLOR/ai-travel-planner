@@ -387,7 +387,7 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 | ---------------- | ----------------------------------------------------------------------------------- |
 | `request`        | một TripRequest (mục 3)                                                             |
 | `placeIds`       | mảng 1–12 id dạng `p` + 3 chữ số, không trùng: các điểm người dùng giữ lại sau xác nhận 1, theo thứ tự hiện trên thẻ. Mỗi id phải nằm trong `candidates` của tin `candidates` mới nhất của cuộc (bước 6c) |
-| `pinnedIds`      | tuỳ chọn, mặc định `[]`. Mảng 0–12 id, không trùng, mỗi id phải có trong `placeIds`: các điểm người dùng ghim. Chỉ để lưu và hiện lại; chưa có nghĩa "bắt buộc có trong lịch" |
+| `pinnedIds`      | tuỳ chọn, mặc định `[]`. Mảng 0–12 id, không trùng, mỗi id phải có trong `placeIds`: các điểm người dùng ghim. **Điểm đã ghim bắt buộc có trong lịch**: Agent được báo điểm nào đã ghim, và lịch thiếu một điểm ghim là vi phạm `pinned-missing` (mục 4.5), được gửi lại cho Agent sửa như mọi vi phạm khác |
 | `droppedIds`     | tuỳ chọn, mặc định `[]`. Mảng 0–12 id dạng `p` + 3 chữ số, không trùng, không id nào có trong `placeIds`: các điểm người dùng bỏ. Chỉ để lưu và hiện lại; không tra database (bước 6 chỉ tra `placeIds`) |
 | `conversationId` | **bắt buộc**. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6), có tin `candidates` vừa hiện |
 
@@ -497,9 +497,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 | `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo; không có dự báo thì luật không chạy. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
 | `over-budget`           | `cost.perPersonVnd` lớn hơn `cost.budgetPerPersonVnd` (mức mỗi người hiệu lực, mục 3). Bằng thì được          |
 | `over-group-budget`     | request có `groupBudgetVnd` và `cost.totalVnd` lớn hơn nó. Bằng thì được                                      |
+| `pinned-missing`        | chỉ `/agent/schedule`: một id trong `pinnedIds` của request không có trong `stops`. `placeId` là điểm đó. Lịch đã lưu (`/itineraries`) không mang ghim nên không có luật này |
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
-`travel-too-long`); rồi `over-budget`, cuối cùng `over-group-budget`.
+`travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
+`pinnedIds`.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -648,3 +650,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
 | 10 Dec 2026 | Theo brief của môn: 7 tool (thêm `get_profile`, `get_weather`, mục 4.4); luật `rain-outdoor` và `over-group-budget` (4.5); `groupBudgetVnd`, `memberCapsVnd` trong TripRequest, `cost.groupBudgetVnd` (không breaking: trường và mã luật mới). Giới hạn giữ 12 lần gọi tool, 2 vòng sửa, 90 giây. |
 | 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |
+| 13 Dec 2026 | Điểm ghim bắt buộc có trong lịch: luật `pinned-missing` cho `/agent/schedule`. |
