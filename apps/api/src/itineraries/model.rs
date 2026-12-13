@@ -473,6 +473,19 @@ pub struct CheckedTrip {
     pub days: Vec<CheckedDay>,
     pub cost: CostView,
     pub violations: Vec<TripViolation>,
+    /// Section 3.1 `warnings`: the days' RuleWarnings, tagged with their day like violations.
+    pub warnings: Vec<TripViolation>,
+}
+
+/// `list` with `day` on each element (a trip of more than one day), or without.
+fn on_day(list: &[Violation], day: Option<&str>) -> Vec<TripViolation> {
+    list.iter()
+        .cloned()
+        .map(|violation| TripViolation {
+            violation,
+            day: day.map(str::to_string),
+        })
+        .collect()
 }
 
 /// The rules of section 3.2 on every day of a trip. `rains[d]` is day `d`'s hourly rain, when
@@ -491,15 +504,8 @@ pub fn check_trip(
         let checked = check_stops(request, stops, data, rain(0).as_ref());
         return CheckedTrip {
             cost: checked.cost.clone(),
-            violations: checked
-                .violations
-                .iter()
-                .cloned()
-                .map(|violation| TripViolation {
-                    violation,
-                    day: None,
-                })
-                .collect(),
+            violations: on_day(&checked.violations, None),
+            warnings: on_day(&checked.warnings, None),
             days: vec![CheckedDay {
                 day: request.day.clone(),
                 checked,
@@ -508,6 +514,7 @@ pub fn check_trip(
     }
 
     let mut violations = Vec::new();
+    let mut warnings = Vec::new();
     let mut days = Vec::with_capacity(day_count);
     for (d, date) in dates.into_iter().enumerate() {
         let one_day = TripRequest {
@@ -521,16 +528,8 @@ pub fn check_trip(
         let mut checked = check_stops(&one_day, &todays, data, rain(d).as_ref());
         // The day's cost against the trip's amounts, so `budgetPerPersonVnd` reads the same.
         checked.cost = cost(&checked.stops, request);
-        violations.extend(
-            checked
-                .violations
-                .iter()
-                .cloned()
-                .map(|violation| TripViolation {
-                    violation,
-                    day: Some(date.clone()),
-                }),
-        );
+        violations.extend(on_day(&checked.violations, Some(&date)));
+        warnings.extend(on_day(&checked.warnings, Some(&date)));
         days.push(CheckedDay { day: date, checked });
     }
 
@@ -588,6 +587,7 @@ pub fn check_trip(
         days,
         cost: trip,
         violations,
+        warnings,
     }
 }
 
@@ -622,6 +622,8 @@ pub struct DayView<S> {
     pub stops: Vec<S>,
     pub cost: CostView,
     pub violations: Vec<Violation>,
+    /// The day's RuleWarnings, without `day` (section 3.1 DayView).
+    pub warnings: Vec<Violation>,
 }
 
 /// Section 3.3.
@@ -633,6 +635,7 @@ pub struct CheckView {
     pub stops: Vec<StopView>,
     pub cost: CostView,
     pub violations: Vec<TripViolation>,
+    pub warnings: Vec<TripViolation>,
     pub complete: bool,
 }
 
@@ -646,6 +649,7 @@ impl CheckView {
                 stops: d.checked.stops,
                 cost: d.checked.cost,
                 violations: d.checked.violations,
+                warnings: d.checked.warnings,
             })
             .collect();
         Self {
@@ -655,6 +659,7 @@ impl CheckView {
             cost: trip.cost,
             complete: trip.violations.is_empty(),
             violations: trip.violations,
+            warnings: trip.warnings,
         }
     }
 }
@@ -710,6 +715,8 @@ pub struct ItineraryView {
     pub stops: Vec<ItineraryStopView>,
     pub cost: CostView,
     pub violations: Vec<TripViolation>,
+    /// Never blocks a save and never counts towards `complete` (section 3.1 `warnings`).
+    pub warnings: Vec<TripViolation>,
     pub complete: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -737,6 +744,7 @@ impl ItineraryView {
                     stops: with_notes(day.checked.stops, &stored),
                     cost: day.checked.cost,
                     violations: day.checked.violations,
+                    warnings: day.checked.warnings,
                 }
             })
             .collect();
@@ -755,6 +763,7 @@ impl ItineraryView {
             cost: trip.cost,
             complete: trip.violations.is_empty(),
             violations: trip.violations,
+            warnings: trip.warnings,
             created_at: timestamp(itinerary.created_at),
             updated_at: timestamp(itinerary.updated_at),
         }
