@@ -4,6 +4,11 @@
 //! policies and column grants of `supabase/migrations/*_create_itineraries.sql` still decide
 //! what a user may read and write. An itinerary and its stops are written in that one
 //! transaction: a reader never sees one without the other.
+//!
+//! A transaction that writes marks itself with `app.itinerary_writer = 'api'` first
+//! ([`as_writer`]): the database refuses every write to the two tables without that mark, so a
+//! client calling PostgREST with its own token cannot store a plan that skipped the rules
+//! (contract, "Chỉ api ghi được lịch"; `supabase/migrations/*_itineraries_only_through_api.sql`).
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -21,6 +26,16 @@ use crate::{
     },
     db::{Db, begin_as},
 };
+
+/// Marks this transaction as the api writing itineraries; the mark ends with the transaction.
+/// PostgREST clients run no SQL, so they cannot set it.
+async fn as_writer(tx: &mut Transaction<'static, Postgres>) -> StoreResult<()> {
+    sqlx::query("select set_config('app.itinerary_writer', 'api', true)")
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
 
 pub struct PgItineraryStore {
     db: Db,
@@ -426,6 +441,7 @@ impl PgItineraryStore {
     ) -> StoreResult<Itinerary> {
         let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
         let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+        as_writer(&mut tx).await?;
         let r = &input.request;
         let query = sqlx::query_as(if id.is_some() { UPDATE_SQL } else { INSERT_SQL })
             .bind(user.to_string())
@@ -522,6 +538,7 @@ impl ItineraryStore for PgItineraryStore {
         Box::pin(async move {
             let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
             let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            as_writer(&mut tx).await?;
             let done = sqlx::query(DELETE_SQL)
                 .bind(id.to_string())
                 .bind(user.to_string())

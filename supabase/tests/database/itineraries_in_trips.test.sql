@@ -24,6 +24,10 @@ insert into public.places (id, name, category, category_vi, district, address, l
           'Chỉ để test', 'indoor', 0, 1, 60, '{}'::jsonb, '2026-12-11', '{}'::jsonb)
   on conflict (id) do nothing;
 
+-- Các lệnh ghi dưới đây là của api (chỉ api ghi được lịch, xem itineraries_api_only.test.sql),
+-- nên đánh dấu như api đánh dấu; RLS vẫn quyết định ai ghi được gì.
+select set_config('app.itinerary_writer', 'api', true);
+
 -- ---------- A lưu lịch vào nhóm ----------
 set local role authenticated;
 select set_config('request.jwt.claims',
