@@ -14,6 +14,9 @@ Lịch là **riêng tư**: mỗi người chỉ đọc và ghi lịch của chí
 vẫn chỉ người đã lưu. Lịch chỉ tới được nhóm qua bước lưu này, tức là sau khi qua bộ luật với mức tiền của
 nhóm (mục 3.2 "Lưu vào nhóm"). api chạy mọi truy vấn dưới quyền của người gọi, nên RLS trong
 `supabase/migrations/*_create_itineraries.sql` và `*_itineraries_in_trips.sql` vẫn là lớp chặn cuối.
+**Chỉ api ghi được lịch.** Thêm, sửa hay xoá một lịch hoặc điểm dừng của nó mà không qua api (ví dụ gọi
+thẳng PostgREST bằng anon key và token của mình) bị database từ chối với `42501`, vì như vậy là lách bộ
+luật: một lịch sai luật sẽ tới được nhóm. Đọc qua PostgREST vẫn theo RLS như trên.
 Test: `apps/api/tests/itineraries_contract.rs` đọc bảng lỗi ở mục 2 của file này.
 
 ## 1. Quy ước
@@ -349,3 +352,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 10 Dec 2026 | Bản đầu. |
 | 10 Dec 2026 | Thêm chuyến nhiều ngày (1–7): `days` trong ItineraryInput, `dayCount`, `days` trong Itinerary và ItineraryCheck, `dayCount` trong ItinerarySummary, `day` của vi phạm. Mức tiền của `request` là cho cả chuyến. Lịch một ngày không đổi. |
 | 11 Dec 2026 | Lưu vào nhóm: `tripId` trong ItineraryInput, `tripId` và `mine` trong Itinerary, `tripId` trong ItinerarySummary, `GET /trips/{tripId}/itineraries` (4.7), lỗi `trip-not-found`. Bộ luật dùng mức tiền của nhóm lúc lưu và lúc đọc. |
+| 13 Dec 2026 | Chỉ api ghi được lịch và điểm dừng; ghi thẳng qua PostgREST bị từ chối (`42501`). |
