@@ -26,3 +26,8 @@ node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl \
 ```
 
 `--no-model` ranks the places by shared interests without calling a model; it also passes.
+
+Limits of each request: at most 12 tool calls, by construction, and 90 seconds for the whole run.
+The ranking call must be done by nine tenths of the 90 seconds, each model attempt bounded by 40
+seconds and by the time left. When the time is up the CLI stops waiting for the model, ranks by
+interests and still writes the plan; its line on stderr says `ranked by interests (deadline ...)`.

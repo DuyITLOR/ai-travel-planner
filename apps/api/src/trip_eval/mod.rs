@@ -4,6 +4,15 @@
 //! The brief's fallback architecture (section 5): code calls the tools in a fixed order, the model
 //! only orders the candidate places by the members' interests, and a greedy algorithm places the
 //! times. `validate_plan` runs the eval's rules before a plan is written.
+//!
+//! The limits of one request (brief 4.4, eval `TOOL_LIMIT` and `TIME_LIMIT`): at most 12 tool
+//! calls, by construction (`tools::plan_calls`), and 90 seconds for the whole run (`RUN_DEADLINE`).
+//! The tools answer from memory in milliseconds; only the ranking call waits. It must be done by
+//! nine tenths of the deadline, the last tenth kept for scheduling, cost and the validator. Each
+//! model attempt gets at most `MODEL_TIMEOUT` and never more than the time left before that. When
+//! the time is up, the run stops waiting for the model and ranks by interests, as when the model
+//! fails; `RunOutput::fallback` starts with `deadline`, and a plan is still written. `run_with`
+//! takes the deadline, so a test can use a short one; `run` uses `RUN_DEADLINE`.
 
 pub mod data;
 pub mod planner;
