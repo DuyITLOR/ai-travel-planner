@@ -2,11 +2,10 @@
 //! `tool-log.jsonl` đúng định dạng `eval/README.md`.
 //!
 //! ```text
-//! cd apps/api
-//! cargo run --release --bin agent_eval -- \
-//!   --data ../../data --requests ../../eval/dev-set/requests.jsonl --out ../../runs/dev
-//! node ../../eval/eval.mjs --data ../../data --requests ../../eval/dev-set/requests.jsonl \
-//!   --plans ../../runs/dev/plans.jsonl --tools ../../runs/dev/tool-log.jsonl
+//! cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
+//!   --data data --requests eval/dev-set/requests.jsonl --out runs/dev
+//! node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl \
+//!   --plans runs/dev/plans.jsonl --tools runs/dev/tool-log.jsonl
 //! ```
 //!
 //! Model: `LLM_GATEWAY_*` trong `apps/api/.env`, như api. `--no-model` (hoặc thiếu biến) thì
@@ -139,7 +138,10 @@ fn args() -> anyhow::Result<Args> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    // Run from apps/api the `.env` is found directly; run from the repo root it is apps/api/.env.
+    if dotenvy::dotenv().is_err() {
+        dotenvy::from_path("apps/api/.env").ok();
+    }
     // reqwest is built without a default TLS provider; a second install is a no-op error.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args = args()?;
