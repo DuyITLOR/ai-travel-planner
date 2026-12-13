@@ -131,6 +131,14 @@ impl InMemoryTripStore {
         self.lock().accounts.insert(user, display_name.to_string());
     }
 
+    /// Takes `user` out of `trip`, as deleting their `trip_members` row would. For tests: the
+    /// api has no endpoint for it yet.
+    pub fn remove_member(&self, trip: Uuid, user: Uuid) {
+        if let Some(stored) = self.lock().trips.get_mut(&trip) {
+            stored.trip.members.retain(|m| m.user_id != user);
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }

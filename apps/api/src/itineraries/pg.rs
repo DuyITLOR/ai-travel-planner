@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     model::{DAYS_MAX, Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
-    store::{ItineraryStore, StoreError, StoreFuture, StoreResult},
+    store::{ItineraryStore, SaveKey, StoreError, StoreFuture, StoreResult},
 };
 use crate::{
     agent::{
@@ -68,8 +68,11 @@ fn db_error(err: sqlx::Error) -> StoreError {
 fn write_error(err: sqlx::Error) -> StoreError {
     let db = err.as_database_error();
     let state = db.and_then(|d| d.code());
-    let trip_key = db.and_then(|d| d.constraint()) == Some("itineraries_trip_id_fkey");
+    let constraint = db.and_then(|d| d.constraint());
+    let trip_key = constraint == Some("itineraries_trip_id_fkey");
+    let save_key = constraint == Some("itineraries_user_idempotency_key_idx");
     match state.as_deref() {
+        Some("23505") if save_key => StoreError::KeyTaken,
         Some("23503") if trip_key => StoreError::TripNotFound,
         Some("42501") => StoreError::TripNotFound,
         Some("23503") => StoreError::ProfileNotFound,
@@ -107,10 +110,11 @@ macro_rules! ts {
 const INSERT_SQL: &str = concat!(
     "insert into public.itineraries
        (user_id, title, day, start_time, end_time, people, budget_per_person_vnd, interests,
-        origin, source, conversation_id, day_count, trip_id)
+        origin, source, conversation_id, day_count, trip_id, idempotency_key,
+        idempotency_fingerprint)
      values ($1::uuid, $2, $3::date, $4, $5, $6, $7, $8, $9, $10,
         (select c.id from public.agent_conversations c
-          where c.id = $11::uuid and c.user_id = $1::uuid), $12, $13::uuid)
+          where c.id = $11::uuid and c.user_id = $1::uuid), $12, $13::uuid, $14, $15::jsonb)
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -118,7 +122,11 @@ const INSERT_SQL: &str = concat!(
     ", conversation_id::text"
 );
 
-/// As `INSERT_SQL`, plus `$14` the itinerary id.
+/// The caller's itinerary saved with an `Idempotency-Key` (`$2`), and the body it was saved with.
+const FIND_KEY_SQL: &str = "select id::text, idempotency_fingerprint::text from public.itineraries
+     where user_id = $1::uuid and idempotency_key = $2";
+
+/// As `INSERT_SQL` without the key, plus `$14` the itinerary id.
 const UPDATE_SQL: &str = concat!(
     "update public.itineraries
         set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
@@ -438,6 +446,7 @@ impl PgItineraryStore {
         user: Uuid,
         id: Option<Uuid>,
         input: ItineraryInput,
+        key: Option<SaveKey>,
     ) -> StoreResult<Itinerary> {
         let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
         let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
@@ -459,7 +468,9 @@ impl PgItineraryStore {
             .bind(input.trip_id.map(|t| t.to_string()));
         let row: Option<WrittenRow> = match id {
             Some(id) => query.bind(id.to_string()),
-            None => query,
+            None => query
+                .bind(key.as_ref().map(|k| k.key.clone()))
+                .bind(key.as_ref().map(|k| k.fingerprint.to_string())),
         }
         .fetch_optional(&mut *tx)
         .await
@@ -480,8 +491,35 @@ impl PgItineraryStore {
 }
 
 impl ItineraryStore for PgItineraryStore {
-    fn create(&self, user: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
-        Box::pin(self.write(user, None, input))
+    fn create(
+        &self,
+        user: Uuid,
+        input: ItineraryInput,
+        key: Option<SaveKey>,
+    ) -> StoreFuture<'_, Itinerary> {
+        Box::pin(self.write(user, None, input, key))
+    }
+
+    fn find_by_key(&self, user: Uuid, key: &str) -> StoreFuture<'_, Option<(Uuid, Value)>> {
+        let key = key.to_string();
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let row: Option<(String, String)> = sqlx::query_as(FIND_KEY_SQL)
+                .bind(user.to_string())
+                .bind(&key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            let Some((id, fingerprint)) = row else {
+                return Ok(None);
+            };
+            let id = Uuid::parse_str(&id).map_err(|e| StoreError::Internal(e.to_string()))?;
+            let fingerprint = serde_json::from_str(&fingerprint)
+                .map_err(|e| StoreError::Internal(e.to_string()))?;
+            Ok(Some((id, fingerprint)))
+        })
     }
 
     fn list(&self, user: Uuid) -> StoreFuture<'_, Vec<Summary>> {
@@ -531,7 +569,7 @@ impl ItineraryStore for PgItineraryStore {
     }
 
     fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
-        Box::pin(self.write(user, Some(id), input))
+        Box::pin(self.write(user, Some(id), input, None))
     }
 
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()> {

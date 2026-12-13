@@ -148,9 +148,10 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/itineraries.md`.
-    pub const ITINERARIES: [ProblemType; 12] = [
+    pub const ITINERARIES: [ProblemType; 14] = [
         Self::InvalidJson,
         Self::Validation,
+        Self::IdempotencyKeyMissing,
         Self::Unauthenticated,
         Self::ItineraryNotFound,
         Self::TripNotFound,
@@ -159,6 +160,7 @@ impl ProblemType {
         Self::BodyTooLarge,
         Self::UnsupportedMediaType,
         Self::PlanRejected,
+        Self::IdempotencyKeyReused,
         Self::Internal,
         Self::DatabaseUnavailable,
     ];
