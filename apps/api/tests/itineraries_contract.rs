@@ -637,7 +637,7 @@ async fn s4_3_lists_only_the_callers_itineraries_last_saved_first() {
         summary,
         json!({ "id": second, "title": "Thứ Bảy cà phê", "source": "manual",
                 "day": "2026-12-12", "start": "08:00", "end": "21:00", "people": 2,
-                "dayCount": 1, "stopCount": 2 })
+                "dayCount": 1, "stopCount": 2, "tripId": null })
     );
 }
 

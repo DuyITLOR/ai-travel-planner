@@ -2,10 +2,11 @@
 //! `ProblemType::POSTS` the table of `docs/contract/posts.md`, `ProblemType::AGENT` the table of
 //! `docs/contract/agent.md` and `ProblemType::TRAVEL_PROFILE` the table of
 //! `docs/contract/travel-profile.md` and `ProblemType::WEATHER` the table of
-//! `docs/contract/weather.md` and `ProblemType::ITINERARIES` the table of
-//! `docs/contract/itineraries.md` and `ProblemType::NOTEBOOK` the table of
-//! `docs/contract/notebook.md` and `ProblemType::DIRECTIONS` the table of
-//! `docs/contract/directions.md`; the contract tests (`tests/*_contract.rs`) fail if code
+//! `docs/contract/weather.md`, `ProblemType::TRIPS` the table of `docs/contract/trips.md`,
+//! `ProblemType::ITINERARIES` the table of `docs/contract/itineraries.md`,
+//! `ProblemType::NOTEBOOK` the table of `docs/contract/notebook.md` and
+//! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md`; the contract tests
+//! (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
 use axum::{
@@ -44,6 +45,12 @@ pub enum ProblemType {
     AgentUnavailable,
     ConversationNotFound,
     WeatherUnavailable,
+    NotTripOwner,
+    NotOwnCap,
+    TripNotFound,
+    InviteNotFound,
+    TripFull,
+    InviteExpired,
     ItineraryNotFound,
     PlaceNotFound,
     CheckinRequired,
@@ -121,12 +128,32 @@ impl ProblemType {
         Self::WeatherUnavailable,
     ];
 
+    /// The problems of `docs/contract/trips.md`.
+    pub const TRIPS: [ProblemType; 15] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::NotTripOwner,
+        Self::NotOwnCap,
+        Self::TripNotFound,
+        Self::ProfileNotFound,
+        Self::InviteNotFound,
+        Self::MethodNotAllowed,
+        Self::TripFull,
+        Self::InviteExpired,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
+    ];
+
     /// The problems of `docs/contract/itineraries.md`.
-    pub const ITINERARIES: [ProblemType; 11] = [
+    pub const ITINERARIES: [ProblemType; 12] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
         Self::ItineraryNotFound,
+        Self::TripNotFound,
         Self::ProfileNotFound,
         Self::MethodNotAllowed,
         Self::BodyTooLarge,
@@ -188,6 +215,12 @@ impl ProblemType {
             Self::AgentUnavailable => "agent-unavailable",
             Self::ConversationNotFound => "conversation-not-found",
             Self::WeatherUnavailable => "weather-unavailable",
+            Self::NotTripOwner => "not-trip-owner",
+            Self::NotOwnCap => "not-own-cap",
+            Self::TripNotFound => "trip-not-found",
+            Self::InviteNotFound => "invite-not-found",
+            Self::TripFull => "trip-full",
+            Self::InviteExpired => "invite-expired",
             Self::ItineraryNotFound => "itinerary-not-found",
             Self::PlaceNotFound => "place-not-found",
             Self::CheckinRequired => "checkin-required",
@@ -204,15 +237,20 @@ impl ProblemType {
             Self::NotPlanOwner
             | Self::NotVerifiedBusiness
             | Self::NotPostAuthor
-            | Self::NotCommentAuthor => StatusCode::FORBIDDEN,
+            | Self::NotCommentAuthor
+            | Self::NotTripOwner
+            | Self::NotOwnCap => StatusCode::FORBIDDEN,
             Self::PlanNotFound
             | Self::PostNotFound
             | Self::CommentNotFound
             | Self::ProfileNotFound
             | Self::ConversationNotFound
+            | Self::TripNotFound
+            | Self::InviteNotFound
             | Self::ItineraryNotFound
             | Self::PlaceNotFound => StatusCode::NOT_FOUND,
-            Self::VersionConflict | Self::CheckinRequired => StatusCode::CONFLICT,
+            Self::VersionConflict | Self::TripFull | Self::CheckinRequired => StatusCode::CONFLICT,
+            Self::InviteExpired => StatusCode::GONE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -252,6 +290,12 @@ impl ProblemType {
             Self::AgentUnavailable => "The planning agent is unavailable",
             Self::ConversationNotFound => "Conversation not found",
             Self::WeatherUnavailable => "Weather unavailable",
+            Self::NotTripOwner => "Not the trip's owner",
+            Self::NotOwnCap => "Not your own cap",
+            Self::TripNotFound => "Trip not found",
+            Self::InviteNotFound => "Invite not found",
+            Self::TripFull => "Trip is full",
+            Self::InviteExpired => "Invite expired",
             Self::ItineraryNotFound => "Itinerary not found",
             Self::PlaceNotFound => "Place not found",
             Self::CheckinRequired => "Check-in required",

@@ -16,11 +16,14 @@ export function PostActions({
   liked,
   count,
   signedIn,
+  idPrefix = 'comment',
 }: {
   postId: string;
   liked: boolean;
   count: number;
   signedIn: boolean;
+  /** Cùng giá trị với `CommentForm` đi kèm; khung xem chi tiết dùng tiền tố riêng để id không trùng. */
+  idPrefix?: string;
 }) {
   const [state, setOptimistic] = useOptimistic({ liked, count });
   const [, startTransition] = useTransition();
@@ -61,7 +64,7 @@ export function PostActions({
           </svg>
         </button>
         {signedIn && (
-          <label htmlFor={`comment-${postId}`} className={styles.icon} aria-label="Bình luận">
+          <label htmlFor={`${idPrefix}-${postId}`} className={styles.icon} aria-label="Bình luận">
             <svg
               aria-hidden="true"
               width="24"
@@ -85,7 +88,13 @@ export function PostActions({
   );
 }
 
-export function CommentForm({ postId }: { postId: string }) {
+export function CommentForm({
+  postId,
+  idPrefix = 'comment',
+}: {
+  postId: string;
+  idPrefix?: string;
+}) {
   const [state, dispatch, isPending] = useActionState<ActionState, FormData>(addComment, {});
   const [, startSend] = useTransition();
   // Có kiểm soát và gửi bằng onSubmit: React 19 tự xoá form sau `action` kể cả khi lỗi,
@@ -104,7 +113,7 @@ export function CommentForm({ postId }: { postId: string }) {
     startSend(() => dispatch(form));
   }
 
-  const inputId = `comment-${postId}`;
+  const inputId = `${idPrefix}-${postId}`;
   return (
     <>
       <form onSubmit={onSubmit} className={styles.commentForm}>

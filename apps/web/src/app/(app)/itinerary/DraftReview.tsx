@@ -16,6 +16,7 @@ export function DraftReview({
   saveLabel = 'Lưu lịch',
   progress,
   route,
+  target,
   onSave,
   onEditManually,
   onPickAgain,
@@ -31,6 +32,8 @@ export function DraftReview({
   progress?: ReactNode;
   /** Bản đồ lộ trình (có chọn ngày nếu chuyến nhiều ngày), trên danh sách lịch. */
   route?: ReactNode;
+  /** Ô "Lưu vào" (riêng mình hay một nhóm), hiện ngay trên nút lưu. */
+  target?: ReactNode;
   onSave: () => void;
   /** Mở lịch này trong màn xếp thủ công để sửa giờ, món, thêm bớt điểm. */
   onEditManually: () => void;
@@ -88,6 +91,7 @@ export function DraftReview({
           <CostPanel cost={plan.cost} />
 
           <div className={styles.actions}>
+            {target}
             <button
               type="button"
               className={styles.submit}

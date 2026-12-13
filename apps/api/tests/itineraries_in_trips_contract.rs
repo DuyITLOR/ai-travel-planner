@@ -1,0 +1,497 @@
+//! Contract tests for saving an itinerary into a group, following docs/contract/itineraries.md
+//! (section 3.2 "Lưu vào nhóm", 4.2, 4.4–4.7). Section numbers in the test names point at that
+//! file. Itineraries, trips and place data live in memory and tokens are checked against a
+//! fixed secret: these tests reach no network.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
+
+use atp_api::{
+    AppState,
+    agent::{
+        model::{MenuItem, Place, TravelTime},
+        store::InMemoryPlaceStore,
+    },
+    auth::{AUDIENCE, JwtVerifier},
+    build_app,
+    config::Config,
+    db::Db,
+    itineraries::store::InMemoryItineraryStore,
+    problem::{ProblemType, TYPE_BASE},
+    trips::{
+        model::{NewTrip, TripPatch},
+        store::{InMemoryTripStore, TripStore},
+    },
+};
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Method, Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+// ---------- fixture ----------
+
+const SECRET: &str = "itineraries-in-trips-test-secret-not-a-real-one";
+/// Creates the trip.
+const LINH: Uuid = Uuid::from_u128(0x6f1c_2f9e_4f7b_4c8e_9a51_0f8a_2a3b_1c22);
+/// Joins it.
+const MINH: Uuid = Uuid::from_u128(0x0b7e_1d2c_1111_4222_8333_9444_5555_6666);
+/// Never joins.
+const KHOA: Uuid = Uuid::from_u128(0x0c7e_1d2c_1111_4222_8333_9444_5555_7777);
+
+/// Open 08:00–22:00 every day.
+fn place(id: &str, name: &str) -> Place {
+    let hours: HashMap<String, Vec<Vec<String>>> =
+        ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            .into_iter()
+            .map(|d| (d.to_string(), vec![vec!["08:00".into(), "22:00".into()]]))
+            .collect();
+    Place {
+        id: id.into(),
+        name: name.into(),
+        category: "cafe".into(),
+        district: "Quận 1".into(),
+        indoor_outdoor: "indoor".into(),
+        ticket_price_vnd: None,
+        price_level: 1,
+        typical_duration_min: 60,
+        opening_hours: hours,
+        interests: vec![],
+    }
+}
+
+fn item(place: &str, id: &str, price: i64) -> MenuItem {
+    MenuItem {
+        item_id: id.into(),
+        place_id: place.into(),
+        name: id.into(),
+        kind: "drink".into(),
+        price_vnd: price,
+    }
+}
+
+/// Two places 20 minutes apart.
+fn places() -> InMemoryPlaceStore {
+    let travel = |a: &str, b: &str, minutes| TravelTime {
+        from_place_id: a.into(),
+        to_place_id: b.into(),
+        minutes,
+    };
+    InMemoryPlaceStore {
+        places: vec![place("p001", "Quán Một"), place("p002", "Quán Hai")],
+        menu: vec![
+            item("p001", "p001-a", 30_000),
+            item("p002", "p002-a", 45_000),
+        ],
+        travel: vec![
+            travel("p001", "p001", 0),
+            travel("p002", "p002", 0),
+            travel("p001", "p002", 20),
+            travel("p002", "p001", 20),
+        ],
+        unavailable: false,
+    }
+}
+
+/// 105 000 đ a person: two of `p001-a` and one `p002-a`. The client says one person.
+fn example(trip: Option<Uuid>) -> Value {
+    json!({
+        "title": "Cà phê cả nhóm",
+        "tripId": trip,
+        "request": { "day": "2026-12-12", "start": "08:00", "end": "21:00", "people": 1,
+                     "budgetPerPersonVnd": 500000, "interests": [] },
+        "stops": [
+            { "placeId": "p001", "start": "09:00", "end": "10:00",
+              "items": [{ "itemId": "p001-a", "quantity": 2 }] },
+            { "placeId": "p002", "start": "10:30", "end": "11:30",
+              "items": [{ "itemId": "p002-a", "quantity": 1 }] },
+        ],
+    })
+}
+
+struct World {
+    app: Router,
+    trips: Arc<InMemoryTripStore>,
+    itineraries: Arc<InMemoryItineraryStore>,
+    trip: Uuid,
+}
+
+/// LINH's trip with `budget`, which MINH joined; KHOA is in no trip.
+async fn world(budget: i64) -> World {
+    let trips = Arc::new(InMemoryTripStore::default());
+    let itineraries = Arc::new(InMemoryItineraryStore::default());
+    for (user, name) in [(LINH, "Linh"), (MINH, "Minh"), (KHOA, "Khoa")] {
+        trips.insert_account(user, name);
+        itineraries.insert_account(user);
+    }
+    let created = trips
+        .create(
+            LINH,
+            NewTrip {
+                name: "Cuối tuần".into(),
+                budget_vnd: budget,
+            },
+        )
+        .await
+        .unwrap();
+    let token = created.invite.expect("a new trip has an invite").token;
+    trips.join(MINH, token).await.unwrap();
+    // The itinerary store sees the same members `trip_members` would hold.
+    itineraries.insert_trip_member(created.id, LINH);
+    itineraries.insert_trip_member(created.id, MINH);
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(itineraries.clone())
+        .with_trips(trips.clone())
+        .with_places(Arc::new(places()))
+        .with_auth(JwtVerifier::new(Some(SECRET)));
+    let config = Config {
+        port: 0,
+        web_origins: vec!["http://localhost:3000".into()],
+        database_url: None,
+    };
+    World {
+        app: build_app(&config, state),
+        trips,
+        itineraries,
+        trip: created.id,
+    }
+}
+
+fn token(user: Uuid) -> String {
+    let exp = chrono::Utc::now().timestamp() + 3600;
+    encode(
+        &Header::default(),
+        &json!({ "sub": user, "aud": AUDIENCE, "exp": exp, "role": "authenticated" }),
+        &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+// ---------- request helper ----------
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    json: Value,
+}
+
+async fn send(app: &Router, method: Method, path: &str, user: Uuid, body: Option<Value>) -> Res {
+    let mut b = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {}", token(user)));
+    let body = match body {
+        Some(v) => {
+            b = b.header("content-type", "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+    let (parts, body) = res.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    Res {
+        status: parts.status,
+        headers: parts.headers,
+        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+async fn save(w: &World, user: Uuid, body: Value) -> Res {
+    send(&w.app, Method::POST, "/itineraries", user, Some(body)).await
+}
+
+/// Saves `example` into the trip as LINH and returns its id.
+async fn saved_into_trip(w: &World) -> String {
+    let res = save(w, LINH, example(Some(w.trip))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    res.json["id"].as_str().unwrap().to_string()
+}
+
+/// Status and title of `slug` from the contract's table of section 2, not from the code.
+fn contract_row(slug: &str) -> (u16, String) {
+    static TABLE: OnceLock<Vec<(String, u16, String)>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/contract/itineraries.md"
+        );
+        let doc = std::fs::read_to_string(path).expect("docs/contract/itineraries.md exists");
+        doc.lines()
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+                let slug = cells.get(1)?.strip_prefix('`')?.strip_suffix('`')?;
+                let status: u16 = cells.get(2)?.parse().ok()?;
+                Some((slug.to_string(), status, cells.get(3)?.to_string()))
+            })
+            .collect()
+    });
+    table
+        .iter()
+        .find(|(s, _, _)| s == slug)
+        .map(|(_, status, title)| (*status, title.clone()))
+        .unwrap_or_else(|| panic!("`{slug}` is not in the contract's problem table"))
+}
+
+fn assert_problem(res: &Res, kind: ProblemType) {
+    let slug = kind.slug();
+    let (status, title) = contract_row(slug);
+    assert_eq!(res.status.as_u16(), status, "{slug}: {}", res.json);
+    assert_eq!(res.headers["content-type"], "application/problem+json");
+    assert_eq!(res.json["type"], format!("{TYPE_BASE}{slug}"));
+    assert_eq!(res.json["title"], title.as_str());
+}
+
+fn rules(res: &Res) -> Vec<String> {
+    res.json["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["rule"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// ---------- section 3.2: the field ----------
+
+#[tokio::test]
+async fn s3_2_trip_id_is_null_or_a_uuid() {
+    let w = world(10_000_000).await;
+    let mut body = example(None);
+    body["tripId"] = json!("nhom-cua-toi");
+    let res = save(&w, LINH, body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(res.json["errors"][0]["pointer"], "/tripId");
+
+    let res = save(&w, LINH, example(None)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["tripId"], Value::Null);
+    assert_eq!(res.json["request"]["people"], 1);
+}
+
+// ---------- section 3.2 "Lưu vào nhóm", 4.2 ----------
+
+#[tokio::test]
+async fn s3_2_only_a_member_saves_into_a_trip() {
+    let w = world(10_000_000).await;
+    let res = save(&w, KHOA, example(Some(w.trip))).await;
+    assert_problem(&res, ProblemType::TripNotFound);
+    let res = save(&w, LINH, example(Some(Uuid::new_v4()))).await;
+    assert_problem(&res, ProblemType::TripNotFound);
+    assert!(w.itineraries.is_empty(), "nothing was saved");
+}
+
+#[tokio::test]
+async fn s3_2_the_group_total_is_checked_for_every_member() {
+    // 105 000 đ a person for 2 members is 210 000 đ: over a 150 000 đ total, although the
+    // client said one person.
+    let w = world(150_000).await;
+    let res = save(&w, MINH, example(Some(w.trip))).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert!(
+        rules(&res).contains(&"over-group-budget".to_string()),
+        "{}",
+        res.json
+    );
+    assert!(
+        w.itineraries.is_empty(),
+        "a rejected itinerary never reaches the group"
+    );
+}
+
+#[tokio::test]
+async fn s3_2_the_lowest_cap_binds_every_member() {
+    let w = world(10_000_000).await;
+    w.trips
+        .set_cap(MINH, w.trip, MINH, Some(100_000))
+        .await
+        .unwrap();
+    // LINH set no cap, but MINH's 100 000 đ binds the itinerary LINH saves.
+    let res = save(&w, LINH, example(Some(w.trip))).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert!(
+        rules(&res).contains(&"over-budget".to_string()),
+        "{}",
+        res.json
+    );
+    assert!(w.itineraries.is_empty());
+}
+
+#[tokio::test]
+async fn s3_2_a_saved_trip_itinerary_carries_the_group_limits() {
+    let w = world(1_000_000).await;
+    let res = save(&w, LINH, example(Some(w.trip))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["tripId"], w.trip.to_string());
+    assert_eq!(res.json["mine"], true);
+    assert_eq!(res.json["request"]["people"], 2, "the group's size");
+    assert_eq!(res.json["request"]["groupBudgetVnd"], 1_000_000);
+    assert_eq!(res.json["cost"]["totalVnd"], 210_000);
+    assert_eq!(res.json["complete"], true);
+}
+
+// ---------- 4.4 ----------
+
+#[tokio::test]
+async fn s4_4_members_read_a_trip_itinerary_and_outsiders_do_not() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    let path = format!("/itineraries/{id}");
+
+    let res = send(&w.app, Method::GET, &path, MINH, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["mine"], false);
+    assert_eq!(res.json["tripId"], w.trip.to_string());
+
+    let res = send(&w.app, Method::GET, &path, KHOA, None).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+}
+
+#[tokio::test]
+async fn s4_4_a_private_itinerary_stays_private_to_members() {
+    let w = world(1_000_000).await;
+    let res = save(&w, LINH, example(None)).await;
+    let id = res.json["id"].as_str().unwrap().to_string();
+    let res = send(
+        &w.app,
+        Method::GET,
+        &format!("/itineraries/{id}"),
+        MINH,
+        None,
+    )
+    .await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+}
+
+#[tokio::test]
+async fn s3_2_trip_change_is_plan_change() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    w.trips
+        .update(
+            LINH,
+            w.trip,
+            TripPatch {
+                name: None,
+                budget_vnd: Some(150_000),
+            },
+        )
+        .await
+        .unwrap();
+    let res = send(
+        &w.app,
+        Method::GET,
+        &format!("/itineraries/{id}"),
+        MINH,
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["complete"], false);
+    assert!(
+        rules(&res).contains(&"over-group-budget".to_string()),
+        "{}",
+        res.json
+    );
+}
+
+// ---------- 4.5, 4.6 ----------
+
+#[tokio::test]
+async fn s4_5_a_member_who_did_not_save_it_neither_replaces_nor_deletes_it() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    let path = format!("/itineraries/{id}");
+
+    let mut body = example(Some(w.trip));
+    body["title"] = json!("Của Minh");
+    let res = send(&w.app, Method::PUT, &path, MINH, Some(body)).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+    let res = send(&w.app, Method::DELETE, &path, MINH, None).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+
+    let res = send(&w.app, Method::GET, &path, LINH, None).await;
+    assert_eq!(res.json["title"], "Cà phê cả nhóm", "unchanged");
+}
+
+#[tokio::test]
+async fn s4_5_a_put_without_trip_id_takes_it_out_of_the_trip() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    let path = format!("/itineraries/{id}");
+    let res = send(&w.app, Method::PUT, &path, LINH, Some(example(None))).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["tripId"], Value::Null);
+    let res = send(&w.app, Method::GET, &path, MINH, None).await;
+    assert_problem(&res, ProblemType::ItineraryNotFound);
+}
+
+#[tokio::test]
+async fn s4_5_a_put_into_a_trip_runs_the_rules_with_its_limits() {
+    let w = world(150_000).await;
+    let res = save(&w, LINH, example(None)).await;
+    let id = res.json["id"].as_str().unwrap().to_string();
+    let path = format!("/itineraries/{id}");
+    let res = send(
+        &w.app,
+        Method::PUT,
+        &path,
+        LINH,
+        Some(example(Some(w.trip))),
+    )
+    .await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    let res = send(&w.app, Method::GET, &path, LINH, None).await;
+    assert_eq!(
+        res.json["tripId"],
+        Value::Null,
+        "the saved one stays as it was"
+    );
+}
+
+// ---------- 4.7 ----------
+
+#[tokio::test]
+async fn s4_7_members_list_the_itineraries_of_their_trip() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    save(&w, LINH, example(None)).await;
+    let path = format!("/trips/{}/itineraries", w.trip);
+
+    let res = send(&w.app, Method::GET, &path, MINH, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    let list = res.json["itineraries"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "only the one saved into the trip");
+    assert_eq!(list[0]["id"], id.as_str());
+    assert_eq!(list[0]["tripId"], w.trip.to_string());
+
+    let res = send(&w.app, Method::GET, &path, KHOA, None).await;
+    assert_problem(&res, ProblemType::TripNotFound);
+}
+
+#[tokio::test]
+async fn s4_7_a_malformed_or_unknown_trip_is_trip_not_found() {
+    let w = world(1_000_000).await;
+    for path in [
+        "/trips/not-a-uuid/itineraries".to_string(),
+        format!("/trips/{}/itineraries", Uuid::new_v4()),
+    ] {
+        let res = send(&w.app, Method::GET, &path, LINH, None).await;
+        assert_problem(&res, ProblemType::TripNotFound);
+    }
+}
+
+#[tokio::test]
+async fn s4_7_other_methods_are_405_with_allow() {
+    let w = world(1_000_000).await;
+    let path = format!("/trips/{}/itineraries", w.trip);
+    let res = send(&w.app, Method::POST, &path, LINH, Some(json!({}))).await;
+    assert_problem(&res, ProblemType::MethodNotAllowed);
+    assert_eq!(res.headers["allow"], "GET, HEAD");
+}

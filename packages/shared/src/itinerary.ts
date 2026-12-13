@@ -77,6 +77,10 @@ export const Itinerary = z
     title: z.string(),
     source: z.string(),
     conversationId: z.string().uuid().nullable(),
+    /** The group it is saved into (section 3.2 "Lưu vào nhóm"), or `null`. */
+    tripId: z.string().uuid().nullable(),
+    /** The caller saved it: only they replace or delete it. */
+    mine: z.boolean(),
     origin: z.string().nullable(),
     request: TripRequest,
     dayCount: DayCount,
@@ -116,12 +120,13 @@ export const ItinerarySummary = z
     people: z.number().int().min(1).max(20),
     dayCount: DayCount,
     stopCount: z.number().int().min(0),
+    tripId: z.string().uuid().nullable(),
     updatedAt: Timestamp,
   })
   .passthrough();
 export type ItinerarySummary = z.infer<typeof ItinerarySummary>;
 
-/** The `200` of section 4.3. */
+/** The `200` of section 4.3, and of 4.7 `GET /trips/{tripId}/itineraries`. */
 export const ItineraryList = z
   .object({ itineraries: z.array(ItinerarySummary).max(ITINERARY_LIST_MAX) })
   .passthrough();
@@ -142,6 +147,8 @@ export type ItineraryInput = {
   title: string;
   source: ItinerarySource;
   conversationId: string | null;
+  /** Save into this group; `null` keeps it private, and on a `PUT` takes it out of its group. */
+  tripId: string | null;
   origin: string | null;
   request: TripRequest;
   days: { stops: ItineraryStopInput[] }[];
@@ -153,6 +160,7 @@ export const ITINERARY_PROBLEMS = {
   validation: { status: 400, title: 'Invalid request', extra: 'errors' },
   unauthenticated: { status: 401, title: 'Authentication required' },
   'itinerary-not-found': { status: 404, title: 'Itinerary not found' },
+  'trip-not-found': { status: 404, title: 'Trip not found' },
   'profile-not-found': { status: 404, title: 'Profile not found' },
   'method-not-allowed': { status: 405, title: 'Method not allowed' },
   'body-too-large': { status: 413, title: 'Request body too large' },
