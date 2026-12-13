@@ -262,6 +262,29 @@ impl InMemoryConversationStore {
         self
     }
 
+    /// Adds `message` to `user`'s conversation `id`, as `append` would, so a test can start from
+    /// a conversation that already holds, say, the agent's `candidates` (section 4.2 step 6c).
+    pub fn with_message(self, user: Uuid, id: Uuid, message: NewMessage) -> Self {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.last_id += 1;
+            let stored = StoredMessage {
+                id: inner.last_id,
+                role: message.role,
+                kind: message.kind,
+                text: message.text,
+                payload: message.payload,
+                context_tokens: message.context_tokens,
+                created_at: inner.tick(),
+            };
+            if let Some(row) = inner.mine(user, id) {
+                row.updated_at = stored.created_at;
+                row.messages.push(stored);
+            }
+        }
+        self
+    }
+
     fn check_mode(&self) -> ConversationResult<()> {
         match self.mode {
             Mode::Unavailable => Err(ConversationError::Unavailable),
