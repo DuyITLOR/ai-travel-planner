@@ -117,7 +117,8 @@ describe('restore (stored messages back into the chat)', () => {
     const restored = restore([userText('Mai đi'), offers('Chọn 1 điểm.'), schedules()], ids());
     expect(restored.lines).toHaveLength(2);
     expect(restored.lines.some((l) => l.text === plan.text)).toBe(false);
-    expect(restored.plan).toEqual(plan);
+    // Stored before limitReached existed: read back as false (contract section 3 ScheduleReply).
+    expect(restored.plan).toEqual({ ...plan, limitReached: false });
     expect(restored.offer).not.toBeNull();
   });
 
@@ -200,7 +201,8 @@ describe('restore: the selection of section 4.2 (4.7 kind selection)', () => {
       },
     ]);
     expect(restored.offer!.choices).toEqual({ p001: 'pinned', p047: 'dropped', p060: 'dropped' });
-    expect(restored.plan).toEqual(plan);
+    // Stored before limitReached existed: read back as false (contract section 3 ScheduleReply).
+    expect(restored.plan).toEqual({ ...plan, limitReached: false });
     // The schedule came: nothing to send again.
     expect(restored.lastSelection).toBeNull();
   });
