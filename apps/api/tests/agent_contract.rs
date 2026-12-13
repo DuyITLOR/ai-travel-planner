@@ -4247,6 +4247,56 @@ async fn s2_6d_503_when_the_trips_cannot_be_read() {
     assert_eq!(model.calls(), 0);
 }
 
+/// A schedule turn for the group with `request`: the plan and the brief the agent read.
+async fn group_schedule(g: &Group, request: Value) -> (Value, String) {
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let app = app_group(&model, g);
+    let body = with_trip(schedule_body(&request, &["p001", "p091", "p126"]), g.id);
+    let plan = scheduled(&app, body).await;
+    (plan, schedule_brief_of(&model))
+}
+
+#[tokio::test]
+async fn s3_a_day_share_below_the_trips_limits_is_kept() {
+    // A day of a longer trip: 200.000 of the group's 300.000, and 80.000 of MINH's 100.000 cap.
+    let g = group().await;
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(200_000);
+    request["memberCapsVnd"] = json!([80_000]);
+    let (plan, brief) = group_schedule(&g, request).await;
+    // `people` is still the trip's; the smaller amounts are the body's, a cap for each member.
+    assert_eq!(plan["cost"]["people"], 2, "{plan}");
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 200_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 80_000, "{plan}");
+    assert_eq!(rules_of(&plan), ["over-budget", "over-group-budget"]);
+    assert_eq!(plan["violations"][0]["limitVnd"], 80_000, "{plan}");
+    assert_eq!(plan["violations"][1]["limitVnd"], 200_000, "{plan}");
+    assert!(brief.contains("\"groupBudgetVnd\":200000"), "{brief}");
+    assert!(brief.contains("\"memberCapsVnd\":[80000,80000]"), "{brief}");
+}
+
+#[tokio::test]
+async fn s3_the_body_tightens_one_limit_and_cannot_loosen_the_other() {
+    let g = group().await;
+    // A total above the trip's is cut to the trip's; a cap below every cap of the trip holds.
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(10_000_000);
+    request["memberCapsVnd"] = json!([50_000]);
+    let (plan, _) = group_schedule(&g, request).await;
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 300_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 50_000, "{plan}");
+    // A smaller total holds; caps above the trip's lowest are dropped, not echoed to the agent.
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(250_000);
+    request["memberCapsVnd"] = json!([400_000, 150_000]);
+    let (plan, brief) = group_schedule(&g, request).await;
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 250_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 100_000, "{plan}");
+    assert!(brief.contains("\"memberCapsVnd\":[100000]"), "{brief}");
+    assert!(!brief.contains("150000"), "{brief}");
+    assert!(!brief.contains("400000"), "{brief}");
+}
+
 #[tokio::test]
 async fn s3_without_a_trip_nothing_changes() {
     let g = group().await;
