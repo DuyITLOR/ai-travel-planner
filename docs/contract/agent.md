@@ -176,6 +176,7 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
   "cost": { "perPersonVnd": 166000, "people": 4, "totalVnd": 664000, "budgetPerPersonVnd": 500000 },
   "violations": [],
   "complete": true,
+  "limitReached": false,
   "warnings": []
 }
 ```
@@ -192,6 +193,7 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `cost.groupBudgetVnd`       | `groupBudgetVnd` của request; không có (không phải `null`) khi request không có                         |
 | `violations`                | các vi phạm còn lại sau khi Agent đã sửa (mục 4.5). Rỗng khi lịch qua hết luật                          |
 | `complete`                  | `true` khi và chỉ khi `violations` rỗng. `false`: web hiện cảnh báo đỏ, lịch chỉ là bản nháp            |
+| `limitReached`              | `true` khi lượt đã chạm một giới hạn của mục 4.4: hết 12 lần gọi tool, hết 90 giây, hay hết 2 vòng sửa mà còn vi phạm. Khi đó web hiện cảnh báo đỏ, kể cả khi `complete` là `true`. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `false` |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
 
 ### Violation
@@ -427,7 +429,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
 | tin Agent `question` (4.1)           | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
 | tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
-| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu                                                 |
+| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm |
 | tin Agent `schedule` (4.2), `complete` false| người dùng quyết định | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
 | `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
 | `400`, `405`, `413`, `415`           | không                        | lỗi của client; hiện `detail`                                         |
@@ -466,8 +468,8 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   rỗng cho tới khi có tính năng check-in.
 - Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
   của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
-- Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `warnings` ghi
-  giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
+- Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
+  là `true` và `warnings` ghi giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
 - Trả lời sai định dạng được nhắc lại 1 lần, kể cả ở lượt cuối sau khi hết lượt gọi tool; sai lần nữa
   thì tin `error` với `agent-failed` (mục 2).
@@ -647,4 +649,5 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 07 Dec 2026 | **Breaking, trước khi phát hành** (chưa có client): `POST /agent/suggest` lưu tin rồi trả `202` `{ conversationId, messageId, contextLimit }`, Agent chạy nền, câu trả lời là một tin của 4.7 (4.1) nhận qua Supabase Realtime (4.8). Thêm `id`, `contextTokens`, `kind` `error` trong 4.7. Không có `/v2`. |
 | 07 Dec 2026 | **Breaking, trước khi phát hành**: `POST /agent/schedule` cũng lưu tin rồi trả `202` như 4.1, lịch là một tin `schedule` (hoặc `error`) nhận qua 4.8. `conversationId` của 4.2 thành bắt buộc; thêm `pinnedIds`, `droppedIds`; thêm `kind` `selection` (4.7); bước 8 của mục 2. Không có `/v2`. |
 | 10 Dec 2026 | Theo brief của môn: 7 tool (thêm `get_profile`, `get_weather`, mục 4.4); luật `rain-outdoor` và `over-group-budget` (4.5); `groupBudgetVnd`, `memberCapsVnd` trong TripRequest, `cost.groupBudgetVnd` (không breaking: trường và mã luật mới). Giới hạn giữ 12 lần gọi tool, 2 vòng sửa, 90 giây. |
+| 13 Dec 2026 | Thêm `limitReached` trong ScheduleReply: chạm giới hạn thì web hiện cảnh báo đỏ, kể cả khi lịch qua hết luật. |
 | 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |

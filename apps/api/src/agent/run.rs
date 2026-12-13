@@ -922,10 +922,13 @@ async fn schedule_inner(
     let mut warnings = Vec::new();
     let mut reprompts = 0;
     let mut repairs_spent = false;
+    // Any of the three limits of section 4.4; repairs count only if the plan still breaks a rule.
+    let mut limit_reached = false;
 
     loop {
         let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
         if last_turn {
+            limit_reached = true;
             warnings.push(format!(
                 "Agent đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool nên phải trả lời ngay; \
                  đây là bản lịch tốt nhất đã có."
@@ -946,6 +949,7 @@ async fn schedule_inner(
         )
         .await?
         else {
+            limit_reached = true;
             warnings.push(
                 "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),
             );
@@ -1036,6 +1040,7 @@ async fn schedule_inner(
         return Err(AgentError::Failed("no schedule before the limits".into()));
     };
     if repairs_spent && !best.violations.is_empty() {
+        limit_reached = true;
         warnings.push(format!(
             "Sau {REPAIR_ROUNDS} lần sửa lịch vẫn còn vi phạm; đây là bản nháp tốt nhất."
         ));
@@ -1043,6 +1048,7 @@ async fn schedule_inner(
     Ok(ScheduleReply {
         text: schedule_text(&best),
         complete: best.violations.is_empty(),
+        limit_reached,
         stops: best.stops,
         cost: best.cost,
         violations: best.violations,
