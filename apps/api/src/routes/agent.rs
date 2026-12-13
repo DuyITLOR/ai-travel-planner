@@ -523,7 +523,12 @@ async fn handle_schedule(
         model,
         user,
         appended.conversation_id,
-        ScheduleJob { request, ids, data },
+        ScheduleJob {
+            request,
+            ids,
+            pinned: pinned_ids,
+            data,
+        },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
@@ -532,6 +537,7 @@ async fn handle_schedule(
 struct ScheduleJob {
     request: TripRequest,
     ids: Vec<String>,
+    pinned: Vec<String>,
     data: PlaceData,
 }
 
@@ -549,6 +555,7 @@ async fn run_schedule_turn(
         model.as_ref(),
         &job.request,
         &job.ids,
+        &job.pinned,
         &job.data,
         state.agent_deadline,
         &briefing,

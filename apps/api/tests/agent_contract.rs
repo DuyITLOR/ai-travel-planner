@@ -1155,6 +1155,77 @@ fn example_answer() -> Value {
     ]})
 }
 
+// ---------- section 4.2 pinnedIds, rule pinned-missing (4.5) ----------
+
+/// `example_answer` without p091.
+fn without_p091() -> Value {
+    json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] },
+        { "placeId": "p126", "start": "13:00", "end": "14:00", "items": [{ "itemId": "p126-m2", "quantity": 1 }] }
+    ]})
+}
+
+fn pinned_body(pinned: &[&str]) -> Value {
+    let mut body = plan_body("2026-12-05", &["p001", "p091", "p126"]);
+    body["pinnedIds"] = json!(pinned);
+    body
+}
+
+#[tokio::test]
+async fn s4_2_the_agent_is_told_which_places_are_pinned() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(&app_with(&model), pinned_body(&["p091"])).await;
+    let brief = model
+        .request(0)
+        .iter()
+        .find_map(|m| match m {
+            Message::User(t) if t.contains("p126") => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the brief of the chosen places");
+    assert!(brief.contains("\"pinned\":true"), "{brief}");
+    assert_eq!(brief.matches("\"pinned\":true").count(), 1, "{brief}");
+}
+
+#[tokio::test]
+async fn s4_5_a_missing_pinned_place_is_sent_back_for_repair() {
+    let model = Scripted::new(vec![says(without_p091()), says(example_answer())]);
+    let plan = scheduled(&app_with(&model), pinned_body(&["p091"])).await;
+    assert_eq!(model.calls(), 2);
+    let Some(Message::User(feedback)) = model.request(1).last().cloned() else {
+        panic!("the repair round did not tell the model what was wrong");
+    };
+    assert!(feedback.contains("pinned-missing"), "{feedback}");
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["violations"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_5_a_pinned_place_still_missing_is_a_violation() {
+    let model = Scripted::with_fallback(vec![], Some(say(without_p091())));
+    let plan = scheduled(&app_with(&model), pinned_body(&["p091"])).await;
+    assert_eq!(plan["complete"], false);
+    let rules: Vec<(&str, &str)> = plan["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["rule"].as_str().unwrap(),
+                v["placeId"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(rules, [("pinned-missing", "p091")]);
+}
+
+#[tokio::test]
+async fn s4_5_no_pin_no_rule() {
+    let model = Scripted::new(vec![says(without_p091())]);
+    let plan = scheduled(&app_with(&model), pinned_body(&[])).await;
+    assert_eq!(plan["complete"], true);
+}
+
 #[tokio::test]
 async fn s4_2_valid_plan_is_the_section_3_example_and_complete() {
     let model = Scripted::new(vec![says(example_answer())]);

@@ -719,7 +719,8 @@ fn schedule_prompt() -> String {
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
 dùng đã chọn, kèm giờ mở cửa ngày đó, thực đơn và thời gian đi xe máy giữa các điểm.\n\
 Luật:\n\
-- Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
+- Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
+BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
 - Mỗi điểm nằm trọn trong khung giờ chuyến đi và trong một khung giờ mở cửa của ngày đó.\n\
 - Các điểm không chồng giờ; khoảng trống giữa hai điểm liền nhau ít nhất bằng số phút đi xe máy.\n\
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
@@ -738,6 +739,7 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 fn schedule_brief(
     request: &TripRequest,
     ids: &[String],
+    pinned: &[String],
     data: &PlaceData,
     briefing: &Briefing,
 ) -> String {
@@ -768,6 +770,7 @@ fn schedule_brief(
                 "indoorOutdoor": p.indoor_outdoor,
                 "hoursThatDay": hours,
                 "typicalDurationMin": p.typical_duration_min,
+                "pinned": pinned.contains(&p.id),
                 "menu": menu,
             })
         })
@@ -867,6 +870,7 @@ pub async fn schedule(
     model: &dyn ChatModel,
     request: &TripRequest,
     ids: &[String],
+    pinned: &[String],
     data: &PlaceData,
     limit: Duration,
     briefing: &Briefing,
@@ -876,7 +880,7 @@ pub async fn schedule(
     let result = schedule_inner(
         model,
         request,
-        ids,
+        Chosen { ids, pinned },
         data,
         started + limit,
         briefing,
@@ -897,10 +901,17 @@ pub async fn schedule(
     result
 }
 
+/// The places of a `/agent/schedule` request: those kept after confirmation 1, and the pinned
+/// ones among them.
+struct Chosen<'a> {
+    ids: &'a [String],
+    pinned: &'a [String],
+}
+
 async fn schedule_inner(
     model: &dyn ChatModel,
     request: &TripRequest,
-    ids: &[String],
+    Chosen { ids, pinned }: Chosen<'_>,
     data: &PlaceData,
     deadline: Instant,
     briefing: &Briefing,
@@ -910,13 +921,14 @@ async fn schedule_inner(
     let ctx = ScheduleContext {
         request,
         allowed: &allowed,
+        pinned,
         data,
         briefing,
     };
     let tools = schedule_specs();
     let mut messages = vec![
         Message::System(schedule_prompt()),
-        Message::User(schedule_brief(request, ids, data, briefing)),
+        Message::User(schedule_brief(request, ids, pinned, data, briefing)),
     ];
     let mut best: Option<Draft> = None;
     let mut warnings = Vec::new();
