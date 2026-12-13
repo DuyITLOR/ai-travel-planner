@@ -594,10 +594,36 @@ pub fn check_trip(
 /// Section 3.2 "Lưu vào nhóm": the group's size, total and caps replace what the client sent,
 /// so the lowest cap binds every member and the group's total holds. `budgetPerPersonVnd`
 /// stays: it is this itinerary's own ceiling. Runs before the rules at save and at each read.
+/// The agent applies it too, before a turn for a group runs (docs/contract/agent.md section 3
+/// "Lượt có nhóm").
 pub fn apply_trip(request: &mut TripRequest, trip: &Trip) {
-    request.people = i64::try_from(trip.members.len()).unwrap_or(i64::MAX);
-    request.group_budget_vnd = Some(trip.budget_vnd);
-    request.member_caps_vnd = trip.members.iter().filter_map(|m| m.cap_vnd).collect();
+    let TripLimits {
+        people,
+        group_budget_vnd,
+        member_caps_vnd,
+    } = TripLimits::of(trip);
+    request.people = people;
+    request.group_budget_vnd = Some(group_budget_vnd);
+    request.member_caps_vnd = member_caps_vnd;
+}
+
+/// What `apply_trip` writes into a request: the group's size, total and the caps its members set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TripLimits {
+    pub people: i64,
+    pub group_budget_vnd: i64,
+    pub member_caps_vnd: Vec<i64>,
+}
+
+impl TripLimits {
+    pub fn of(trip: &Trip) -> Self {
+        Self {
+            people: i64::try_from(trip.members.len()).unwrap_or(i64::MAX),
+            group_budget_vnd: trip.budget_vnd,
+            member_caps_vnd: trip.members.iter().filter_map(|m| m.cap_vnd).collect(),
+        }
+    }
 }
 
 /// Contract section 3.2: a saved itinerary keeps one amount, the per-person budget with the

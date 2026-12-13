@@ -365,6 +365,8 @@ pub struct SuggestBody {
     pub lines: Vec<ChatLine>,
     pub conversation_id: Option<Uuid>,
     pub answers: Option<Vec<AnswerPair>>,
+    /// The group the turn plans for (section 3 "Lượt có nhóm"); `None` for a plan of one's own.
+    pub trip_id: Option<Uuid>,
 }
 
 /// Section 4.2 body, after its rules passed. `pinned_ids` and `dropped_ids` are `[]` when absent.
@@ -375,6 +377,8 @@ pub struct ScheduleBody {
     pub pinned_ids: Vec<String>,
     pub dropped_ids: Vec<String>,
     pub conversation_id: Uuid,
+    /// The body's group; the latest offer's group wins over it (section 4.2 `tripId`).
+    pub trip_id: Option<Uuid>,
 }
 
 /// A conversation id: the hyphenated 36-character uuid form only (contract sections 4.1, 4.7).
@@ -396,6 +400,23 @@ fn conversation_id_field(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> O
                 errors.push(field_error(
                     "/conversationId",
                     "must be a conversation id, a hyphenated uuid",
+                ));
+            }
+            id
+        }
+    }
+}
+
+/// The optional `tripId` of sections 4.1 and 4.2: a hyphenated uuid; `null` counts as absent.
+fn trip_id_field(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<Uuid> {
+    match obj.get("tripId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v.as_str().and_then(parse_conversation_id);
+            if id.is_none() {
+                errors.push(field_error(
+                    "/tripId",
+                    "must be null or a trip id, a hyphenated uuid",
                 ));
             }
             id
@@ -446,6 +467,7 @@ pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<SuggestBody, Vec<V
     let mut errors = Vec::new();
     let conversation_id = conversation_id_field(obj, &mut errors);
     let answers = answers_field(obj, &mut errors);
+    let trip_id = trip_id_field(obj, &mut errors);
     let Some(list) = obj.get("messages").and_then(Value::as_array) else {
         errors.push(field_error("/messages", "must be an array"));
         return Err(errors);
@@ -501,6 +523,7 @@ pub fn parse_suggest_body(obj: &Map<String, Value>) -> Result<SuggestBody, Vec<V
             lines,
             conversation_id,
             answers,
+            trip_id,
         })
     } else {
         Err(errors)
@@ -618,6 +641,7 @@ pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec
 
     let present = !matches!(obj.get("conversationId"), None | Some(Value::Null));
     let conversation_id = conversation_id_field(obj, &mut errors);
+    let trip_id = trip_id_field(obj, &mut errors);
     if !present {
         errors.push(field_error(
             "/conversationId",
@@ -632,6 +656,7 @@ pub fn parse_schedule_body(obj: &Map<String, Value>) -> Result<ScheduleBody, Vec
             pinned_ids,
             dropped_ids,
             conversation_id,
+            trip_id,
         }),
         _ => Err(errors),
     }

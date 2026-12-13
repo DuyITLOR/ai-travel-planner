@@ -28,6 +28,10 @@ use super::{
     },
     validator::Checked,
 };
+use crate::{
+    itineraries::model::{TripLimits, apply_trip},
+    trips::model::Trip,
+};
 
 /// Section 4.4: tool calls per request.
 pub const MAX_TOOL_CALLS: usize = 12;
@@ -246,6 +250,16 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
     )
 }
 
+/// Section 3 "Lượt có nhóm": what the server tells the model about the group, so it neither asks
+/// for the group's size nor guesses its amounts. The values are those `apply_trip` writes.
+fn group_note(trip: &Trip) -> Message {
+    Message::System(format!(
+        "Lượt này lập lịch cho một nhóm. Server đã biết và tự điền ba trường sau của request, \
+không hỏi lại số người và không tự đổi chúng: {}. Mức chi mỗi người vẫn rút ra từ hội thoại.",
+        json!(TripLimits::of(trip))
+    ))
+}
+
 /// The model's final answer to `/agent/suggest`, before the server checks it.
 enum SuggestAnswer {
     Question(String),
@@ -387,13 +401,17 @@ const PLAN_SHARE: u32 = 3;
 /// else falls back to the loop.
 async fn plan_step(
     model: &dyn ChatModel,
-    store: &dyn PlaceStore,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
     stats: &mut Stats,
 ) -> Result<PlanStep, AgentError> {
+    let SuggestSources { store, trip, .. } = sources;
     let mut messages = plan_messages(plan_prompt(today, weekday_vi(today)), lines);
+    if let Some(trip) = trip {
+        messages.insert(1, group_note(trip));
+    }
     let now = Instant::now();
     let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
     let mut reprompts = 0;
@@ -453,7 +471,13 @@ async fn plan_step(
                 questions: build_questions(&missing, extra, today),
             })
         }
-        Plan::Search { request, searches } => {
+        Plan::Search {
+            mut request,
+            searches,
+        } => {
+            if let Some(trip) = trip {
+                apply_trip(&mut request, trip);
+            }
             let mut progress = Progress::new(&request);
             let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
                 .await
@@ -486,17 +510,15 @@ pub struct SuggestOutcome {
 /// `POST /agent/suggest` after its checks (section 4.1).
 pub async fn suggest(
     model: &dyn ChatModel,
-    store: &dyn PlaceStore,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     limit: Duration,
     planner: bool,
-    briefing: &Briefing,
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
     let deadline = started + limit;
-    let sources = Sources { store, briefing };
     let result = suggest_inner(model, sources, lines, today, deadline, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
@@ -512,25 +534,32 @@ pub async fn suggest(
     })
 }
 
-/// Where the tools of `/agent/suggest` read from.
+/// Where the tools of `/agent/suggest` read from, and the group the turn plans for.
 #[derive(Clone, Copy)]
-struct Sources<'a> {
-    store: &'a dyn PlaceStore,
-    briefing: &'a Briefing,
+pub struct SuggestSources<'a> {
+    pub store: &'a dyn PlaceStore,
+    pub briefing: &'a Briefing,
+    /// The group of the turn, read at step 6d: its size, total and caps replace the request's.
+    pub trip: Option<&'a Trip>,
 }
 
 async fn suggest_inner(
     model: &dyn ChatModel,
-    sources: Sources<'_>,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
     planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
-    let Sources { store, briefing } = sources;
+    let SuggestSources {
+        store,
+        briefing,
+        trip,
+    } = sources;
     let tools = suggest_specs();
     let mut messages = vec![Message::System(suggest_prompt(today))];
+    messages.extend(trip.map(group_note));
     // Earlier answers are conversation, never tool results or data.
     messages.extend(lines.iter().map(|l| match l.role {
         Speaker::User => Message::User(l.text.clone()),
@@ -541,7 +570,7 @@ async fn suggest_inner(
     }));
     let mut progress = None;
     if planner {
-        match plan_step(model, store, lines, today, deadline, stats).await? {
+        match plan_step(model, sources, lines, today, deadline, stats).await? {
             PlanStep::Reply(reply) => return Ok(reply),
             PlanStep::Seed(seed, p) => {
                 messages.extend(seed);
@@ -674,7 +703,12 @@ async fn suggest_inner(
                 picks,
             }) => {
                 let request = match parse_trip_request(Some(&request), "") {
-                    Ok(r) => r,
+                    Ok(mut r) => {
+                        if let Some(trip) = trip {
+                            apply_trip(&mut r, trip);
+                        }
+                        r
+                    }
                     Err(errors) => {
                         return Ok(SuggestReply::Question {
                             text: missing_info_question(&errors),
