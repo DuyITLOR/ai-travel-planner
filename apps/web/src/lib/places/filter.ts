@@ -47,6 +47,18 @@ export function parseFilters(params: Record<string, string | string[] | undefine
   };
 }
 
+/** Nhãn ô chọn "Mức giá": mức trên của mỗi mức, vì bộ lọc giữ cả điểm rẻ hơn (`priceLevel`). */
+export const PRICE_FILTER_LABEL: Record<number, string> = {
+  1: 'Dưới 50k',
+  2: 'Tối đa 150k',
+  3: 'Tối đa 400k',
+};
+
+/** `price_level` từ 1 tới `max`; giá trị không phải mức 1–4 thì không hợp. */
+function withinPriceLevel(level: number, max: number): boolean {
+  return Number.isInteger(level) && level >= 1 && level <= 4 && level <= max;
+}
+
 /** Bỏ dấu tiếng Việt, chữ thường: "Phở Hoà" → "pho hoa". */
 export function fold(text: string): string {
   return text
@@ -66,7 +78,7 @@ export function filterPlaces(
   return places.filter((p) => {
     if (f.category && p.category !== f.category) return false;
     if (f.district && p.district !== f.district) return false;
-    if (f.priceLevel !== null && p.price_level !== f.priceLevel) return false;
+    if (f.priceLevel !== null && !withinPriceLevel(p.price_level, f.priceLevel)) return false;
     if (words.length) {
       const hay = fold(`${p.name} ${p.name_en ?? ''} ${p.district}`);
       if (!words.every((w) => hay.includes(w))) return false;
