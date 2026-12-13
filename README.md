@@ -71,6 +71,11 @@ Bộ dữ liệu dùng chung trong `data/` (xem `data/README.md`) nằm trong 3 
 `menu_items` (món/vé, giá VND nguyên) và `travel_times` (mọi cặp `from_place_id` → `to_place_id`,
 phút đi xe máy và mét). Schema ở `supabase/migrations/*_create_places.sql`; RLS cho phép mọi người đọc, không ai ghi qua API.
 
+**Phiên bản dữ liệu:** bộ 150 điểm kiểm tra ngày **24/11/2026** (`data/README.md`), đưa vào repo ở commit
+`5c59c1d` (27/11/2026). Từ đó tới 09/12/2026 chỉ trường `images` của `places.json` thay đổi; eval không đọc
+trường này. Bản eval đang commit (`runs/dev/`, commit `cf4aeab`) chạy trên dữ liệu hiện tại, cộng
+`eval/dev-set/weather.json`.
+
 Nạp hoặc cập nhật sau khi sửa file JSON (cần `DATABASE_URL` trong `apps/api/.env`; chạy lại được):
 
 ```bash
@@ -143,6 +148,21 @@ CI (`.github/workflows/ci.yml`) chạy **đúng các lệnh trên** (bốn lện
 Bốn job đầu là required check của `main`: PR đỏ thì không merge được.
 
 Clone mới, cài Node 20 + pnpm 10 + rustup (Rust 1.100.0 tự cài theo `rust-toolchain.toml`), chạy `pnpm install --frozen-lockfile` (như CI) rồi bốn lệnh kiểm tra là xanh; không cần `.env`.
+
+## Agent CLI
+
+Một lệnh, chạy từ thư mục gốc: nhận một thư mục dữ liệu và một file request, ghi `plans.jsonl`,
+`tool-log.jsonl` và `usage.jsonl` (token mỗi request) vào thư mục `--out`.
+
+```bash
+cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
+  --data data --requests eval/dev-set/requests.jsonl --out runs/dev
+```
+
+- Model lấy từ `LLM_GATEWAY_*` trong `apps/api/.env` (CLI tự tìm file này khi chạy từ thư mục gốc).
+- Không có mạng hay key: thêm `--no-model`, địa điểm được xếp theo sở thích, không gọi model.
+- Chấm lại bằng eval của lớp: `node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl --plans runs/dev/plans.jsonl --tools runs/dev/tool-log.jsonl`.
+  Thư mục `data/` phải có `weather.json` của dev set (đã có sẵn trong repo).
 
 ## Contract và contract test
 

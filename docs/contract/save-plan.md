@@ -5,6 +5,11 @@ With its companion `GET /plans/{planId}` (section 4.8), which a client needs to 
 
 AI Travel Planner api (`apps/api`) · frozen for PA#2, 26 Nov 2026
 
+> **PA#3:** saving into a group goes through `POST`/`PUT /itineraries` ([`itineraries.md`](itineraries.md)
+> section 3.2), whose budget rules are `over-budget` (the lowest cap) and `over-group-budget` (the
+> group total). This endpoint is the PA#2 path, kept with its own rule names `over-member-cap` and
+> `over-trip-budget`; the web app no longer calls it.
+
 Saving is the step that shares a schedule with the group (brief, section 3, step 6).
 Before it, a plan is a **draft** only its creator sees; after it, every member of the
 trip sees it. This is the endpoint whose mistakes cost the most: a plan over a
