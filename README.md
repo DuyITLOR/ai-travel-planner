@@ -153,15 +153,20 @@ Clone mới, cài Node 20 + pnpm 10 + rustup (Rust 1.100.0 tự cài theo `rust-
 
 ## Model và spending cap
 
-- Model chính: **Qwen 2.5 7B qua Ollama** trên máy demo, gọi qua Cloudflare Tunnel có token bí mật: không tốn tiền theo lượt.
-- Dự phòng: **Gemini 3.5 Flash-Lite** (Google AI Studio). Spending cap: key `GEMINI_API_KEY` thuộc một Google Cloud
-  project **không gắn billing account** (free tier). Không có billing thì Google không tính tiền được: vượt quota
-  free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap cứng duy nhất; budget của Google Cloud
-  chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget US$5/tháng có cảnh báo ở 50/90/100% và
-  hạ quota requests/ngày của Generative Language API trong Cloud Console.
-- Ước tính xấu nhất khi chạy toàn bộ trên Gemini trả phí: ~30k token vào + 4k ra ≈ **US$0.02 cho một lịch trình**.
+- api gọi model qua một gateway kiểu OpenAI (`LLM_GATEWAY_BASE_URL`, `LLM_GATEWAY_API_KEY`, `LLM_GATEWAY_MODEL`
+  trong `apps/api/.env`). Model của bản eval PA#3: **`gemini-3.5-flash`** qua endpoint OpenAI-compatible của Google
+  (`https://generativelanguage.googleapis.com/v1beta/openai`). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
+  được với cùng code.
+- Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
+- Spending cap: key thuộc một Google Cloud project **không gắn billing account** (free tier). Không có billing thì
+  Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
+  cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget
+  US$5/tháng có cảnh báo ở 50/90/100% và hạ quota requests/ngày của Generative Language API trong Cloud Console.
+- Token đo được (CLI eval, 13/12/2026): khoảng **5.000 token vào + 250 ra cho một lịch trình**, tức khoảng
+  **US$0.01** theo giá `gemini-3.5-flash`. Chi tiết và nguồn giá: mục "Data, tokens and price" của
+  [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
 - Key chỉ nằm ở môi trường của api (`apps/api/.env`, dashboard Render). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
-- Agent chưa gọi model ở PA#2; test không bao giờ gọi model thật.
+- Test không bao giờ gọi model thật.
 
 ## Làm việc với AI assistant
 
