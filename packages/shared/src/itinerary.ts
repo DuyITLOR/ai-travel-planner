@@ -158,6 +158,7 @@ export type ItineraryInput = {
 export const ITINERARY_PROBLEMS = {
   'invalid-json': { status: 400, title: 'Malformed JSON' },
   validation: { status: 400, title: 'Invalid request', extra: 'errors' },
+  'idempotency-key-missing': { status: 400, title: 'Idempotency-Key required' },
   unauthenticated: { status: 401, title: 'Authentication required' },
   'itinerary-not-found': { status: 404, title: 'Itinerary not found' },
   'trip-not-found': { status: 404, title: 'Trip not found' },
@@ -170,6 +171,7 @@ export const ITINERARY_PROBLEMS = {
     title: 'Plan rejected by the validator',
     extra: 'violations',
   },
+  'idempotency-key-reused': { status: 422, title: 'Idempotency-Key reused' },
   internal: { status: 500, title: 'Internal error' },
   'database-unavailable': { status: 503, title: 'Database unavailable' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
