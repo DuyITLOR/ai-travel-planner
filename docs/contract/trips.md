@@ -83,7 +83,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `name`                 | 1–80 ký tự (đã bỏ khoảng trắng hai đầu), không có ký tự điều khiển (U+0000–U+001F, U+007F–U+009F)                         |
 | `ownerId`              | người tạo trip; luôn là một thành viên và không rời được trip                                                            |
 | `budgetVnd`            | tổng ngân sách của cả nhóm, chỉ người tạo đổi được                                                                        |
-| `lowestCapVnd`         | cap nhỏ nhất trong các thành viên, `null` khi chưa ai đặt cap. Là giới hạn mỗi người của validator (`over-member-cap`)     |
+| `lowestCapVnd`         | cap nhỏ nhất trong các thành viên, `null` khi chưa ai đặt cap. Là giới hạn mỗi người của validator (`over-budget`, `docs/contract/itineraries.md`) |
 | `members`              | 1–8 thành viên, theo thứ tự vào nhóm (người tạo đầu tiên)                                                                 |
 | `members[].displayName` | `display_name` trong `profiles`. Không bao giờ có email                                                                  |
 | `members[].capVnd`     | cap của người đó, `null` = chưa đặt (chỉ bị giới hạn bởi `budgetVnd`). Mọi thành viên đều thấy cap của nhau                |
