@@ -29,7 +29,7 @@ use super::{
     validator::Checked,
 };
 use crate::{
-    itineraries::model::{TripLimits, apply_trip},
+    itineraries::model::{TripLimits, tighten_to_trip},
     trips::model::Trip,
 };
 
@@ -251,7 +251,8 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 }
 
 /// Section 3 "Lượt có nhóm": what the server tells the model about the group, so it neither asks
-/// for the group's size nor guesses its amounts. The values are those `apply_trip` writes.
+/// for the group's size nor guesses its amounts: the group's own limits, which the request may
+/// only lower (`tighten_to_trip`).
 fn group_note(trip: &Trip) -> Message {
     Message::System(format!(
         "Lượt này lập lịch cho một nhóm. Server đã biết và tự điền ba trường sau của request, \
@@ -476,7 +477,7 @@ async fn plan_step(
             searches,
         } => {
             if let Some(trip) = trip {
-                apply_trip(&mut request, trip);
+                tighten_to_trip(&mut request, trip);
             }
             let mut progress = Progress::new(&request);
             let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
@@ -705,7 +706,7 @@ async fn suggest_inner(
                 let request = match parse_trip_request(Some(&request), "") {
                     Ok(mut r) => {
                         if let Some(trip) = trip {
-                            apply_trip(&mut r, trip);
+                            tighten_to_trip(&mut r, trip);
                         }
                         r
                     }

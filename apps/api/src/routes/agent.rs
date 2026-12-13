@@ -39,7 +39,7 @@ use crate::{
         tools::Briefing,
     },
     auth::AuthUser,
-    itineraries::model::apply_trip,
+    itineraries::model::tighten_to_trip,
     problem::{Problem, ProblemType},
     trips::{model::Trip, store::StoreError as TripStoreError},
 };
@@ -556,7 +556,7 @@ async fn handle_schedule(
     // 6d. The turn's trip is one of the caller's now: its size, total and caps replace the
     // body's before the agent is briefed, so the tools and the rules use the group's amounts.
     if let Some(trip) = member_trip(&state, user, offer_trip.or(trip_id)).await? {
-        apply_trip(&mut request, &trip);
+        tighten_to_trip(&mut request, &trip);
     }
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;

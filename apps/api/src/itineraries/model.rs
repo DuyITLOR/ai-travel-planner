@@ -594,8 +594,6 @@ pub fn check_trip(
 /// Section 3.2 "Lưu vào nhóm": the group's size, total and caps replace what the client sent,
 /// so the lowest cap binds every member and the group's total holds. `budgetPerPersonVnd`
 /// stays: it is this itinerary's own ceiling. Runs before the rules at save and at each read.
-/// The agent applies it too, before a turn for a group runs (docs/contract/agent.md section 3
-/// "Lượt có nhóm").
 pub fn apply_trip(request: &mut TripRequest, trip: &Trip) {
     let TripLimits {
         people,
@@ -605,6 +603,25 @@ pub fn apply_trip(request: &mut TripRequest, trip: &Trip) {
     request.people = people;
     request.group_budget_vnd = Some(group_budget_vnd);
     request.member_caps_vnd = member_caps_vnd;
+}
+
+/// docs/contract/agent.md section 3 "Lượt có nhóm": an agent turn for a group takes the group's
+/// size, and its total and caps as ceilings the request may only lower (a day's share of a longer
+/// trip). The request's caps are amounts without user ids: they count only when their lowest is
+/// below every cap of the group, and then as every member's cap.
+pub fn tighten_to_trip(request: &mut TripRequest, trip: &Trip) {
+    let asked_total = request.group_budget_vnd;
+    let asked_cap = request.member_caps_vnd.iter().copied().min();
+    apply_trip(request, trip);
+    if let (Some(asked), Some(total)) = (asked_total, request.group_budget_vnd) {
+        request.group_budget_vnd = Some(asked.min(total));
+    }
+    let lowest = request.member_caps_vnd.iter().copied().min();
+    if let Some(cap) = asked_cap
+        && lowest.is_none_or(|l| cap < l)
+    {
+        request.member_caps_vnd = vec![cap; trip.members.len()];
+    }
 }
 
 /// What `apply_trip` writes into a request: the group's size, total and the caps its members set.
