@@ -127,7 +127,7 @@ describe('agent schemas', () => {
     expect(example.limitReached).toBe(false);
     const hit = ScheduleReply.parse({ ...example, limitReached: true });
     expect(hit.limitReached).toBe(true);
-    const { limitReached: _dropped, ...older } = example;
+    const older = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'limitReached'));
     expect(Object.keys(older)).not.toContain('limitReached');
     expect(ScheduleReply.parse(older).limitReached).toBe(false);
     expect(ScheduleReply.safeParse({ ...example, limitReached: 'yes' }).success).toBe(false);

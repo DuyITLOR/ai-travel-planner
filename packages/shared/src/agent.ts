@@ -165,6 +165,8 @@ export const ScheduleReply = z
       .passthrough(),
     violations: z.array(AgentViolation),
     complete: z.boolean(),
+    /** Section 3 ScheduleReply: a limit was hit, so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
+    limitReached: z.boolean().default(false),
     warnings: z.array(z.string()),
   })
   .passthrough()
