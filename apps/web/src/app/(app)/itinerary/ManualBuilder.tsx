@@ -17,6 +17,7 @@ import { ApiProblem } from '@/lib/api';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { checkItinerary, createItinerary, replaceItinerary } from '@/lib/itinerary/api';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
+import { SaveKeys } from '@/lib/itinerary/saveKey';
 import {
   type DraftStop,
   type PlannerPlace,
@@ -113,6 +114,8 @@ export function ManualBuilder({
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Bấm Lưu lại với cùng lịch gửi cùng Idempotency-Key: api chỉ lưu một lần.
+  const saveKeys = useRef(new SaveKeys());
   const [target, setTarget] = useState(tripId);
   const [failure, setFailure] = useState<Failure | null>(null);
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
@@ -182,7 +185,7 @@ export function ManualBuilder({
     try {
       const saved = itineraryId
         ? await replaceItinerary(itineraryId, input)
-        : await createItinerary(input);
+        : await createItinerary(input, saveKeys.current.for(input));
       onSaved(saved);
     } catch (e) {
       if (e instanceof ApiProblem && e.slug === 'plan-rejected') setRecheck((n) => n + 1);

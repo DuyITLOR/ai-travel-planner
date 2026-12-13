@@ -2,6 +2,7 @@
 
 import type {
   Candidate,
+  ItineraryInput,
   ItinerarySource,
   ItinerarySummary,
   ScheduleReply,
@@ -16,6 +17,7 @@ import { CHAT_PATH, type Choices, type Chosen, conversationHref } from '@/lib/ag
 import { awaitReply } from '@/lib/agent/reply';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { createItinerary, itineraryHref } from '@/lib/itinerary/api';
+import { SaveKeys } from '@/lib/itinerary/saveKey';
 import { type Failure, describeFailure, describeTurnError } from '@/lib/itinerary/failure';
 import { type PlannerPlace, defaultTitle, draftFrom } from '@/lib/itinerary/manual';
 import {
@@ -133,6 +135,8 @@ export function ItineraryWizard({
     mode: 'agent',
   });
   const [saving, setSaving] = useState(false);
+  // Bấm Lưu lại với cùng lịch gửi cùng Idempotency-Key: api chỉ lưu một lần.
+  const saveKeys = useRef(new SaveKeys());
   const draftKey = useRef(0);
   const newKey = () => `stop-${(draftKey.current += 1)}`;
   const [stage, setStage] = useState<Stage>({ name: 'form' });
@@ -366,7 +370,7 @@ export function ItineraryWizard({
     try {
       const plans = tripDays(plan);
       const multi = plans.length > 1;
-      const itinerary = await createItinerary({
+      const input: ItineraryInput = {
         title: defaultTitle(multi ? values.day : offer.request.day, plans.length),
         source: 'agent',
         // Chuyến nhiều ngày: cuộc chat của ngày đầu; mỗi ngày còn lại nằm trong lịch sử Lập lịch.
@@ -384,7 +388,8 @@ export function ItineraryWizard({
             note: null,
           })),
         })),
-      });
+      };
+      const itinerary = await createItinerary(input, saveKeys.current.for(input));
       // Đã lưu: lần sau mở tab Lịch trình là một yêu cầu mới.
       remember(null);
       setTrip(null);

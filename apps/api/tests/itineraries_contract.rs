@@ -646,6 +646,142 @@ async fn s4_2_save_rejects_a_plan_over_the_cap_per_person() {
     save_is_rejected_for(body, "over-budget").await;
 }
 
+// ---------- section 4.2: Idempotency-Key ----------
+
+/// `POST /itineraries` as `user` with the given `Idempotency-Key` headers.
+async fn create_with_keys(app: &Router, user: Uuid, body: &Value, keys: &[&str]) -> Res {
+    let mut b = Request::builder()
+        .method(Method::POST)
+        .uri("/itineraries")
+        .header("authorization", format!("Bearer {}", token(user)))
+        .header("content-type", "application/json");
+    for k in keys {
+        b = b.header("idempotency-key", *k);
+    }
+    send_raw(app, b.body(Body::from(body.to_string())).unwrap()).await
+}
+
+async fn create_keyed(app: &Router, user: Uuid, body: &Value, key: &str) -> Res {
+    create_with_keys(app, user, body, &[key]).await
+}
+
+fn replayed(res: &Res) -> bool {
+    res.headers
+        .get("idempotent-replayed")
+        .is_some_and(|v| v == "true")
+}
+
+#[tokio::test]
+async fn s4_2_the_same_key_and_body_saves_once() {
+    let store = store();
+    let app = app_with(store.clone());
+    let first = create_keyed(&app, LINH, &example(), "save-1").await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.json);
+    assert!(!replayed(&first));
+    let again = create_keyed(&app, LINH, &example(), "save-1").await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.json);
+    assert!(replayed(&again));
+    assert_eq!(again.json["id"], first.json["id"]);
+    assert_eq!(again.headers["location"], first.headers["location"]);
+    assert_eq!(store.len(), 1, "pressing Save twice made two itineraries");
+}
+
+#[tokio::test]
+async fn s4_2_the_same_key_with_another_body_is_422_and_saves_nothing_more() {
+    let store = store();
+    let app = app_with(store.clone());
+    let first = create_keyed(&app, LINH, &example(), "save-1").await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    let mut other = example();
+    other["title"] = json!("Một lịch khác");
+    let res = create_keyed(&app, LINH, &other, "save-1").await;
+    assert_problem(&res, ProblemType::IdempotencyKeyReused);
+    assert_eq!(store.len(), 1);
+}
+
+#[tokio::test]
+async fn s4_2_keys_belong_to_the_caller() {
+    let store = store();
+    let app = app_with(store.clone());
+    let linh = create_keyed(&app, LINH, &example(), "shared-key").await;
+    let minh = create_keyed(&app, MINH, &example(), "shared-key").await;
+    assert_eq!(linh.status, StatusCode::CREATED);
+    assert_eq!(minh.status, StatusCode::CREATED);
+    assert!(!replayed(&minh));
+    assert_ne!(linh.json["id"], minh.json["id"]);
+    assert_eq!(store.len(), 2);
+}
+
+#[tokio::test]
+async fn s4_2_a_malformed_key_is_400_and_saves_nothing() {
+    let store = store();
+    let app = app_with(store.clone());
+    let long = "k".repeat(256);
+    for keys in [
+        vec![""],
+        vec!["   "],
+        vec![long.as_str()],
+        vec!["khoá"],
+        vec!["a", "b"],
+    ] {
+        let res = create_with_keys(&app, LINH, &example(), &keys).await;
+        assert_problem(&res, ProblemType::IdempotencyKeyMissing);
+    }
+    assert!(store.is_empty());
+    // 255 printable characters, spaces around them trimmed, is a key.
+    let edge = format!("  {}  ", "k".repeat(255));
+    let res = create_keyed(&app, LINH, &example(), &edge).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+}
+
+#[tokio::test]
+async fn s4_2_without_a_key_each_save_is_a_new_itinerary() {
+    let store = store();
+    let app = app_with(store.clone());
+    assert_eq!(
+        create(&app, LINH, example()).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        create(&app, LINH, example()).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(store.len(), 2);
+}
+
+#[tokio::test]
+async fn s4_2_a_deleted_itinerary_frees_its_key() {
+    let store = store();
+    let app = app_with(store.clone());
+    let first = create_keyed(&app, LINH, &example(), "save-1").await;
+    let id = first.json["id"].as_str().unwrap().to_string();
+    let gone = send(
+        &app,
+        Method::DELETE,
+        &format!("/itineraries/{id}"),
+        LINH,
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let again = create_keyed(&app, LINH, &example(), "save-1").await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.json);
+    assert!(!replayed(&again));
+    assert_ne!(again.json["id"], first.json["id"]);
+}
+
+#[tokio::test]
+async fn s4_2_a_rejected_save_keeps_no_key() {
+    let store = store();
+    let app = app_with(store.clone());
+    let res = create_keyed(&app, LINH, &rushed(), "save-1").await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    // The fixed plan under the same key is saved: only a success holds a key.
+    let res = create_keyed(&app, LINH, &example(), "save-1").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert!(!replayed(&res));
+}
+
 #[tokio::test]
 async fn s4_2_fields_are_checked_before_the_rules() {
     let app = app();

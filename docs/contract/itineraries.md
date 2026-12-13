@@ -40,6 +40,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | ------------------------ | ------ | ------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `invalid-json`           | 400    | Malformed JSON                 | body không phải JSON hợp lệ (kể cả body rỗng)                                                  |                                                                                                |
 | `validation`             | 400    | Invalid request                | body sai luật ở mục 3.2                                                                        | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
+| `idempotency-key-missing` | 400 | Idempotency-Key required | chỉ `POST /itineraries`: có header `Idempotency-Key` nhưng sai luật ở mục 4.2 (rỗng, dài hơn 255, ký tự ngoài ASCII in được, hay nhiều hơn một header) | |
 | `unauthenticated`        | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer` |                                                                                                |
 | `itinerary-not-found`    | 404    | Itinerary not found            | không có lịch với `id` này, `id` sai dạng, hoặc lịch là của người khác (cùng một body)         |                                                                                                |
 | `trip-not-found`         | 404    | Trip not found                 | `tripId` (mục 3.2) hay `{tripId}` (4.7) không phải một nhóm mà người gọi là thành viên, hoặc sai dạng (cùng một body) |                                                                                                |
@@ -48,6 +49,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `body-too-large`         | 413    | Request body too large         | body lớn hơn 16 KiB                                                                            |                                                                                                |
 | `unsupported-media-type` | 415    | Unsupported media type         | `Content-Type` thiếu hoặc không phải `application/json`                                        |                                                                                                |
 | `plan-rejected`          | 422    | Plan rejected by the validator | `POST /itineraries` hoặc `PUT`: lịch còn vi phạm luật. Không có gì được lưu                    | `violations`: mảng Violation của `docs/contract/agent.md` mục 3                                |
+| `idempotency-key-reused` | 422 | Idempotency-Key reused | chỉ `POST /itineraries`: người gọi đã dùng key này để lưu một body khác. Không có gì được lưu | |
 | `internal`               | 500    | Internal error                 | mọi lỗi khác. `detail` là một câu cố định. Không có gì được lưu                                |                                                                                                |
 | `database-unavailable`   | 503    | Database unavailable           | api chưa cấu hình database, hoặc không kết nối được                                            |                                                                                                |
 
@@ -293,13 +295,16 @@ nào vẫn có mặt trong `days`, với `stops` rỗng.
 Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 
 1. Đăng nhập → `401 unauthenticated`
-2. `id` trên đường dẫn đúng dạng → `404 itinerary-not-found`
+2. `id` trên đường dẫn đúng dạng → `404 itinerary-not-found`; chỉ 4.2: header `Idempotency-Key`, nếu có, đúng
+   luật → `400 idempotency-key-missing`
 3. `Content-Type` → `415 unsupported-media-type`
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`
 6. Các trường → `400 validation`
 7. Lịch tồn tại và là của người gọi → `404 itinerary-not-found`; `tripId` là nhóm của người gọi →
-   `404 trip-not-found`
+   `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
+   `422 idempotency-key-reused` (mục 4.2). Kiểm tra nhóm đi **trước**: người đã rời nhóm không nhận lại
+   được lịch lưu vào nhóm đó.
 8. Bộ luật (`docs/contract/agent.md` 4.5) → `422 plan-rejected`
 9. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
 
@@ -313,7 +318,18 @@ công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời 
 
 Body: ItineraryInput. `201`: Itinerary vừa lưu, kèm header `Location: /itineraries/<id>`.
 Lịch còn vi phạm → `422 plan-rejected` kèm `violations`, không có gì được lưu.
-Gửi lại cùng body tạo thêm một lịch nữa: client chỉ gửi một lần cho mỗi lần người dùng bấm lưu.
+
+Header `Idempotency-Key` (tuỳ chọn, web luôn gửi): đúng một header, 1–255 ký tự ASCII in được (`0x20`–`0x7E`)
+sau khi bỏ khoảng trắng hai đầu, do client chọn, **một key cho mỗi body**: bấm Lưu lại với đúng body đó dùng lại key
+cũ, sửa lịch thì key mới. Key thuộc về người gọi: hai người dùng cùng một key không ảnh hưởng nhau.
+
+- Key chưa dùng: lưu như thường, key được giữ cùng lịch.
+- Key đã dùng với **cùng body** (so JSON, không kể thứ tự trường): không lưu thêm. Trả `201` với lịch đã lưu lần
+  trước (cùng `id`, `Location`; vi phạm tính lại với nhóm hiện tại như mọi lần đọc) và header `Idempotent-Replayed: true`.
+- Key đã dùng với **body khác** → `422 idempotency-key-reused`, không có gì được lưu.
+- Lịch đã xoá thì key của nó được dùng lại như key mới.
+
+Không gửi key: mỗi request tạo một lịch.
 
 ### 4.3 `GET /itineraries` — các lịch của người gọi
 
@@ -353,3 +369,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 10 Dec 2026 | Thêm chuyến nhiều ngày (1–7): `days` trong ItineraryInput, `dayCount`, `days` trong Itinerary và ItineraryCheck, `dayCount` trong ItinerarySummary, `day` của vi phạm. Mức tiền của `request` là cho cả chuyến. Lịch một ngày không đổi. |
 | 11 Dec 2026 | Lưu vào nhóm: `tripId` trong ItineraryInput, `tripId` và `mine` trong Itinerary, `tripId` trong ItinerarySummary, `GET /trips/{tripId}/itineraries` (4.7), lỗi `trip-not-found`. Bộ luật dùng mức tiền của nhóm lúc lưu và lúc đọc. |
 | 13 Dec 2026 | Chỉ api ghi được lịch và điểm dừng; ghi thẳng qua PostgREST bị từ chối (`42501`). |
+| 13 Dec 2026 | `Idempotency-Key` cho `POST /itineraries`: bấm Lưu hai lần hay gửi lại request chỉ tạo một lịch; lỗi `idempotency-key-missing`, `idempotency-key-reused`. |

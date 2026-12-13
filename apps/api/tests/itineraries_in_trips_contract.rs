@@ -495,3 +495,37 @@ async fn s4_7_other_methods_are_405_with_allow() {
     assert_problem(&res, ProblemType::MethodNotAllowed);
     assert_eq!(res.headers["allow"], "GET, HEAD");
 }
+
+// ---------- section 4.2: Idempotency-Key, the trip first ----------
+
+#[tokio::test]
+async fn s4_2_a_member_who_left_cannot_replay_a_save_into_the_trip() {
+    let w = world(1_000_000).await;
+    let body = example(Some(w.trip));
+    let keyed = |user: Uuid| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/itineraries")
+            .header("authorization", format!("Bearer {}", token(user)))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "minh-save-1")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let first = w.app.clone().oneshot(keyed(MINH)).await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    w.trips.remove_member(w.trip, MINH);
+    let res = w.app.clone().oneshot(keyed(MINH)).await.unwrap();
+    // Step 7 before the replay: a stored response is never handed to someone outside the trip.
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let (parts, bytes) = res.into_parts();
+    let bytes = bytes.collect().await.unwrap().to_bytes();
+    let problem: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        problem["type"]
+            .as_str()
+            .unwrap()
+            .ends_with("/trip-not-found")
+    );
+    assert!(parts.headers.get("idempotent-replayed").is_none());
+}
