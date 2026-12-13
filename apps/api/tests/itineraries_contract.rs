@@ -1066,6 +1066,137 @@ async fn s3_2_without_a_forecast_the_rain_rule_does_not_run() {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
 }
 
+/// The fixture with p002 outdoors and a weather source that fails: no forecast for any day.
+fn app_without_forecast() -> Router {
+    let mut data = places();
+    data.places[1].indoor_outdoor = "outdoor".into();
+    let state = AppState::new(Db::disabled())
+        .with_itineraries(store())
+        .with_places(Arc::new(data))
+        .with_auth(JwtVerifier::new(Some(SECRET)))
+        .with_weather(
+            Arc::new(FixedWeatherSource::new(Err(SourceError("down".into())))),
+            system_clock(),
+        );
+    build_app(&config(), state)
+}
+
+fn keys(v: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// The one `rain-unchecked` warning of the outdoor p002, a RuleWarning of agent.md section 3.
+fn assert_rain_unchecked_at_p002(warnings: &Value) {
+    let list = warnings.as_array().expect("warnings is an array");
+    assert_eq!(list.len(), 1, "{warnings}");
+    assert_eq!(list[0]["rule"], "rain-unchecked");
+    assert_eq!(list[0]["placeId"], "p002");
+    assert!(
+        list[0]["message"].as_str().unwrap().contains("Quán Hai"),
+        "{warnings}"
+    );
+    assert_eq!(keys(&list[0]), ["message", "placeId", "rule"]);
+}
+
+#[tokio::test]
+async fn s3_2_an_outdoor_stop_without_a_forecast_is_a_warning_and_still_saved() {
+    let app = app_without_forecast();
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(example()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["violations"], json!([]));
+    assert_eq!(res.json["complete"], true);
+    assert_rain_unchecked_at_p002(&res.json["warnings"]);
+    assert_rain_unchecked_at_p002(&res.json["days"][0]["warnings"]);
+
+    // Not a violation: the save goes through, and the saved itinerary carries the warning.
+    let res = create(&app, LINH, example()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["complete"], true);
+    assert_rain_unchecked_at_p002(&res.json["warnings"]);
+    assert_rain_unchecked_at_p002(&res.json["days"][0]["warnings"]);
+    let id = res.json["id"].as_str().unwrap();
+    let read = send(&app, Method::GET, &format!("/itineraries/{id}"), LINH, None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_rain_unchecked_at_p002(&read.json["warnings"]);
+}
+
+#[tokio::test]
+async fn s3_2_an_indoor_stop_without_a_forecast_has_no_warning() {
+    // `app()` has no weather source and both places indoors.
+    let app = app();
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(example()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["warnings"], json!([]));
+    assert_eq!(res.json["days"][0]["warnings"], json!([]));
+    let res = create(&app, LINH, example()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["warnings"], json!([]));
+    assert_eq!(res.json["days"][0]["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s3_2_with_a_forecast_an_outdoor_stop_has_no_warning() {
+    // The outdoor p002 at 11:00–12:00, after the wet hour 10:00: the rain rule ran and passed.
+    let mut body = example();
+    body["stops"][0]["start"] = json!("11:00");
+    body["stops"][0]["end"] = json!("12:00");
+    let app = app_with_forecast(store(), trip_day());
+    let res = send(
+        &app,
+        Method::POST,
+        "/itineraries/check",
+        LINH,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["violations"], json!([]));
+    assert_eq!(res.json["warnings"], json!([]));
+    let res = create(&app, LINH, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s3_2_a_warning_of_one_day_names_that_day() {
+    // Day 1 is 6 days ahead (forecast, rule runs), day 2 is 7 days ahead (rule cannot run).
+    let mut body = two_days();
+    body["days"][0]["stops"][0]["start"] = json!("11:00");
+    body["days"][0]["stops"][0]["end"] = json!("12:00");
+    body["days"][1]["stops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "placeId": "p002", "start": "11:00", "end": "12:00" }));
+    let app = app_with_forecast(store(), trip_day() - chrono::Days::new(6));
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["violations"], json!([]));
+    assert_eq!(res.json["complete"], true);
+    let warnings = res.json["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{}", res.json);
+    assert_eq!(warnings[0]["rule"], "rain-unchecked");
+    assert_eq!(warnings[0]["placeId"], "p002");
+    assert_eq!(warnings[0]["day"], "2026-12-13");
+    assert_eq!(res.json["days"][0]["warnings"], json!([]));
+    assert_rain_unchecked_at_p002(&res.json["days"][1]["warnings"]);
+}
+
 #[tokio::test]
 async fn s3_2_the_group_total_and_the_member_caps_are_checked() {
     // `example()` costs 105.000 each (2 × 30.000 + 45.000), 2 people: 210.000 in all.

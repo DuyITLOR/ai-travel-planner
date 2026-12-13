@@ -3881,6 +3881,54 @@ async fn s4_5_rain_of_exactly_60_percent_is_allowed() {
     assert_eq!(model.calls(), 1);
 }
 
+/// The RuleWarning example of section 3, read from the contract.
+fn rule_warning_example() -> Value {
+    examples_between("### RuleWarning", "### Question")
+        .into_iter()
+        .next()
+        .expect("the RuleWarning example of section 3")
+}
+
+#[tokio::test]
+async fn s4_5_without_a_forecast_an_outdoor_stop_is_a_rule_warning_not_a_violation() {
+    // No weather source: the rain at the outdoor p091 (11:00–11:45) cannot be checked.
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["ruleWarnings"], json!([rule_warning_example()]));
+    // A warning is not sent back to the model for repair.
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn s4_5_an_indoor_stop_without_a_forecast_has_no_rule_warning() {
+    let model = Scripted::new(vec![says(without_p091())]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["ruleWarnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_5_with_a_forecast_there_is_no_rule_warning() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_briefed(&model, 60).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["ruleWarnings"], json!([]));
+}
+
 #[tokio::test]
 async fn s4_5_a_schedule_over_the_group_total_or_a_member_cap_is_a_draft() {
     // The example costs 166.000 each, 664.000 for the four of them.
