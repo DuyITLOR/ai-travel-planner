@@ -907,12 +907,16 @@ pub struct Violation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScheduleReply {
     pub text: String,
     pub stops: Vec<StopView>,
     pub cost: CostView,
     pub violations: Vec<Violation>,
     pub complete: bool,
+    /// The turn hit 12 tool calls, the deadline or 2 repair rounds (contract section 3
+    /// ScheduleReply): the web shows a red warning even when `complete` is true.
+    pub limit_reached: bool,
     pub warnings: Vec<String>,
 }
 
