@@ -867,6 +867,9 @@ pub enum SuggestReply {
     Question {
         text: String,
         questions: Vec<QuestionView>,
+        /// Section 4.4 "Lượt 4.1 không còn phần nào": the fixed question that ends a plan whose
+        /// suggest share is spent; the next suggest turn starts a new plan.
+        limit_reached: bool,
     },
     Candidates {
         text: String,

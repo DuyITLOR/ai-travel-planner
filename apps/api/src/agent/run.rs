@@ -83,6 +83,12 @@ impl Budget {
         }
     }
 
+    /// Section 4.4 "Lượt 4.1 không còn phần nào": a suggest share (`for_suggest`) without a tool
+    /// call or with less than 1/18 of the plan's time left; the model is not asked.
+    pub fn suggest_share_spent(self) -> bool {
+        self.too_little_for_the_model()
+    }
+
     /// Section 4.4 "Lịch server tự xếp": too little is left to ask the model for a schedule.
     pub fn too_little_for_the_model(self) -> bool {
         self.tool_calls == 0 || self.time < self.plan / MODEL_TIME_SHARE
@@ -114,6 +120,9 @@ pub fn seconds_used(elapsed: Duration) -> f64 {
 const SUGGEST_CALLS_WARNING: &str = "Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.";
 /// Section 4.1: the warning of a suggest turn its share of the time ended (the contract's text).
 const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 50 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+/// Section 4.4 "Lượt 4.1 không còn phần nào": the fixed reply of a suggest turn whose share is
+/// spent at its start; it ends the plan.
+const PLAN_SPENT_TEXT: &str = "Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.";
 /// Section 4.4 "Lịch server tự xếp": the warning of a schedule the server built by code.
 const SERVER_SCHEDULE_WARNING: &str = "Kế hoạch không còn đủ lượt gọi tool hay thời gian (12 lần, 90 giây) cho Agent; đây là lịch server tự xếp từ các điểm bạn chọn.";
 
@@ -650,6 +659,7 @@ async fn plan_step(
             PlanStep::Reply(SuggestReply::Question {
                 text,
                 questions: build_questions(&missing, extra, today),
+                limit_reached: false,
             })
         }
         Plan::Search {
@@ -708,6 +718,21 @@ pub async fn suggest(
     let mut stats = Stats::default();
     // Section 4.4: the suggest turns keep 5 calls and 40 s of the plan for its schedule turn.
     let share = budget.for_suggest();
+    if share.suggest_share_spent() {
+        // Section 4.4 "Lượt 4.1 không còn phần nào": no model call, no failure; the fixed
+        // question ends the plan, so the next message starts a new one.
+        log_run("suggest", &stats, started, "plan-spent");
+        return Ok(SuggestOutcome {
+            reply: SuggestReply::Question {
+                text: PLAN_SPENT_TEXT.to_string(),
+                questions: Vec::new(),
+                limit_reached: true,
+            },
+            context: None,
+            tool_calls: 0,
+            seconds: seconds_used(started.elapsed()),
+        });
+    }
     let limits = Limits {
         tool_calls: share.tool_calls.min(SUGGEST_TOOL_CALLS),
         deadline: started + share.time,
@@ -910,6 +935,7 @@ async fn suggest_inner(
                 return Ok(SuggestReply::Question {
                     text,
                     questions: Vec::new(),
+                    limit_reached: false,
                 });
             }
             Ok(SuggestAnswer::Candidates {
@@ -928,6 +954,7 @@ async fn suggest_inner(
                         return Ok(SuggestReply::Question {
                             text: missing_info_question(&errors),
                             questions: Vec::new(),
+                            limit_reached: false,
                         });
                     }
                 };

@@ -226,8 +226,8 @@ fn latest_candidates(messages: &[StoredMessage]) -> Option<&Value> {
         .and_then(|m| m.payload.as_ref())
 }
 
-/// Section 4.4: the `toolCalls` and `seconds` a `question`, `candidates` or `schedule` message
-/// stored; a message stored before they existed used nothing.
+/// Section 4.4: the `toolCalls` and `seconds` an agent message stored; a message stored before
+/// they existed, or of a kind that stores none, used nothing.
 fn usage_of(m: &StoredMessage) -> (u64, f64) {
     let payload = m.payload.as_ref();
     let tool_calls = payload
@@ -242,57 +242,74 @@ fn usage_of(m: &StoredMessage) -> (u64, f64) {
     (tool_calls, seconds)
 }
 
-/// What `messages` of the given kinds used in all, and what that leaves of a plan of `time`.
-fn left_after(messages: &[StoredMessage], kinds: &[MessageKind], time: Duration) -> run::Budget {
-    let (tool_calls, seconds) = messages
-        .iter()
-        .filter(|m| m.role == Role::Assistant && kinds.contains(&m.kind))
-        .map(usage_of)
-        .fold((0u64, 0.0f64), |(c, s), (mc, ms)| {
-            (c.saturating_add(mc), s + ms)
-        });
-    run::Budget::left_after(time, tool_calls, seconds)
+/// Section 4.4: an agent message after which the next suggest turn starts a new plan: a
+/// `schedule`, a `candidates` (a new offer replaces the old one) or a `question` with
+/// `limitReached` (the plan's suggest share was spent).
+fn ends_plan(m: &StoredMessage) -> bool {
+    match m.kind {
+        MessageKind::Schedule | MessageKind::Candidates => true,
+        MessageKind::Question => m
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("limitReached"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
-/// The index after the last `schedule` message of `messages`, 0 without one.
-fn after_last_schedule(messages: &[StoredMessage]) -> usize {
-    messages
-        .iter()
-        .rposition(|m| m.kind == MessageKind::Schedule)
-        .map_or(0, |i| i + 1)
+/// Section 4.4: what the plan of a suggest turn sent now and the plan of a schedule turn sent
+/// now (the plan of the latest offer) have used, as `(tool calls, seconds)`. An agent message
+/// that answers a `selection` belongs to the plan of the latest offer before it; any other
+/// belongs to the plan of the suggest turn that made it, and a suggest turn after a message
+/// that ends a plan starts a new one.
+fn plan_usage(messages: &[StoredMessage]) -> ((u64, f64), (u64, f64)) {
+    let mut used: Vec<(u64, f64)> = vec![(0, 0.0)];
+    let mut current = 0;
+    let mut offer = None;
+    let mut ended = false;
+    let mut after_selection = false;
+    for m in messages {
+        match m.role {
+            Role::User => {
+                after_selection = m.kind == MessageKind::Selection;
+                if !after_selection && ended {
+                    used.push((0, 0.0));
+                    current = used.len() - 1;
+                    ended = false;
+                }
+            }
+            Role::Assistant => {
+                let plan = if after_selection {
+                    offer.unwrap_or(current)
+                } else {
+                    current
+                };
+                let (calls, seconds) = usage_of(m);
+                let entry = &mut used[plan];
+                *entry = (entry.0.saturating_add(calls), entry.1 + seconds);
+                if m.kind == MessageKind::Candidates {
+                    offer = Some(plan);
+                }
+                ended |= ends_plan(m);
+            }
+        }
+    }
+    let suggest = if ended { (0, 0.0) } else { used[current] };
+    (suggest, used[offer.unwrap_or(current)])
 }
 
-/// Section 4.4: what a `/agent/suggest` turn has of its plan. The plan began after the
-/// conversation's last `schedule` message (or with the conversation), and its `question` and
-/// `candidates` messages since then have used part of it.
+/// Section 4.4: what a `/agent/suggest` turn has of its plan.
 fn suggest_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
-    let plan = &messages[after_last_schedule(messages)..];
-    left_after(
-        plan,
-        &[MessageKind::Question, MessageKind::Candidates],
-        time,
-    )
+    let ((calls, seconds), _) = plan_usage(messages);
+    run::Budget::left_after(time, calls, seconds)
 }
 
-/// Section 4.4: what a `/agent/schedule` turn has of the plan of the latest offer. That plan
-/// began after the last `schedule` message before the offer (or with the conversation); every
-/// `question`, `candidates` and `schedule` message since then counts, so a second schedule
-/// turn from the same offer continues the plan.
+/// Section 4.4: what a `/agent/schedule` turn has of the plan of the latest offer; a second
+/// schedule turn from the same offer continues that plan.
 fn schedule_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
-    let offer = messages
-        .iter()
-        .rposition(|m| m.kind == MessageKind::Candidates)
-        .unwrap_or(0);
-    let plan = &messages[after_last_schedule(&messages[..offer])..];
-    left_after(
-        plan,
-        &[
-            MessageKind::Question,
-            MessageKind::Candidates,
-            MessageKind::Schedule,
-        ],
-        time,
-    )
+    let (_, (calls, seconds)) = plan_usage(messages);
+    run::Budget::left_after(time, calls, seconds)
 }
 
 /// The trip the latest offer was made for (section 4.7 `payload.tripId`); `None` without one.
@@ -344,6 +361,9 @@ fn payload<T: Serialize>(value: &T) -> Option<Value> {
 #[serde(rename_all = "camelCase")]
 struct QuestionPayload<'a> {
     questions: &'a [QuestionView],
+    /// Section 4.1: present, and `true`, only on the question that ends a spent plan (4.4).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    limit_reached: bool,
     /// Section 4.1: what the turn used of the plan's limits; the next turns have the rest.
     tool_calls: usize,
     seconds: f64,
@@ -390,11 +410,16 @@ fn user_message(text: &str, answers: Option<&[AnswerPair]>) -> Option<NewMessage
 /// limits the turn used, and its trip.
 fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option<NewMessage> {
     let message = match &outcome.reply {
-        SuggestReply::Question { text, questions } => NewMessage::assistant(
+        SuggestReply::Question {
+            text,
+            questions,
+            limit_reached,
+        } => NewMessage::assistant(
             MessageKind::Question,
             text,
             payload(&QuestionPayload {
                 questions,
+                limit_reached: *limit_reached,
                 tool_calls: outcome.tool_calls,
                 seconds: outcome.seconds,
             })?,

@@ -305,6 +305,8 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
         /** Section 4.1: agent seconds of the turn; they count toward the plan (4.4). */
         seconds: z.number().min(0).default(0),
+        /** Section 4.1, 4.4: true only on the question that ends a spent plan; absent is false. */
+        limitReached: z.boolean().default(false),
       })
       .passthrough(),
   ),

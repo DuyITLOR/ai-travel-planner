@@ -62,7 +62,12 @@ describe('agent contract (docs/contract/agent.md)', () => {
     for (const r of replies) {
       const parsed = StoredMessage.safeParse(r);
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
-      expect(parsed.data).toEqual(r);
+      // A question without `limitReached` reads it as false (4.1, changed on 14 Dec 2026).
+      const read =
+        r.kind === 'question'
+          ? { ...r, payload: { ...(r.payload as object), limitReached: false } }
+          : r;
+      expect(parsed.data).toEqual(read);
     }
   });
 
@@ -517,8 +522,9 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       role: 'assistant',
       kind: 'question',
       text: 'Bạn đi mấy giờ?',
-      // The 4.8 row holds no toolCalls or seconds: read as 0, 0 (4.1, changed on 14 Dec 2026).
-      payload: { questions: [], toolCalls: 0, seconds: 0 },
+      // The 4.8 row holds no toolCalls, seconds or limitReached: read as 0, 0 and false (4.1,
+      // changed on 14 Dec 2026).
+      payload: { questions: [], toolCalls: 0, seconds: 0, limitReached: false },
       contextTokens: 3120,
       createdAt: '2026-12-07T07:45:00.123456+00:00',
     });
