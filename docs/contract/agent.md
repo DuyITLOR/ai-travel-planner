@@ -804,14 +804,29 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 
 ### 4.9 Những gì rời server tới model
 
-Mỗi request tới gateway (`POST {LLM_GATEWAY_BASE_URL}/chat/completions`) chỉ mang:
+Mỗi request tới gateway (`POST {LLM_GATEWAY_BASE_URL}/chat/completions`) chỉ mang hai loại nội dung:
+chữ không phải kết quả tool, và kết quả tool.
 
-- prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4);
-- các dòng `messages` của request 4.1 đúng như người dùng gõ, hoặc tin mở đầu của 4.2: `request`, mã và
-  tên các điểm đã chọn, điểm nào được ghim. Không có giờ mở, món, giá, phút đi đường hay giờ mưa: những
-  thứ đó tới model chỉ qua tool (mục 4.4 "Mở lượt 4.2");
-- kết quả các tool của 4.4, kể cả các lần gọi server tự chạy: dữ liệu điểm, `interests` và `visitedPlaceIds` của hồ sơ, dự báo;
-- câu nhắc của server (tiến độ, sai định dạng, danh sách vi phạm của vòng sửa).
+**Chữ không phải kết quả tool** chỉ gồm:
+
+- prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4): luật cố định, ngày hôm nay, giới
+  hạn của lượt; ở 4.2 thêm tên các tool server đã chạy sẵn và số lần gọi tool còn lại. Không có dữ liệu
+  điểm nào;
+- các dòng `messages` của request 4.1 đúng như người dùng gõ (và các câu Agent đã trả lời mà client gửi
+  lại);
+- yêu cầu chuyến đi: ở 4.2 là tin mở đầu với `request` (ngày, giờ đi, `people`, mức chi mỗi người,
+  `interests`, `groupBudgetVnd`, `memberCapsVnd`) cùng mã, tên các điểm đã chọn và điểm nào được ghim; ở
+  4.1 có nhóm là câu báo `people`, `groupBudgetVnd` và `memberCapsVnd` của nhóm; ở bước lập kế hoạch là
+  `request` đã kiểm. Số người, tổng và các cap chỉ là con số, không kèm tên, email hay id thành viên;
+- câu nhắc của server: ghi chú tiến độ (lượt tìm nào ra bao nhiêu điểm, còn bao nhiêu lần gọi tool và
+  giây), nhắc sai định dạng, báo hết lượt gọi tool, và ở vòng sửa của 4.2 danh sách vi phạm của bộ luật
+  4.5 trên chính bản lịch model vừa trả. Câu của một vi phạm có thể nêu tên điểm, giờ trong bản lịch đó,
+  phút đi xe máy giữa hai điểm của nó, khả năng mưa của một giờ trong đó hay số tiền vượt; ngoài vòng sửa
+  không câu nhắc nào mang dữ liệu điểm.
+
+**Dữ liệu điểm** (giờ mở cửa, món, giá, phút đi đường, thời tiết) chỉ tới model qua **kết quả tool** của
+4.4, kể cả các lần gọi server tự chạy (lượt tìm của bước lập kế hoạch, ba lần gọi khi mở lượt 4.2), và
+lời vi phạm của vòng sửa nói trên. Hồ sơ chỉ tới model qua `get_profile` (`interests`, `visitedPlaceIds`).
 
 Không bao giờ có: tên hiển thị, email, số điện thoại, id người dùng (`sub` của token), claim nào khác của
 token, id cuộc chat, tên hay email thành viên nhóm. Server không đọc tên hay email để gửi; chỉ chữ người
@@ -878,3 +893,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Định nghĩa một kế hoạch (4.4): từ yêu cầu tới một lịch; kế hoạch mới chỉ bắt đầu ở lượt 4.1 đầu tiên sau một tin `schedule`. Thêm `toolCalls`, `seconds` trong `payload` của tin `question` (4.1) và trong ScheduleReply (mục 3), tin cũ đọc là `0`, `0`. Lượt 4.1 trừ phần mọi tin `question`, `candidates` của kế hoạch đã dùng; lượt 4.2 trừ thêm phần các tin `schedule` trước đó từ cùng tin `candidates`. Trước đây một lượt hỏi lại không ghi gì nên lượt 4.1 sau nó có lại trọn 12 lần và 90 giây, và mỗi lượt 4.2 từ cùng tin `candidates` lại có trọn phần tin đó để lại. |
 | 14 Dec 2026 | Phần của lượt 4.1 (4.4): các lượt 4.1 của kế hoạch dùng tối đa 7 lần gọi tool và 50 giây, giữ lại 5 lần và 40 giây cho lượt 4.2 (trước đây lượt 4.1 dùng được cả 12 lần và 90 giây, nên tin `candidates` hết giờ để lại lượt 4.2 không còn giây nào và lượt đó luôn `agent-failed`). Lượt 4.2 quá ít phần còn lại để gọi model, hoặc chạm giới hạn mà chưa có bản lịch, trả lịch server tự xếp với `limitReached` thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 50 giây. |
 | 14 Dec 2026 | Mở lượt 4.2 (4.4): một điểm thì server không chạy `get_travel_time` (trước đây chạy, nhận lỗi và mất một lần gọi tool); prompt hệ thống nêu đúng các tool đã chạy và số lần gọi tool còn lại (trước đây luôn nói ba lần đã chạy). Response không đổi. |
+| 14 Dec 2026 | 4.9 nói rõ chữ nào không phải kết quả tool tới model (prompt, chữ người dùng gõ, yêu cầu chuyến đi với số người, tổng và cap chỉ là con số, câu nhắc và danh sách vi phạm của vòng sửa) và rằng dữ liệu điểm chỉ tới qua kết quả tool, ngoài lời vi phạm của vòng sửa. Không đổi hành vi. |
