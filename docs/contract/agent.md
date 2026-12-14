@@ -542,6 +542,20 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   Hồ sơ và dự báo được server đọc một lần khi lượt bắt đầu; tool trả từ bản đó. Hồ sơ không đọc được
   hay ngày không có dự báo thì tool trả `{"error": ...}` cho model, lượt vẫn chạy. `visitedPlaceIds`
   rỗng cho tới khi có tính năng check-in.
+- **Server kiểm mọi tham số của tool.** Tham số không có trong bảng dưới, sai kiểu hay ngoài khoảng thì
+  tool không chạy và trả `{"error": ...}` nói tham số nào sai; lần gọi đó vẫn tính vào 12. Không tham số
+  nào bị bỏ qua, cắt bớt hay kẹp vào khoảng trong im lặng. `null` coi như không gửi; chuỗi rỗng là sai.
+  Tham số của stop và item cũng vậy.
+
+  | Tool              | Tham số nhận                                                                                   |
+  | ----------------- | ---------------------------------------------------------------------------------------------- |
+  | `get_profile`     | không có                                                                                        |
+  | `search_places`   | `category` (một trong 12 loại của `places`), `district` (chuỗi 1–60 ký tự), `maxPriceLevel` (số nguyên 1–4), `interest` (một trong 17 mã sở thích của `places`), `day` (`YYYY-MM-DD`), `openFrom`, `openUntil` (`HH:MM`, cần `day`, `openUntil` sau `openFrom`), `limit` (số nguyên 1–30), đều tuỳ chọn |
+  | `get_menu`        | đúng một trong `placeId` (id dạng `p001`) và `placeIds` (mảng 1–12 id, không trùng). Ở 4.2 mỗi id phải là điểm đã chọn |
+  | `get_travel_time` | `fromPlaceId` và `toPlaceId` (cả hai, id dạng `p001`), hoặc `placeIds` (mảng 2–12 id, không trùng). Ở 4.2 mỗi id phải là điểm đã chọn |
+  | `get_weather`     | `day` (`YYYY-MM-DD`), tuỳ chọn                                                                  |
+  | `compute_cost`    | `stops` (bắt buộc, mảng 0–24 phần tử); mỗi stop chỉ có `placeId` (điểm đã chọn) và `items`; mỗi item chỉ có `itemId` (món của điểm đó) và `quantity` (số nguyên 1–20, vắng là 1) |
+  | `validate_plan`   | `stops` (bắt buộc, mảng 0–24 phần tử); mỗi stop chỉ có `placeId`, `start`, `end` (`HH:MM`) và `items`; item như `compute_cost`. Điểm hay món không có trong lựa chọn không phải lỗi tham số mà là vi phạm `unknown-place`, `unknown-item` của mục 4.5 |
 - Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
   của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
 - **Mọi** lần gọi tool trong lượt đều tính vào 12, dù model gọi hay server tự chạy (các lượt tìm của
@@ -788,3 +802,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |
 | 14 Dec 2026 | Thêm 4.9: những gì rời server tới model (không tên, email hay id người dùng) và nhật ký prompt tuỳ chọn `AGENT_PROMPT_LOG` (mặc định tắt). Response không đổi. |
 | 14 Dec 2026 | Dữ liệu chỉ tới model qua 7 tool: tin mở đầu của 4.2 chỉ còn `request`, mã, tên và ghim (trước đây có giờ mở, món, giá, phút đi đường và giờ mưa). Server chạy `get_menu`, `get_travel_time` và `get_weather` như lần gọi tool thật, tính vào 12, nên model của 4.2 còn 9 lần gọi tool. Thêm `placeIds` cho `get_menu` và `get_travel_time` (một lần gọi cho mọi điểm). Response không đổi. |
+| 14 Dec 2026 | Mọi tham số của 7 tool được kiểm (bảng tham số ở 4.4): tham số lạ, sai kiểu hay ngoài khoảng trả `{"error": ...}` cho model thay vì bị bỏ qua hay kẹp lại (trước đây `interest` lạ, `maxPriceLevel` ngoài 1–4, `limit` ngoài 1–30, `district`/`limit`/`category` sai kiểu bị bỏ qua, `compute_cost` cắt sau 24 stop). Response của api không đổi. |
