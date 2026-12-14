@@ -20,7 +20,7 @@ use self::source::{UPSTREAM_TIMEOUT, WeatherSource};
 /// Days in every answer (contract section 3, `days`).
 pub const DAYS: usize = 14;
 
-/// `rainy` from this rain probability up, the threshold of the rain rule in save-plan.md.
+/// `rainy` from this rain probability up: the 60% of the `rain-outdoor` rule (agent.md 4.5).
 pub const RAINY_FROM_PERCENT: u8 = 60;
 
 /// Where "now" comes from; tests pass a fixed or moving one.
