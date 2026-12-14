@@ -995,4 +995,266 @@ mod tests {
             "không giờ nào mưa trên 60%"
         );
     }
+
+    // ---------- section 4.4: every argument of every tool is checked ----------
+
+    use crate::agent::{
+        model::{MenuItem, Place, TravelTime, parse_trip_request},
+        store::InMemoryPlaceStore,
+    };
+
+    const CHOSEN: [&str; 3] = ["p001", "p091", "p126"];
+
+    fn data_file<T: serde::de::DeserializeOwned>(name: &str) -> T {
+        let path = format!("{}/../../data/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn travel() -> Vec<TravelTime> {
+        let mut out = Vec::new();
+        for from in CHOSEN {
+            for to in CHOSEN {
+                if from != to {
+                    out.push(TravelTime {
+                        from_place_id: from.into(),
+                        to_place_id: to.into(),
+                        minutes: 12,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn store() -> InMemoryPlaceStore {
+        InMemoryPlaceStore {
+            places: data_file("places.json"),
+            menu: data_file("menu_items.json"),
+            travel: travel(),
+            unavailable: false,
+        }
+    }
+
+    fn request() -> TripRequest {
+        parse_trip_request(
+            Some(&json!({
+                "day": "2026-12-10", "start": "09:00", "end": "21:00", "people": 4,
+                "budgetPerPersonVnd": 500000
+            })),
+            "",
+        )
+        .unwrap()
+    }
+
+    /// Runs `name` in a schedule turn over the three chosen places.
+    fn scheduled(name: &str, args: &Value) -> Value {
+        let places: Vec<Place> = data_file::<Vec<Place>>("places.json")
+            .into_iter()
+            .filter(|p| CHOSEN.contains(&p.id.as_str()))
+            .collect();
+        let menu: Vec<MenuItem> = data_file::<Vec<MenuItem>>("menu_items.json")
+            .into_iter()
+            .filter(|m| CHOSEN.contains(&m.place_id.as_str()))
+            .collect();
+        let data = PlaceData::new(places, menu, travel());
+        let allowed: HashSet<String> = CHOSEN.iter().map(|s| s.to_string()).collect();
+        let request = request();
+        let b = briefing();
+        let ctx = ScheduleContext {
+            request: &request,
+            allowed: &allowed,
+            pinned: &[],
+            data: &data,
+            briefing: &b,
+        };
+        ctx.run(name, args).result
+    }
+
+    async fn suggested(name: &str, args: &Value) -> Value {
+        run_suggest_tool_with(&store(), &briefing(), Some("2026-12-10"), name, args)
+            .await
+            .unwrap()
+    }
+
+    fn assert_error(answer: &Value, args: &Value) {
+        assert!(answer["error"].is_string(), "{args} gave {answer}");
+    }
+
+    fn assert_ok(answer: &Value, args: &Value) {
+        assert!(answer.get("error").is_none(), "{args} gave {answer}");
+    }
+
+    #[tokio::test]
+    async fn get_profile_takes_no_argument() {
+        assert_ok(&suggested("get_profile", &json!({})).await, &json!({}));
+        for args in [
+            json!({ "userId": "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22" }),
+            json!({ "member": "m1" }),
+        ] {
+            assert_error(&suggested("get_profile", &args).await, &args);
+        }
+    }
+
+    #[tokio::test]
+    async fn search_places_checks_every_argument() {
+        for args in [
+            json!({}),
+            json!({ "category": "cafe", "interest": "history", "maxPriceLevel": 4, "limit": 30 }),
+            json!({ "district": "Quận 1", "maxPriceLevel": 1, "limit": 1 }),
+            json!({ "day": "2026-12-10", "openFrom": "09:00", "openUntil": "10:00" }),
+            json!({ "category": null, "day": null }),
+        ] {
+            assert_ok(&suggested("search_places", &args).await, &args);
+        }
+        let long = "Q".repeat(61);
+        for args in [
+            json!({ "interest": "museum" }),
+            json!({ "interest": 3 }),
+            json!({ "maxPriceLevel": 0 }),
+            json!({ "maxPriceLevel": 5 }),
+            json!({ "maxPriceLevel": "2" }),
+            json!({ "maxPriceLevel": 2.5 }),
+            json!({ "district": 1 }),
+            json!({ "district": "" }),
+            json!({ "district": long }),
+            json!({ "limit": "8" }),
+            json!({ "limit": 0 }),
+            json!({ "limit": 31 }),
+            json!({ "category": 3 }),
+            json!({ "category": "zoo" }),
+            json!({ "day": 20261210 }),
+            json!({ "openFrom": 9, "day": "2026-12-10" }),
+            json!({ "near": "p001" }),
+        ] {
+            assert_error(&suggested("search_places", &args).await, &args);
+        }
+    }
+
+    #[tokio::test]
+    async fn get_menu_checks_every_argument() {
+        for args in [
+            json!({ "placeId": "p001" }),
+            json!({ "placeIds": ["p001", "p091"] }),
+        ] {
+            assert_ok(&suggested("get_menu", &args).await, &args);
+            assert_ok(&scheduled("get_menu", &args), &args);
+        }
+        let thirteen: Vec<String> = (1..=13).map(|i| format!("p{i:03}")).collect();
+        for args in [
+            json!({}),
+            json!({ "placeId": 1 }),
+            json!({ "placeId": "p001", "limit": 3 }),
+            json!({ "placeId": "p001", "placeIds": ["p091"] }),
+            json!({ "placeIds": [] }),
+            json!({ "placeIds": thirteen }),
+            json!({ "placeIds": ["p001", "p001"] }),
+            json!({ "placeIds": "p001" }),
+        ] {
+            assert_error(&suggested("get_menu", &args).await, &args);
+            assert_error(&scheduled("get_menu", &args), &args);
+        }
+        let other = json!({ "placeIds": ["p001", "p002"] });
+        assert_error(&scheduled("get_menu", &other), &other);
+    }
+
+    #[tokio::test]
+    async fn get_travel_time_checks_every_argument() {
+        for args in [
+            json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+            json!({ "placeIds": ["p001", "p091", "p126"] }),
+        ] {
+            assert_ok(&suggested("get_travel_time", &args).await, &args);
+            assert_ok(&scheduled("get_travel_time", &args), &args);
+        }
+        for args in [
+            json!({ "fromPlaceId": "p001" }),
+            json!({ "fromPlaceId": 1, "toPlaceId": "p091" }),
+            json!({ "fromPlaceId": "p001", "toPlaceId": "p091", "mode": "car" }),
+            json!({ "fromPlaceId": "p001", "toPlaceId": "p091", "placeIds": ["p001", "p091"] }),
+            json!({ "placeIds": ["p001"] }),
+            json!({ "placeIds": ["p001", 2] }),
+        ] {
+            assert_error(&suggested("get_travel_time", &args).await, &args);
+            assert_error(&scheduled("get_travel_time", &args), &args);
+        }
+    }
+
+    #[tokio::test]
+    async fn get_weather_checks_every_argument() {
+        for args in [
+            json!({}),
+            json!({ "day": "2026-12-10" }),
+            json!({ "day": null }),
+        ] {
+            assert_ok(&suggested("get_weather", &args).await, &args);
+            assert_ok(&scheduled("get_weather", &args), &args);
+        }
+        for args in [
+            json!({ "day": 20261210 }),
+            json!({ "day": "" }),
+            json!({ "day": "2026-12-10", "hour": 9 }),
+            json!({ "city": "Hà Nội" }),
+        ] {
+            assert_error(&suggested("get_weather", &args).await, &args);
+            assert_error(&scheduled("get_weather", &args), &args);
+        }
+    }
+
+    fn cost_stop() -> Value {
+        json!({ "placeId": "p001", "items": [{ "itemId": "p001-m1", "quantity": 2 }] })
+    }
+
+    #[test]
+    fn compute_cost_checks_every_argument() {
+        let ok = json!({ "stops": [cost_stop()] });
+        let answer = scheduled("compute_cost", &ok);
+        assert_ok(&answer, &ok);
+        assert_eq!(answer["perPersonVnd"], 120000);
+        let many: Vec<Value> = (0..25).map(|_| cost_stop()).collect();
+        for args in [
+            json!({}),
+            json!({ "stops": "p001" }),
+            json!({ "stops": many }),
+            json!({ "stops": [cost_stop()], "people": 2 }),
+            json!({ "stops": [{ "placeId": "p001", "start": "09:00", "items": [] }] }),
+            json!({ "stops": [{ "placeId": 1, "items": [] }] }),
+            json!({ "stops": [{ "placeId": "p002", "items": [] }] }),
+            json!({ "stops": [{ "placeId": "p001", "items": [{ "itemId": "p091-m1" }] }] }),
+            json!({ "stops": [{ "placeId": "p001", "items": [{ "itemId": "p001-m1", "priceVnd": 1 }] }] }),
+            json!({ "stops": [{ "placeId": "p001", "items": [{ "itemId": "p001-m1", "quantity": 21 }] }] }),
+            json!({ "stops": [{ "placeId": "p001", "items": "p001-m1" }] }),
+            json!({ "stops": ["p001"] }),
+        ] {
+            assert_error(&scheduled("compute_cost", &args), &args);
+        }
+    }
+
+    #[test]
+    fn validate_plan_checks_every_argument() {
+        let stop = json!({ "placeId": "p001", "start": "09:00", "end": "10:00",
+            "items": [{ "itemId": "p001-m1", "quantity": 1 }] });
+        let ok = json!({ "stops": [stop] });
+        assert_ok(&scheduled("validate_plan", &ok), &ok);
+        // A place or an item outside the choice is a violation of section 4.5, not an error.
+        let unknown = json!({ "stops": [{ "placeId": "p002", "start": "09:00", "end": "10:00",
+            "items": [{ "itemId": "p091-m1", "quantity": 1 }] }] });
+        let answer = scheduled("validate_plan", &unknown);
+        assert_ok(&answer, &unknown);
+        assert_eq!(answer["ok"], false);
+        let many: Vec<Value> = (0..25).map(|_| stop.clone()).collect();
+        for args in [
+            json!({}),
+            json!({ "stops": many }),
+            json!({ "stops": [stop], "text": "Lịch đẹp" }),
+            json!({ "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:00", "items": [],
+                "costPerPersonVnd": 1 }] }),
+            json!({ "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:00",
+                "items": [{ "itemId": "p001-m1", "quantity": 1, "name": "Vé" }] }] }),
+            json!({ "stops": [{ "placeId": "p001", "start": 9, "end": "10:00", "items": [] }] }),
+            json!({ "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:00", "items": [1] }] }),
+        ] {
+            assert_error(&scheduled("validate_plan", &args), &args);
+        }
+    }
 }
