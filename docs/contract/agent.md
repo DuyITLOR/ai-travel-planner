@@ -436,6 +436,9 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 - `toolCalls`, `seconds` của `payload` dạng `question`: như của dạng `candidates`, phần giới hạn lượt hỏi
   lại đã dùng. Một lượt hỏi lại vẫn thuộc kế hoạch, nên lượt 4.1 sau nó chỉ còn phần còn lại, không có
   giới hạn mới (mục 4.4). Tin lưu trước 14 Dec 2026 không có hai trường: đọc là `0`, `0`.
+- `limitReached` của `payload` dạng `question`: chỉ có, và là `true`, ở tin `question` kết thúc kế hoạch vì
+  kế hoạch đã hết phần của lượt 4.1 (mục 4.4 "Lượt 4.1 không còn phần nào"); vắng là `false`. Lượt 4.1
+  sau tin đó mở kế hoạch mới.
 - **Hết 50 giây trước khi model chọn xong.** Nếu lượt đã biết `request` (bước lập kế hoạch của 4.4 đã ra
   `request` hợp lệ), server không trả lỗi mà trả tin `candidates` do code chọn, không gọi model nữa:
   `candidates` lấy đúng như cách thêm cho đủ 8 ở trên (trước các điểm các lượt `search_places` của lượt
@@ -588,19 +591,29 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 - Mỗi kế hoạch: tối đa **12 lần gọi tool** và **90 giây** thời gian Agent, **tính chung** cho mọi lượt
   của kế hoạch (mốc tổng 120 giây của mỗi lượt bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi
   `validate_plan` còn vi phạm.
-- **Một kế hoạch** là mọi thứ từ yêu cầu của người dùng tới một lịch: các lượt 4.1 (ra tin `question`
-  hay `candidates`) rồi các lượt 4.2 xếp lịch từ tin `candidates` mới nhất. Kế hoạch bắt đầu ở đầu cuộc,
-  và một kế hoạch **mới**, với trọn 12 lần và 90 giây, bắt đầu ở lượt 4.1 đầu tiên sau một tin
-  `schedule`. Không có gì khác bắt đầu kế hoạch mới: lượt 4.1 sau một tin `question` hay `candidates`
-  vẫn thuộc kế hoạch đó, và lượt 4.2 thứ hai (thứ ba, ...) từ cùng tin `candidates` tiếp tục kế hoạch
-  đó, không có giới hạn mới.
-- **Phần đã dùng** là tổng `toolCalls` và `seconds` ghi trên các tin của kế hoạch: tin `question`,
+- **Một kế hoạch** là mọi thứ từ một yêu cầu của người dùng tới một lịch: các lượt 4.1 (ra tin `question`
+  hay `candidates`) rồi các lượt 4.2 xếp lịch từ tin `candidates` đó. Kế hoạch đầu tiên bắt đầu ở đầu
+  cuộc. Một kế hoạch **mới**, với trọn 12 lần và 90 giây, bắt đầu ở lượt 4.1 đầu tiên sau một trong ba tin:
+  `schedule`; `candidates` (một đề xuất mới thay đề xuất cũ, nên yêu cầu mới của người dùng mở kế hoạch
+  mới); hoặc `question` có `limitReached` `true` (kế hoạch đã hết phần của lượt 4.1, bên dưới). Lượt 4.1
+  sau một tin `question` khác vẫn thuộc kế hoạch đó, không có giới hạn mới. Lượt 4.2 luôn thuộc kế hoạch
+  của tin `candidates` mới nhất, kể cả khi đã có lượt 4.1 của một kế hoạch mới sau tin đó mà chưa ra tin
+  `candidates` nào; lượt 4.2 thứ hai (thứ ba, ...) từ cùng tin `candidates` tiếp tục kế hoạch đó, không
+  có giới hạn mới.
+- **Phần đã dùng** là tổng `toolCalls` và `seconds` ghi trên các tin Agent của kế hoạch: tin `question`,
   `candidates` (mục 4.1) và `schedule` (ScheduleReply, mục 3) đều ghi phần lượt tạo ra nó đã dùng; tin
-  `error` không ghi gì. Lượt 4.1 cộng các tin `question` và `candidates` sau tin `schedule` cuối cùng của
-  cuộc (không có thì từ đầu cuộc). Lượt 4.2 cộng các tin `question`, `candidates` và `schedule` sau tin
-  `schedule` cuối cùng **đứng trước** tin `candidates` mới nhất (không có thì từ đầu cuộc). Lượt chạy
-  với 12 trừ tổng `toolCalls` lần gọi tool và 90 trừ tổng `seconds` giây. Phần còn lại đã hết thì lượt
-  đã chạm giới hạn ngay khi bắt đầu.
+  `error` không ghi gì. Tin Agent trả lời một tin `selection` (lượt 4.2) thuộc kế hoạch của tin
+  `candidates` mới nhất trước nó; mọi tin Agent khác thuộc kế hoạch của lượt 4.1 tạo ra nó. Lượt 4.1 cộng
+  các tin của kế hoạch nó thuộc về (kế hoạch mới thì chưa có tin nào); lượt 4.2 cộng các tin của kế hoạch
+  của tin `candidates` mới nhất. Lượt chạy với 12 trừ tổng `toolCalls` lần gọi tool và 90 trừ tổng
+  `seconds` giây. Phần còn lại đã hết thì lượt đã chạm giới hạn ngay khi bắt đầu.
+- **Lượt 4.1 không còn phần nào.** Lượt 4.1 bắt đầu mà phần của lượt 4.1 (bên dưới) còn lại không còn
+  lần gọi tool nào, hoặc dưới 5 giây (1/18 thời gian kế hoạch), chẳng hạn sau nhiều lượt hỏi lại trong
+  cùng kế hoạch: server không gọi model và không trả `agent-failed`, mà trả một tin `question` cố định có
+  `questions` rỗng, `toolCalls` `0`, `limitReached` `true` và `text` đúng câu
+  `Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.`
+  Tin đó kết thúc kế hoạch: tin tiếp theo của người dùng mở một kế hoạch mới, nên cuộc chat không bao
+  giờ kẹt ở một kế hoạch đã hết.
 - **Phần của lượt 4.1.** Các lượt 4.1 của một kế hoạch dùng chung tối đa **7 lần gọi tool của lượt 4.1**
   và **50 giây**; kế hoạch luôn giữ lại ít nhất 5 lần gọi tool và 40 giây cho lượt 4.2 (3 lần server tự
   chạy khi mở lượt 4.2 và 2 lần cho `compute_cost`, `validate_plan`). Lượt 4.1 vì vậy chạy với 7 trừ phần
@@ -737,7 +750,7 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | `user`      | `text`       | `null`                                                         |
 | `user`      | `answers`    | mảng `{ "question", "answer" }` như `answers` của 4.1          |
 | `user`      | `selection`  | `{ "placeIds", "pinnedIds", "droppedIds" }` của request 4.2 (hai mảng sau là `[]` khi request không gửi) |
-| `assistant` | `question`   | `{ "questions": [...], "toolCalls", "seconds" }`: các Question (mục 3) của câu trả lời và phần giới hạn lượt đã dùng (4.1) |
+| `assistant` | `question`   | `{ "questions": [...], "toolCalls", "seconds" }`: các Question (mục 3) của câu trả lời và phần giới hạn lượt đã dùng (4.1); thêm `"limitReached": true` ở tin kết thúc kế hoạch (4.4) |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings", "limitReached", "toolCalls", "seconds" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3), có `toolCalls` và `seconds` của lượt |
 | `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp. `text` là một câu tiếng Việt cho người dùng |
@@ -894,3 +907,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Phần của lượt 4.1 (4.4): các lượt 4.1 của kế hoạch dùng tối đa 7 lần gọi tool và 50 giây, giữ lại 5 lần và 40 giây cho lượt 4.2 (trước đây lượt 4.1 dùng được cả 12 lần và 90 giây, nên tin `candidates` hết giờ để lại lượt 4.2 không còn giây nào và lượt đó luôn `agent-failed`). Lượt 4.2 quá ít phần còn lại để gọi model, hoặc chạm giới hạn mà chưa có bản lịch, trả lịch server tự xếp với `limitReached` thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 50 giây. |
 | 14 Dec 2026 | Mở lượt 4.2 (4.4): một điểm thì server không chạy `get_travel_time` (trước đây chạy, nhận lỗi và mất một lần gọi tool); prompt hệ thống nêu đúng các tool đã chạy và số lần gọi tool còn lại (trước đây luôn nói ba lần đã chạy). Response không đổi. |
 | 14 Dec 2026 | 4.9 nói rõ chữ nào không phải kết quả tool tới model (prompt, chữ người dùng gõ, yêu cầu chuyến đi với số người, tổng và cap chỉ là con số, câu nhắc và danh sách vi phạm của vòng sửa) và rằng dữ liệu điểm chỉ tới qua kết quả tool, ngoài lời vi phạm của vòng sửa. Không đổi hành vi. |
+| 14 Dec 2026 | Ranh giới kế hoạch (4.4): một kế hoạch mới cũng bắt đầu ở lượt 4.1 sau một tin `candidates` (đề xuất mới thay đề xuất cũ) và sau tin `question` kết thúc kế hoạch; lượt 4.2 thuộc kế hoạch của tin `candidates` mới nhất. Lượt 4.1 bắt đầu khi phần của lượt 4.1 đã hết thì không gọi model mà trả tin `question` cố định với `limitReached` `true` (mới, tuỳ chọn trong `payload` của `question`). Trước đây phần của lượt 4.1 cộng mọi tin `question` và `candidates` từ tin `schedule` cuối, nên vài lượt hỏi lại hay một lần "gợi ý khác" làm mọi tin sau đó của cuộc thành `agent-failed` mãi mãi. |
