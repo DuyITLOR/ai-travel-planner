@@ -774,4 +774,18 @@ usage, and every schedule turn from the same offer got the remainder again.
 Rejected: reusing the CLI's greedy scheduler (`apps/api/src/trip_eval/planner.rs`) for the server's own
 schedule: it works on the eval's dataset and request types, not on the agent's `PlaceData`, so
 `server_schedule` in `run.rs` is a short pass of its own whose result the same rules check.
+Rejected: round three, the second round's suggest share as it was (7 calls and 50 s, counted over every
+question and offer since the last schedule, red as soon as the count reached the cap). An ordinary suggest
+turn with the planner uses exactly 7 calls and the schedule exactly 5, so both were flagged red; the
+planning call had a third of 50 s, less than one measured model call (up to 33.3 s), so it was skipped and
+the deadline ended in `agent-failed`; and because `/trips/new` keeps one conversation, a few clarifying
+turns or a second "gợi ý khác" spent the share for good and every later message failed. Error turns stored
+no usage and parallel posts each got the whole remainder. Replaced by: a new plan also starts after an offer
+and after a fixed reply that says the share is spent, which the server stores instead of calling the model
+(`25dd04e`, `781c1cc`, `51e6880`, `9907349`); `limitReached` only for a refused call, the deadline, the
+repair rounds or a code-built schedule (`7e6f1fd`, `7f5f6db`, `254154e`); 65 s for the suggest turns and
+25 s kept for the schedule, the planning call up to 3/5 of the turn's time, and a deadline without a known
+request names the searched places instead of failing (`35ef50d`, `87cb6f4`, `bc2e488`); error turns store
+their usage, and a second post while a turn runs is `409 turn-in-progress` (`52f59e5`, `3a717c8`,
+`3c220aa`).
 By hand: (to be filled in by the team)
