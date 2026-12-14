@@ -143,7 +143,8 @@ describe('watchConversation (section 4.8)', () => {
         role: 'assistant',
         kind: 'question',
         text: 'Bạn đi mấy giờ?',
-        payload: { questions: [] },
+        // No toolCalls or seconds in the row: read as 0, 0 (contract 4.1, 14 Dec 2026).
+        payload: { questions: [], toolCalls: 0, seconds: 0 },
         contextTokens: 3120,
         createdAt: '2026-12-07T07:45:00.123456+00:00',
       },
