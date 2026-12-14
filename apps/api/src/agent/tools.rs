@@ -499,7 +499,7 @@ impl Briefing {
     }
 
     fn weather_json(&self, args: &Value, trip_day: Option<&str>) -> Value {
-        let asked = match only(args, &["day"], "").and_then(|_| opt_str(args, "day")) {
+        let asked = match weather_day(args) {
             Ok(day) => day,
             Err(e) => return e,
         };
@@ -554,6 +554,30 @@ impl Briefing {
         } else {
             format!("mưa trên 60% vào các giờ {}", hours.join(", "))
         })
+    }
+}
+
+/// The `day` a `get_weather` call asks for: `None` when absent or `null`.
+fn weather_day(args: &Value) -> ArgResult<Option<&str>> {
+    only(args, &["day"], "")?;
+    let day = opt_str(args, "day")?;
+    if day.is_some_and(|d| parse_day(d).is_none()) {
+        return Err(error("day phải là YYYY-MM-DD"));
+    }
+    Ok(day)
+}
+
+/// Section 4.4: the argument check of a `/agent/suggest` tool on its own, without running it,
+/// so the loop checks a call before anything else: before the planner fills in the trip's day
+/// or answers a repeated call from its cache. `Err` is the `{"error": ...}` the model reads.
+pub fn check_suggest_args(name: &str, args: &Value) -> Result<(), Value> {
+    match name {
+        "search_places" => search_args(args).map(|_| ()),
+        "get_menu" => menu_args(args).map(|_| ()),
+        "get_travel_time" => travel_args(args).map(|_| ()),
+        "get_profile" => only(args, &[], "").map(|_| ()),
+        "get_weather" => weather_day(args).map(|_| ()),
+        _ => Err(error("không có tool này")),
     }
 }
 

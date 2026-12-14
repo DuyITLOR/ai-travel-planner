@@ -24,8 +24,8 @@ use super::{
     },
     store::{LOOKUP_IDS_MAX, PlaceQuery, PlaceStore, StoreError},
     tools::{
-        Briefing, ScheduleContext, parse_draft, run_suggest_tool_with, schedule_specs,
-        suggest_specs,
+        Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
+        schedule_specs, suggest_specs,
     },
     validator::Checked,
 };
@@ -788,16 +788,31 @@ async fn suggest_inner(
                     continue;
                 }
                 stats.tool_calls += 1;
+                // Section 4.4: the arguments are checked first, before the planner fills in a
+                // day or answers from its cache, so neither can hide a bad argument.
+                let args = match tool_args(&call.arguments)
+                    .ok_or_else(bad_args)
+                    .and_then(|a| check_suggest_args(&call.name, &a).map(|()| a))
+                {
+                    Ok(a) => a,
+                    Err(e) => {
+                        messages.push(Message::Tool {
+                            call_id: call.id.clone(),
+                            content: e.to_string(),
+                        });
+                        continue;
+                    }
+                };
                 // A search without `day` is run on the trip's day, so it is the search its
                 // cache key says it is (a store search without a day skips the day filter).
-                let args = tool_args(&call.arguments).map(|a| match &progress {
-                    Some(p) => p.on_trip_day(&call.name, a),
-                    None => a,
-                });
+                let args = match &progress {
+                    Some(p) => p.on_trip_day(&call.name, args),
+                    None => args,
+                };
                 // Section 4.4: a call already made is answered with its result, not run again,
                 // but it counts, so repeating it cannot keep the loop going.
-                if let (Some(p), Some(a)) = (&progress, &args)
-                    && let Some(hit) = p.cached(&call.name, a)
+                if let Some(p) = &progress
+                    && let Some(hit) = p.cached(&call.name, &args)
                 {
                     stats.cached_calls += 1;
                     messages.push(Message::Tool {
@@ -806,37 +821,27 @@ async fn suggest_inner(
                     });
                     continue;
                 }
-                let result = match args {
-                    Some(args) => {
-                        let result = match tokio::time::timeout_at(
-                            deadline,
-                            run_suggest_tool_with(
-                                store,
-                                briefing,
-                                progress.as_ref().map(Progress::day),
-                                &call.name,
-                                &args,
-                            ),
-                        )
-                        .await
-                        {
-                            Ok(r) => r?,
-                            Err(_) => {
-                                return deadline_offer(
-                                    store,
-                                    briefing,
-                                    known_request.as_ref(),
-                                    &messages,
-                                )
-                                .await;
-                            }
-                        };
-                        match progress.as_mut() {
-                            Some(p) => p.record(&call.name, &args, result),
-                            None => result,
-                        }
+                let result = match tokio::time::timeout_at(
+                    deadline,
+                    run_suggest_tool_with(
+                        store,
+                        briefing,
+                        progress.as_ref().map(Progress::day),
+                        &call.name,
+                        &args,
+                    ),
+                )
+                .await
+                {
+                    Ok(r) => r?,
+                    Err(_) => {
+                        return deadline_offer(store, briefing, known_request.as_ref(), &messages)
+                            .await;
                     }
-                    None => bad_args(),
+                };
+                let result = match progress.as_mut() {
+                    Some(p) => p.record(&call.name, &args, result),
+                    None => result,
                 };
                 messages.push(Message::Tool {
                     call_id: call.id.clone(),

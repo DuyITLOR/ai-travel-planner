@@ -696,7 +696,7 @@ impl Progress {
         {
             let mut obj = obj.clone();
             obj.remove("limit");
-            if obj.get("day").and_then(Value::as_str).is_none() {
+            if matches!(obj.get("day"), None | Some(Value::Null)) {
                 obj.insert("day".into(), json!(self.day));
             }
             return format!("{name} {}", Value::Object(obj));
@@ -803,12 +803,13 @@ impl Progress {
         &self.day
     }
 
-    /// A model's `search_places` without a string `day` gets the trip's day, so the search
-    /// that runs is the one `cache_key` names. Other calls are left as they are.
+    /// A model's `search_places` without `day` (absent or `null`) gets the trip's day, so the
+    /// search that runs is the one `cache_key` names. Any other `day` is left for the argument
+    /// check, which runs first (section 4.4). Other calls are left as they are.
     pub fn on_trip_day(&self, name: &str, mut args: Value) -> Value {
         if name == "search_places"
             && let Some(obj) = args.as_object_mut()
-            && obj.get("day").and_then(Value::as_str).is_none()
+            && matches!(obj.get("day"), None | Some(Value::Null))
         {
             obj.insert("day".into(), json!(self.day));
         }
