@@ -28,6 +28,8 @@ pub const SEARCH_RESULTS_MAX: usize = 30;
 const SEARCH_RESULTS_DEFAULT: usize = 15;
 /// A draft longer than this is not a one-day schedule.
 pub const DRAFT_STOPS_MAX: usize = 24;
+/// `placeIds` of `get_menu` and `get_travel_time`: as many as a schedule may choose (section 4.2).
+pub const BATCH_IDS_MAX: usize = 12;
 
 pub const CATEGORIES: [&str; 12] = [
     "museum",
@@ -93,14 +95,26 @@ fn search_places_spec() -> Value {
     )
 }
 
+fn place_ids_schema(min: usize) -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "minItems": min,
+        "maxItems": BATCH_IDS_MAX
+    })
+}
+
 fn get_menu_spec() -> Value {
     function(
         "get_menu",
-        "Các món hoặc loại vé của một địa điểm, giá là số nguyên VND.",
+        "Các món hoặc loại vé của một địa điểm (placeId) hoặc của nhiều địa điểm một lần \
+         (placeIds), giá là số nguyên VND. Chỉ gửi một trong hai.",
         json!({
             "type": "object",
-            "properties": { "placeId": { "type": "string", "description": "vd p001" } },
-            "required": ["placeId"]
+            "properties": {
+                "placeId": { "type": "string", "description": "vd p001" },
+                "placeIds": place_ids_schema(1)
+            }
         }),
     )
 }
@@ -108,14 +122,15 @@ fn get_menu_spec() -> Value {
 fn get_travel_time_spec() -> Value {
     function(
         "get_travel_time",
-        "Số phút đi xe máy từ địa điểm này tới địa điểm kia.",
+        "Số phút đi xe máy từ địa điểm này tới địa điểm kia (fromPlaceId, toPlaceId), hoặc giữa \
+         mọi cặp của placeIds trong một lần gọi.",
         json!({
             "type": "object",
             "properties": {
                 "fromPlaceId": { "type": "string" },
-                "toPlaceId": { "type": "string" }
-            },
-            "required": ["fromPlaceId", "toPlaceId"]
+                "toPlaceId": { "type": "string" },
+                "placeIds": place_ids_schema(2)
+            }
         }),
     )
 }
@@ -237,6 +252,44 @@ fn str_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
     args.get(name)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+/// The `placeIds` of a batch call: `None` when absent, an error when it is not an array of
+/// `min`–12 distinct ids of the form p001.
+fn batch_ids(args: &Value, min: usize) -> Option<Result<Vec<String>, Value>> {
+    let list = args.get("placeIds")?;
+    let Some(list) = list.as_array() else {
+        return Some(Err(error("placeIds phải là mảng id dạng p001")));
+    };
+    if list.len() < min || list.len() > BATCH_IDS_MAX {
+        return Some(Err(error(&format!(
+            "placeIds cần {min}–{BATCH_IDS_MAX} id"
+        ))));
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(list.len());
+    for id in list {
+        match id.as_str().filter(|id| is_place_id(id)) {
+            Some(id) if !ids.iter().any(|i| i == id) => ids.push(id.to_string()),
+            Some(_) => return Some(Err(error("placeIds không được trùng"))),
+            None => return Some(Err(error("placeIds phải là mảng id dạng p001"))),
+        }
+    }
+    Some(Ok(ids))
+}
+
+/// Every ordered pair of `ids` the matrix knows, for a batch `get_travel_time`.
+fn travel_pairs(ids: &[String], minutes: impl Fn(&str, &str) -> Option<i64>) -> Value {
+    let mut out = Vec::new();
+    for from in ids {
+        for to in ids {
+            if from != to
+                && let Some(m) = minutes(from, to)
+            {
+                out.push(json!({ "fromPlaceId": from, "toPlaceId": to, "minutes": m }));
+            }
+        }
+    }
+    json!({ "minutes": out })
 }
 
 // ---------- briefing: the profile and the forecast, read once per turn ----------
@@ -502,6 +555,21 @@ async fn search_places(store: &dyn PlaceStore, args: &Value) -> Result<Value, St
 }
 
 async fn get_menu(store: &dyn PlaceStore, args: &Value) -> Result<Value, StoreError> {
+    if let Some(ids) = batch_ids(args, 1) {
+        if args.get("placeId").is_some() {
+            return Ok(error("chỉ gửi placeId hoặc placeIds, không cả hai"));
+        }
+        let ids = match ids {
+            Ok(ids) => ids,
+            Err(e) => return Ok(e),
+        };
+        let items = store.menus(&ids).await?;
+        let menus: Vec<Value> = ids
+            .iter()
+            .map(|id| menu_json(id, items.iter().filter(|m| &m.place_id == id)))
+            .collect();
+        return Ok(json!({ "menus": menus }));
+    }
     let Some(id) = str_arg(args, "placeId").filter(|id| is_place_id(id)) else {
         return Ok(error("placeId phải có dạng p001"));
     };
@@ -522,6 +590,23 @@ fn menu_json<'a>(id: &str, items: impl Iterator<Item = &'a super::model::MenuIte
 }
 
 async fn get_travel_time(store: &dyn PlaceStore, args: &Value) -> Result<Value, StoreError> {
+    if let Some(ids) = batch_ids(args, 2) {
+        if args.get("fromPlaceId").is_some() || args.get("toPlaceId").is_some() {
+            return Ok(error(
+                "chỉ gửi fromPlaceId và toPlaceId, hoặc placeIds, không cả hai",
+            ));
+        }
+        let ids = match ids {
+            Ok(ids) => ids,
+            Err(e) => return Ok(e),
+        };
+        let rows = store.travel_times(&ids).await?;
+        return Ok(travel_pairs(&ids, |a, b| {
+            rows.iter()
+                .find(|t| t.from_place_id == a && t.to_place_id == b)
+                .map(|t| t.minutes)
+        }));
+    }
     let (Some(from), Some(to)) = (
         str_arg(args, "fromPlaceId").filter(|id| is_place_id(id)),
         str_arg(args, "toPlaceId").filter(|id| is_place_id(id)),
@@ -601,6 +686,35 @@ impl ScheduleContext<'_> {
         str_arg(args, name).filter(|id| self.allowed.contains(*id))
     }
 
+    /// A batch's ids, when every one is among the chosen places.
+    fn all_chosen(&self, ids: Result<Vec<String>, Value>) -> Result<Vec<String>, Value> {
+        let ids = ids?;
+        match ids.iter().find(|id| !self.allowed.contains(*id)) {
+            Some(id) => Err(error(&format!("{id} không nằm trong các điểm đã chọn"))),
+            None => Ok(ids),
+        }
+    }
+
+    /// `get_menu` of one chosen place in a schedule turn: its items, and what the schedule
+    /// needs to know of the place on the trip's day (section 4.4).
+    fn place_menu(&self, id: &str) -> Value {
+        let items = self.data.menus.get(id).map(|v| v.as_slice()).unwrap_or(&[]);
+        let mut v = menu_json(id, items.iter());
+        let (day_key, _) = self.request.weekday_keys().unwrap_or(("", ""));
+        if let (Some(p), Some(obj)) = (self.data.places.get(id), v.as_object_mut()) {
+            let hours: Vec<String> = p
+                .ranges(day_key)
+                .into_iter()
+                .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
+                .collect();
+            obj.insert("name".into(), json!(p.name));
+            obj.insert("indoorOutdoor".into(), json!(p.indoor_outdoor));
+            obj.insert("hoursThatDay".into(), json!(hours));
+            obj.insert("typicalDurationMin".into(), json!(p.typical_duration_min));
+        }
+        v
+    }
+
     /// Section 4.5 on a draft, with the trip day's rain when the forecast covers it.
     pub fn check(&self, draft: &[DraftStop]) -> Checked {
         let rain = self.briefing.rain(&self.request.day);
@@ -631,13 +745,34 @@ impl ScheduleContext<'_> {
             // `get_profile` belongs to `/agent/suggest` only (section 4.4).
             "get_weather" => outcome(self.briefing.weather_json(args, Some(&self.request.day))),
             "get_menu" => {
+                if let Some(ids) = batch_ids(args, 1) {
+                    if args.get("placeId").is_some() {
+                        return outcome(error("chỉ gửi placeId hoặc placeIds, không cả hai"));
+                    }
+                    let ids = match self.all_chosen(ids) {
+                        Ok(ids) => ids,
+                        Err(e) => return outcome(e),
+                    };
+                    let menus: Vec<Value> = ids.iter().map(|id| self.place_menu(id)).collect();
+                    return outcome(json!({ "menus": menus }));
+                }
                 let Some(id) = self.chosen(args, "placeId") else {
                     return outcome(error("placeId không nằm trong các điểm đã chọn"));
                 };
-                let items = self.data.menus.get(id).map(|v| v.as_slice()).unwrap_or(&[]);
-                outcome(menu_json(id, items.iter()))
+                outcome(self.place_menu(id))
             }
             "get_travel_time" => {
+                if let Some(ids) = batch_ids(args, 2) {
+                    if args.get("fromPlaceId").is_some() || args.get("toPlaceId").is_some() {
+                        return outcome(error(
+                            "chỉ gửi fromPlaceId và toPlaceId, hoặc placeIds, không cả hai",
+                        ));
+                    }
+                    return match self.all_chosen(ids) {
+                        Ok(ids) => outcome(travel_pairs(&ids, |a, b| self.data.minutes(a, b))),
+                        Err(e) => outcome(e),
+                    };
+                }
                 let (Some(from), Some(to)) = (
                     self.chosen(args, "fromPlaceId"),
                     self.chosen(args, "toPlaceId"),

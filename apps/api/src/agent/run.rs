@@ -14,8 +14,8 @@ use super::{
     llm::{ChatModel, Message, ModelError, Reply, ToolCall, ToolChoice},
     model::{
         CANDIDATES_MAX, CANDIDATES_MIN, CandidateView, ChatLine, Place, PlaceData, REASON_LEN_MAX,
-        ScheduleReply, Speaker, SuggestReply, TripRequest, format_hhmm, is_place_id,
-        parse_trip_request, truncate_utf16, vnd, weekday_key,
+        ScheduleReply, Speaker, SuggestReply, TripRequest, is_place_id, parse_trip_request,
+        truncate_utf16, vnd, weekday_key,
     },
     planner::{
         Plan, PlanError, Progress, StepStatus, build_questions, missing_info_question, parse_plan,
@@ -859,7 +859,9 @@ async fn suggest_inner(
 fn schedule_prompt() -> String {
     format!(
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
-dùng đã chọn, kèm giờ mở cửa ngày đó, thực đơn và thời gian đi xe máy giữa các điểm.\n\
+dùng đã chọn. Server đã gọi sẵn get_menu, get_travel_time và get_weather cho các điểm đó: kết quả nằm \
+ở các lượt tool ngay sau, gồm giờ mở cửa ngày đi, thực đơn, thời gian đi xe máy và giờ mưa. Ba lần gọi \
+đó đã tính vào số lần gọi tool của lượt.\n\
 Luật:\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
 BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
@@ -877,66 +879,72 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
     )
 }
 
-/// The request and the chosen places, written out so the model needs few tool calls.
+/// The opening message of a schedule turn: the request, the chosen places' ids and names and
+/// which are pinned. Nothing else of the data: hours, menus, prices, travel times and rain reach
+/// the model only through tools (section 4.4 "Mở lượt 4.2", 4.9).
 fn schedule_brief(
     request: &TripRequest,
     ids: &[String],
     pinned: &[String],
     data: &PlaceData,
-    briefing: &Briefing,
 ) -> String {
-    let (today, _) = request.weekday_keys().unwrap_or(("", ""));
     let places: Vec<Value> = ids
         .iter()
         .filter_map(|id| data.places.get(id))
-        .map(|p| {
-            let hours: Vec<String> = p
-                .ranges(today)
-                .into_iter()
-                .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
-                .collect();
-            let menu: Vec<Value> = data
-                .menus
-                .get(&p.id)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|m| json!({ "itemId": m.item_id, "name": m.name, "priceVnd": m.price_vnd }))
-                        .collect()
-                })
-                .unwrap_or_default();
-            json!({
-                "placeId": p.id,
-                "name": p.name,
-                "category": p.category,
-                "indoorOutdoor": p.indoor_outdoor,
-                "hoursThatDay": hours,
-                "typicalDurationMin": p.typical_duration_min,
-                "pinned": pinned.contains(&p.id),
-                "menu": menu,
-            })
+        .map(|p| json!({ "placeId": p.id, "name": p.name, "pinned": pinned.contains(&p.id) }))
+        .collect();
+    format!(
+        "Yêu cầu: {}\nCác điểm đã chọn: {}",
+        json!(request),
+        Value::Array(places)
+    )
+}
+
+/// The tool calls the server runs before the model's first turn of `/agent/schedule`, in this
+/// order (section 4.4 "Mở lượt 4.2"): the menus and place facts, the travel times, the weather.
+fn seed_calls(ids: &[String]) -> [(&'static str, Value); 3] {
+    [
+        ("get_menu", json!({ "placeIds": ids })),
+        ("get_travel_time", json!({ "placeIds": ids })),
+        ("get_weather", json!({})),
+    ]
+}
+
+/// Runs at most `budget` of the seeded calls through the schedule tools, as real calls, and
+/// writes them as one assistant turn with its tool results, the shape the model already reads.
+/// Returns the messages and the number of calls run (they count toward the limit).
+fn seed_schedule(
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
+    budget: usize,
+) -> (Vec<Message>, usize) {
+    let calls: Vec<ToolCall> = seed_calls(ids)
+        .into_iter()
+        .take(budget)
+        .map(|(name, args)| ToolCall {
+            id: format!("seed_{name}"),
+            name: name.into(),
+            arguments: args.to_string(),
         })
         .collect();
-    let mut travel = Vec::new();
-    for a in ids {
-        for b in ids {
-            if a != b
-                && let Some(m) = data.minutes(a, b)
-            {
-                travel.push(format!("{a}->{b}: {m}"));
-            }
-        }
+    if calls.is_empty() {
+        return (Vec::new(), 0);
     }
-    let rain = briefing
-        .rain_line(&request.day)
-        .map(|line| format!("\nMưa ngày đi: {line}"))
-        .unwrap_or_default();
-    format!(
-        "Yêu cầu: {}\nCác điểm đã chọn: {}\nPhút đi xe máy: {}{rain}",
-        json!(request),
-        Value::Array(places),
-        travel.join(", ")
-    )
+    let mut out = vec![Message::Assistant {
+        content: Some(
+            "Server gọi sẵn thực đơn, thời gian đi và thời tiết của các điểm đã chọn.".into(),
+        ),
+        tool_calls: calls.clone(),
+    }];
+    for call in &calls {
+        let args = tool_args(&call.arguments).unwrap_or_else(|| json!({}));
+        out.push(Message::Tool {
+            call_id: call.id.clone(),
+            content: ctx.run(&call.name, &args).result.to_string(),
+        });
+    }
+    let ran = calls.len();
+    (out, ran)
 }
 
 fn repair_message(checked: &Checked) -> String {
@@ -1070,8 +1078,12 @@ async fn schedule_inner(
     let tools = schedule_specs();
     let mut messages = vec![
         Message::System(schedule_prompt()),
-        Message::User(schedule_brief(request, ids, pinned, data, briefing)),
+        Message::User(schedule_brief(request, ids, pinned, data)),
     ];
+    // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
+    let (seed, seeded) = seed_schedule(&ctx, ids, MAX_TOOL_CALLS.saturating_sub(stats.tool_calls));
+    messages.extend(seed);
+    stats.tool_calls += seeded;
     let mut best: Option<Draft> = None;
     let mut warnings = Vec::new();
     let mut reprompts = 0;
