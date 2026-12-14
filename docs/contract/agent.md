@@ -561,7 +561,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 - **Server kiểm mọi tham số của tool.** Tham số không có trong bảng dưới, sai kiểu hay ngoài khoảng thì
   tool không chạy và trả `{"error": ...}` nói tham số nào sai; lần gọi đó vẫn tính vào 12. Không tham số
   nào bị bỏ qua, cắt bớt hay kẹp vào khoảng trong im lặng. `null` coi như không gửi; chuỗi rỗng là sai.
-  Tham số của stop và item cũng vậy.
+  Tham số của stop và item cũng vậy. Việc kiểm chạy **trước mọi việc khác** của server với lần gọi đó,
+  kể cả khi bước lập kế hoạch (bên dưới) đang bật: trước khi điền ngày đi cho một `search_places` không
+  có `day`, và trước khi trả lại kết quả đã có của một lần gọi giống nó. `day` chỉ được điền khi vắng
+  hoặc `null`; `day` sai kiểu là lỗi, không bị thay bằng ngày đi. Một `search_places` có `limit: 0` là
+  lỗi dù lượt tìm cùng loại đã có kết quả.
 
   | Tool              | Tham số nhận                                                                                   |
   | ----------------- | ---------------------------------------------------------------------------------------------- |
@@ -827,3 +831,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Dữ liệu chỉ tới model qua 7 tool: tin mở đầu của 4.2 chỉ còn `request`, mã, tên và ghim (trước đây có giờ mở, món, giá, phút đi đường và giờ mưa). Server chạy `get_menu`, `get_travel_time` và `get_weather` như lần gọi tool thật, tính vào 12, nên model của 4.2 còn 9 lần gọi tool. Thêm `placeIds` cho `get_menu` và `get_travel_time` (một lần gọi cho mọi điểm). Response không đổi. |
 | 14 Dec 2026 | Mọi tham số của 7 tool được kiểm (bảng tham số ở 4.4): tham số lạ, sai kiểu hay ngoài khoảng trả `{"error": ...}` cho model thay vì bị bỏ qua hay kẹp lại (trước đây `interest` lạ, `maxPriceLevel` ngoài 1–4, `limit` ngoài 1–30, `district`/`limit`/`category` sai kiểu bị bỏ qua, `compute_cost` cắt sau 24 stop). Response của api không đổi. |
 | 14 Dec 2026 | Giới hạn tính cho cả kế hoạch: 12 lần gọi tool và 90 giây chung cho lượt 4.1 ra `candidates` và lượt 4.2 sau nó (trước đây mỗi lượt có riêng 12 lần và 90 giây, nên một kế hoạch dùng được 24 lần và 180 giây). Thêm `limitReached`, `toolCalls`, `seconds` trong `payload` của tin `candidates` (tin cũ đọc là `false`, `0`, `0`); 4.2 chạy với phần còn lại. Hết 90 giây ở 4.1 khi đã biết `request` thì trả `candidates` do code chọn với `limitReached` thay vì `agent-failed`. Web hiện cảnh báo đỏ trên danh sách điểm khi `limitReached`. |
+| 14 Dec 2026 | Tham số được kiểm trước khi bước lập kế hoạch điền `day` hay trả kết quả đã có (4.4): trước đây khi bước này bật, `day` sai kiểu bị thay bằng ngày đi và `limit` ngoài 1–30 của một lượt tìm đã có kết quả được trả kết quả thay vì lỗi. Response của api không đổi. |
