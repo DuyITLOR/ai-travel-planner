@@ -5,7 +5,8 @@
 //! plan like any other model output and runs the searches itself, checking each one in code:
 //! too few places widens the search once, places whose ticket is over the budget per person
 //! are dropped. The results reach the loop as if the model had called `search_places`, and
-//! each search run counts toward the turn's 12 tool calls (contract section 4.4).
+//! each search run counts toward the plan's tool calls, within the 7 its suggest turns share
+//! (contract section 4.4).
 //!
 //! `Progress` is the server's record of those searches and of the ones the model adds in the
 //! loop. Before each model call the loop writes it as one short note, so the model reads what
@@ -35,7 +36,8 @@ use super::{
     tools::{CATEGORIES, INTERESTS, SEARCH_RESULTS_MAX, run_suggest_tool},
 };
 
-/// Searches one plan may ask for (section 4.4); each run counts toward the turn's 12 tool calls.
+/// Searches one plan may ask for (section 4.4); each run counts toward the 7 tool calls the
+/// suggest turns of the plan share, and none runs past them.
 pub const PLAN_SEARCHES_MAX: usize = 4;
 /// Places each planned search returns: 4 searches of 8 keep the loop's context small.
 pub const PLAN_RESULTS_PER_SEARCH: usize = 8;
@@ -872,7 +874,8 @@ impl Progress {
         result
     }
 
-    /// The note the model reads before each call of the loop.
+    /// The note the model reads before each call of the loop. `tools_left` and `seconds_left`
+    /// are what is left of the suggest share of the plan (section 4.4), not of the whole plan.
     pub fn note(&self, tools_left: usize, seconds_left: u64) -> String {
         let mut lines = vec!["Tiến độ (server ghi, cập nhật mỗi lượt):".to_string()];
         for s in &self.steps {
@@ -906,8 +909,9 @@ impl Progress {
             return lines.join("\n");
         }
         lines.push(format!(
-            "Còn {tools_left} lượt gọi tool, khoảng {seconds_left} giây. Kết quả các lượt tìm nằm ở \
-             trên; gọi lại đúng lượt tìm cũ chỉ nhận lại kết quả cũ."
+            "Còn {tools_left} lượt gọi tool, khoảng {seconds_left} giây. Đó là phần của bước đề xuất; \
+             kế hoạch giữ phần còn lại cho bước xếp lịch. Kết quả các lượt tìm nằm ở trên; gọi lại \
+             đúng lượt tìm cũ chỉ nhận lại kết quả cũ."
         ));
         lines.push(
             "Hãy chọn từ các kết quả đó; chỉ gọi tool khi thiếu loại địa điểm người dùng muốn. \

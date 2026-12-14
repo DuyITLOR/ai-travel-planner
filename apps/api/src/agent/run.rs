@@ -1,6 +1,7 @@
 //! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
-//! final JSON answer, within 12 tool calls and 90 seconds per plan, shared by the
-//! `/agent/suggest` turn and the `/agent/schedule` turn after it; `/agent/schedule`
+//! final JSON answer, within 12 tool calls and 90 seconds per plan, shared by its
+//! `/agent/suggest` turns (at most 7 calls and 50 s in all) and its `/agent/schedule` turns
+//! (the rest; with too little left the server builds the schedule by code); `/agent/schedule`
 //! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
 //! model says, the server builds the reply: names, prices and amounts come from the data, and
 //! the rules run a last time on the schedule returned.
@@ -27,7 +28,7 @@ use super::{
         Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
         schedule_specs, suggest_specs,
     },
-    validator::Checked,
+    validator::{Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, within_opening_hours},
 };
 use crate::{
     itineraries::model::{TripLimits, tighten_to_trip},
@@ -41,12 +42,24 @@ pub const MAX_TOOL_CALLS: usize = 12;
 pub const DEADLINE: Duration = Duration::from_secs(90);
 /// Section 4.4: repair rounds of `/agent/schedule`.
 pub const REPAIR_ROUNDS: usize = 2;
+/// Section 4.4 "Phần của lượt 4.1": tool calls the `/agent/suggest` turns of one plan share.
+pub const SUGGEST_TOOL_CALLS: usize = 7;
+/// What every plan keeps for its `/agent/schedule` turn: 3 seeded calls, then `compute_cost` and
+/// `validate_plan`.
+pub const SCHEDULE_RESERVED_CALLS: usize = MAX_TOOL_CALLS - SUGGEST_TOOL_CALLS;
+/// The suggest turns share 5/9 of the plan's time (50 of 90 s); 4/9 (40 s) are kept for the
+/// schedule turn.
+const SUGGEST_TIME_NINTHS: u32 = 5;
+/// A schedule turn with less than 1/18 of the plan's time (5 of 90 s) does not ask the model.
+const MODEL_TIME_SHARE: u32 = 18;
 /// What a turn may still use of its plan's limits (section 4.4): 12 tool calls and 90 s minus
 /// what the plan's earlier turns stored on their messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     pub tool_calls: usize,
     pub time: Duration,
+    /// The plan's whole time (90 s outside tests), which the shares are fractions of.
+    pub plan: Duration,
 }
 
 impl Budget {
@@ -55,7 +68,24 @@ impl Budget {
         Self {
             tool_calls: MAX_TOOL_CALLS,
             time,
+            plan: time,
         }
+    }
+
+    /// What a `/agent/suggest` turn may use (section 4.4 "Phần của lượt 4.1"): what is left
+    /// minus the 5 calls and 4/9 of the time every plan keeps for its schedule turn.
+    pub fn for_suggest(self) -> Self {
+        let kept = self.plan - self.plan * SUGGEST_TIME_NINTHS / 9;
+        Self {
+            tool_calls: self.tool_calls.saturating_sub(SCHEDULE_RESERVED_CALLS),
+            time: self.time.saturating_sub(kept),
+            plan: self.plan,
+        }
+    }
+
+    /// Section 4.4 "Lịch server tự xếp": too little is left to ask the model for a schedule.
+    pub fn too_little_for_the_model(self) -> bool {
+        self.tool_calls == 0 || self.time < self.plan / MODEL_TIME_SHARE
     }
 
     /// What is left of a plan with `time` in all after its turns used `tool_calls` and
@@ -70,6 +100,7 @@ impl Budget {
         Self {
             tool_calls: MAX_TOOL_CALLS.saturating_sub(used),
             time: time.saturating_sub(spent),
+            plan: time,
         }
     }
 }
@@ -79,11 +110,12 @@ pub fn seconds_used(elapsed: Duration) -> f64 {
     (elapsed.as_secs_f64() * 1000.0).ceil() / 1000.0
 }
 
-/// Section 4.1: the warning of a suggest turn that hit the 12 tool calls.
-const SUGGEST_CALLS_WARNING: &str =
-    "Agent đã dùng hết 12 lượt gọi tool nên phải trả lời ngay; đây là các điểm đã có.";
-/// Section 4.1: the warning of a suggest turn the deadline ended (its exact text is the contract's).
-const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 90 giây trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+/// Section 4.4: the warning of a suggest turn that used the suggest share of 7 tool calls.
+const SUGGEST_CALLS_WARNING: &str = "Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.";
+/// Section 4.1: the warning of a suggest turn its share of the time ended (the contract's text).
+const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 50 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+/// Section 4.4 "Lịch server tự xếp": the warning of a schedule the server built by code.
+const SERVER_SCHEDULE_WARNING: &str = "Kế hoạch không còn đủ lượt gọi tool hay thời gian (12 lần, 90 giây) cho Agent; đây là lịch server tự xếp từ các điểm bạn chọn.";
 
 /// Section 2 `agent-failed`: one reminder after an answer that is not the JSON asked for.
 const REPROMPTS: usize = 1;
@@ -211,12 +243,12 @@ fn bad_args() -> Value {
     json!({ "error": "arguments phải là một JSON object" })
 }
 
-/// The answer to a call made past the limit: not run, but answered, because a gateway refuses
-/// a history where a tool call has no result.
-fn over_limit(call: &ToolCall) -> Message {
+/// The answer to a call made past the limit of `limit` calls: not run, but answered, because a
+/// gateway refuses a history where a tool call has no result.
+fn over_limit(call: &ToolCall, limit: usize) -> Message {
     Message::Tool {
         call_id: call.id.clone(),
-        content: json!({ "error": format!("đã hết {MAX_TOOL_CALLS} lượt gọi tool, tool này không chạy") })
+        content: json!({ "error": format!("đã hết {limit} lượt gọi tool, tool này không chạy") })
             .to_string(),
     }
 }
@@ -284,7 +316,9 @@ mưa trên 60%: ngày mưa thì ưu tiên điểm trong nhà.\n\
 từ dữ liệu. Không tự tính tiền.\n\
 - Viết `text` bằng chữ thường, không dùng markdown (không `**`, `#`, gạch đầu dòng `-`/`*`, bảng hay \
 code block); xuống dòng bình thường nếu cần.\n\
-- Dùng ít tool nhất có thể (tối đa {max_tools} lần cho cả lượt).\n\
+- Dùng ít tool nhất có thể: bước đề xuất có tối đa {max_tools} lần gọi tool cho cả kế hoạch, tính cả các \
+lượt tìm server tự chạy và các lượt hỏi lại trước; kế hoạch giữ {kept} lần còn lại cho bước xếp lịch. Ghi \
+chú tiến độ (nếu có) cho biết còn bao nhiêu lần.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác, theo một trong hai dạng:\n\
 {{\"kind\":\"question\",\"text\":\"<câu hỏi tiếng Việt>\"}}\n\
 {{\"kind\":\"candidates\",\"text\":\"<một câu tiếng Việt>\",\
@@ -292,7 +326,8 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 \"budgetPerPersonVnd\":500000,\"interests\":[\"bảo tàng\"]}},\
 \"candidates\":[{{\"placeId\":\"p001\",\"score\":9,\"reason\":\"<một câu>\"}}]}}",
         weekday = weekday_vi(today),
-        max_tools = MAX_TOOL_CALLS,
+        max_tools = SUGGEST_TOOL_CALLS,
+        kept = SCHEDULE_RESERVED_CALLS,
     )
 }
 
@@ -671,9 +706,11 @@ pub async fn suggest(
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
+    // Section 4.4: the suggest turns keep 5 calls and 40 s of the plan for its schedule turn.
+    let share = budget.for_suggest();
     let limits = Limits {
-        tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
-        deadline: started + budget.time,
+        tool_calls: share.tool_calls.min(SUGGEST_TOOL_CALLS),
+        deadline: started + share.time,
     };
     let max_calls = limits.tool_calls;
     let result = suggest_inner(model, sources, lines, today, limits, planner, &mut stats).await;
@@ -771,9 +808,10 @@ async fn suggest_inner(
             limit_said = true;
             limit_reached = true;
             messages.push(Message::User(format!(
-                "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
-                 một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng placeId đã thấy \
-                 trong kết quả tool."
+                "Đã hết {SUGGEST_TOOL_CALLS} lượt gọi tool của bước đề xuất (kế hoạch giữ \
+                 {SCHEDULE_RESERVED_CALLS} lượt cho bước xếp lịch). Không gọi tool nữa: trả lời \
+                 NGAY CHỈ bằng một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng \
+                 placeId đã thấy trong kết quả tool."
             )));
         }
         stats.model_calls += 1;
@@ -798,7 +836,7 @@ async fn suggest_inner(
             });
             for call in &reply.tool_calls {
                 if stats.tool_calls >= max_calls {
-                    messages.push(over_limit(call));
+                    messages.push(over_limit(call, SUGGEST_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
@@ -1150,19 +1188,30 @@ pub async fn schedule(
 ) -> Result<ScheduleReply, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let result = schedule_inner(
-        model,
+    let allowed: HashSet<String> = ids.iter().cloned().collect();
+    let ctx = ScheduleContext {
         request,
-        Chosen { ids, pinned },
+        allowed: &allowed,
+        pinned,
         data,
-        Limits {
-            tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
-            deadline: started + budget.time,
-        },
         briefing,
-        &mut stats,
-    )
-    .await;
+    };
+    let result = if budget.too_little_for_the_model() {
+        // Section 4.4 "Lịch server tự xếp": no model call could still give a schedule.
+        Ok(server_schedule(&ctx, ids, Vec::new()))
+    } else {
+        schedule_inner(
+            model,
+            &ctx,
+            ids,
+            Limits {
+                tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
+                deadline: started + budget.time,
+            },
+            &mut stats,
+        )
+        .await
+    };
     let outcome = match &result {
         Ok(r) if r.complete => "complete",
         Ok(_) => "draft",
@@ -1189,36 +1238,26 @@ struct Limits {
     deadline: Instant,
 }
 
-/// The places of a `/agent/schedule` request: those kept after confirmation 1, and the pinned
-/// ones among them.
-struct Chosen<'a> {
-    ids: &'a [String],
-    pinned: &'a [String],
-}
-
+/// `ids` are the chosen places in the request's order (`ctx.allowed` holds the same).
 async fn schedule_inner(
     model: &dyn ChatModel,
-    request: &TripRequest,
-    Chosen { ids, pinned }: Chosen<'_>,
-    data: &PlaceData,
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
     Limits {
         tool_calls: max_calls,
         deadline,
     }: Limits,
-    briefing: &Briefing,
     stats: &mut Stats,
 ) -> Result<ScheduleReply, AgentError> {
-    let allowed: HashSet<String> = ids.iter().cloned().collect();
-    let ctx = ScheduleContext {
+    let ScheduleContext {
         request,
-        allowed: &allowed,
         pinned,
         data,
-        briefing,
-    };
+        ..
+    } = *ctx;
     let tools = schedule_specs();
     // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
-    let (seed, seeded) = seed_schedule(&ctx, ids, max_calls.saturating_sub(stats.tool_calls));
+    let (seed, seeded) = seed_schedule(ctx, ids, max_calls.saturating_sub(stats.tool_calls));
     stats.tool_calls += seeded;
     let mut messages = vec![
         Message::System(schedule_prompt(max_calls.saturating_sub(stats.tool_calls))),
@@ -1273,7 +1312,7 @@ async fn schedule_inner(
             });
             for call in &reply.tool_calls {
                 if stats.tool_calls >= max_calls {
-                    messages.push(over_limit(call));
+                    messages.push(over_limit(call, MAX_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
@@ -1346,7 +1385,13 @@ async fn schedule_inner(
     }
 
     let Some(Draft { checked: best, .. }) = best else {
-        return Err(AgentError::Failed("no schedule before the limits".into()));
+        // Section 4.4 "Lịch server tự xếp": a limit without any draft is not a dead end.
+        if limit_reached {
+            return Ok(server_schedule(ctx, ids, warnings));
+        }
+        return Err(AgentError::Failed(
+            "no usable schedule from the model".into(),
+        ));
     };
     if repairs_spent && !best.violations.is_empty() {
         limit_reached = true;
@@ -1367,6 +1412,103 @@ async fn schedule_inner(
         warnings,
         rule_warnings: best.warnings,
     })
+}
+
+/// Section 4.4 "Lịch server tự xếp": a schedule built by code from the chosen places, without
+/// the model. Pinned places first, then the others, each in `ids` order; each at the earliest
+/// 5-minute start after the previous stop and its travel time that lies inside the trip's
+/// window and one opening range of the day, clear of rain over 60% when outdoors, for its
+/// typical duration, with one of its cheapest item per person. A place that fits nowhere, or
+/// whose stop the rules refuse (the budgets), is left out. The rules run on the result as on
+/// any schedule.
+fn server_schedule(
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
+    mut warnings: Vec<String>,
+) -> ScheduleReply {
+    const STEP: u32 = 5;
+    let request = ctx.request;
+    let (trip_start, trip_end) = request.window();
+    let (today, yesterday) = request.weekday_keys().unwrap_or(("", ""));
+    let rain = ctx.briefing.rain(&request.day);
+    let wet = |start: u32, end: u32| {
+        rain.as_ref().is_some_and(|r| {
+            (start / 60..=end.saturating_sub(1).max(start) / 60).any(|h| {
+                usize::try_from(h)
+                    .ok()
+                    .and_then(|h| r.by_hour.get(h))
+                    .is_some_and(|p| *p > RAIN_LIMIT_PERCENT)
+            })
+        })
+    };
+    let pinned_first = ids
+        .iter()
+        .filter(|id| ctx.pinned.contains(id))
+        .chain(ids.iter().filter(|id| !ctx.pinned.contains(id)));
+    let mut draft: Vec<DraftStop> = Vec::new();
+    for id in pinned_first {
+        let Some(place) = ctx.data.places.get(id) else {
+            continue;
+        };
+        let duration = u32::try_from(place.typical_duration_min.clamp(15, 600)).unwrap_or(60);
+        let earliest = draft.last().map_or(trip_start, |prev| {
+            let travel = ctx.data.minutes(&prev.place_id, id).unwrap_or(0);
+            prev.end + u32::try_from(travel.max(0)).unwrap_or(0)
+        });
+        let (open_today, open_before) = (place.ranges(today), place.ranges(yesterday));
+        let outdoor = place.indoor_outdoor == "outdoor";
+        let Some(start) = (earliest.div_ceil(STEP)..)
+            .map(|n| n * STEP)
+            .take_while(|s| s + duration <= trip_end)
+            .find(|&s| {
+                within_opening_hours(&open_today, &open_before, s, s + duration)
+                    && !(outdoor && wet(s, s + duration))
+            })
+        else {
+            continue;
+        };
+        let items = ctx
+            .data
+            .menus
+            .get(id)
+            .and_then(|menu| menu.iter().min_by_key(|m| (m.price_vnd, m.item_id.clone())))
+            .map(|m| DraftItem {
+                item_id: m.item_id.clone(),
+                quantity: 1,
+            })
+            .into_iter()
+            .collect();
+        draft.push(DraftStop {
+            place_id: id.clone(),
+            start,
+            end: start + duration,
+            items,
+        });
+        // A pinned place not placed yet is the only violation a partial schedule may show.
+        if ctx
+            .check(&draft)
+            .violations
+            .iter()
+            .any(|v| v.rule != "pinned-missing")
+        {
+            draft.pop();
+        }
+    }
+    let checked = ctx.check(&draft);
+    warnings.push(SERVER_SCHEDULE_WARNING.to_string());
+    ScheduleReply {
+        text: schedule_text(&checked),
+        complete: checked.violations.is_empty(),
+        limit_reached: true,
+        // Set by `schedule` once the turn is over.
+        tool_calls: 0,
+        seconds: 0.0,
+        stops: checked.stops,
+        cost: checked.cost,
+        violations: checked.violations,
+        warnings,
+        rule_warnings: checked.warnings,
+    }
 }
 
 #[cfg(test)]
