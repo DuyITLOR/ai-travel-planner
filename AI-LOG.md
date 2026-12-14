@@ -739,3 +739,39 @@ score we claim is the one we expect an examiner to give.
 Rejected: installing ffmpeg for the video (the assistant's permission check refused the package
 install). The frames come from Chrome's screencast and are joined by Chrome's own `MediaRecorder`.
 By hand: the model key of the deployment, uploading the video, and the claimed score.
+
+## 2026-12-14 — a second trial grading: data only through the tools, one budget per plan
+
+Tool: Claude Code.
+Asked for: a reviewer run of the agent against the rubric, then a fix of each finding as contract, a test
+that fails without the code, then the code.
+Kept: round one found that the schedule prompt carried opening hours, menus with prices, the travel matrix
+and the rain hours; that `search_places` accepted any interest and price level and clamped or ignored bad
+arguments; and that the suggest and the schedule turn each had their own 12 calls and 90 s. Fixed in
+`5a8b145`, `5f4d0d6`, `761e199`, `5a26627` (the data reaches the schedule turn only as seeded tool calls),
+`ab63ee7`, `426874e`, `f069485` (every argument of the seven tools is checked), `4b4aec8`, `b600251`,
+`411a54b`, `e976d99` (one budget of 12 calls and 90 s per plan, `limitReached` on the candidates),
+`f6680fd`, `2e058e1` (documents and the README cost arithmetic).
+Kept: round two, on the same branch: arguments are checked before the planner fills in the day or answers
+from its cache (`a553db6`, `77f2a96`, `304c60f`); a plan runs from the request to one schedule, and its
+question, candidates and schedule messages store what they used (`60c748a`, `1667b08`, `45c6529`,
+`f5172ea`, `c2f0e38`); the suggest turns keep 5 calls and 40 s for the schedule, which the server builds
+by code when too little is left (`bdf3360`, `46374f9`, `45f8a59`, `6139b55`); the schedule prompt names the
+calls actually seeded, and one place seeds no travel time (`dd43c48`, `bfee95d`, `c669009`, `f4ee8ca`);
+section 4.9 and these documents say what is now true (`1f640ff`, `79bde89`, `8782e1e`, `470c1d5`).
+Changed: section 4.9 first was to say that all place data reaches the model only through tool results. The
+repair message quotes the validator's violations, which can name a travel time, a rain probability or an
+amount for the model's own draft, so 4.9 names that exception.
+Changed: two of the new tests were wrong and were fixed in their own commits: one scripted a single
+schedule answer that the repair round sent back (`45f8a59`), one expected no error from `get_weather` in a
+test state without a forecast (`c669009`). Each commit says what its assert now checks.
+Rejected: the first round's argument checks as they were. With the planner on, which is the deployed
+default, the loop gave a non-string `day` the trip's day and answered `limit: 0` from the cache before the
+check ran.
+Rejected: the first round's budget. An offer at the deadline had used all 90 s, so the schedule turn had
+no time and always ended `agent-failed` while the offer said to press Xếp lịch; a question turn stored no
+usage, and every schedule turn from the same offer got the remainder again.
+Rejected: reusing the CLI's greedy scheduler (`apps/api/src/trip_eval/planner.rs`) for the server's own
+schedule: it works on the eval's dataset and request types, not on the agent's `PlaceData`, so
+`server_schedule` in `run.rs` is a short pass of its own whose result the same rules check.
+By hand: (to be filled in by the team)
