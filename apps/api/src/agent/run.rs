@@ -1,6 +1,6 @@
 //! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
 //! final JSON answer, within 12 tool calls and 90 seconds per plan, shared by its
-//! `/agent/suggest` turns (at most 7 calls and 50 s in all) and its `/agent/schedule` turns
+//! `/agent/suggest` turns (at most 7 calls and 65 s in all) and its `/agent/schedule` turns
 //! (the rest; with too little left the server builds the schedule by code); `/agent/schedule`
 //! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
 //! model says, the server builds the reply: names, prices and amounts come from the data, and
@@ -47,9 +47,9 @@ pub const SUGGEST_TOOL_CALLS: usize = 7;
 /// What every plan keeps for its `/agent/schedule` turn: 3 seeded calls, then `compute_cost` and
 /// `validate_plan`.
 pub const SCHEDULE_RESERVED_CALLS: usize = MAX_TOOL_CALLS - SUGGEST_TOOL_CALLS;
-/// The suggest turns share 5/9 of the plan's time (50 of 90 s); 4/9 (40 s) are kept for the
-/// schedule turn.
-const SUGGEST_TIME_NINTHS: u32 = 5;
+/// The suggest turns share 13/18 of the plan's time (65 of 90 s); 5/18 (25 s) are kept for the
+/// schedule turn, which opens with seeded calls that take next to no time (section 4.4).
+const SUGGEST_TIME_EIGHTEENTHS: u32 = 13;
 /// A schedule turn with less than 1/18 of the plan's time (5 of 90 s) does not ask the model.
 const MODEL_TIME_SHARE: u32 = 18;
 /// What a turn may still use of its plan's limits (section 4.4): 12 tool calls and 90 s minus
@@ -73,9 +73,9 @@ impl Budget {
     }
 
     /// What a `/agent/suggest` turn may use (section 4.4 "Phần của lượt 4.1"): what is left
-    /// minus the 5 calls and 4/9 of the time every plan keeps for its schedule turn.
+    /// minus the 5 calls and 5/18 of the time every plan keeps for its schedule turn.
     pub fn for_suggest(self) -> Self {
-        let kept = self.plan - self.plan * SUGGEST_TIME_NINTHS / 9;
+        let kept = self.plan - self.plan * SUGGEST_TIME_EIGHTEENTHS / 18;
         Self {
             tool_calls: self.tool_calls.saturating_sub(SCHEDULE_RESERVED_CALLS),
             time: self.time.saturating_sub(kept),
@@ -119,7 +119,7 @@ pub fn seconds_used(elapsed: Duration) -> f64 {
 /// Section 4.4: the warning of a suggest turn that used the suggest share of 7 tool calls.
 const SUGGEST_CALLS_WARNING: &str = "Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.";
 /// Section 4.1: the warning of a suggest turn its share of the time ended (the contract's text).
-const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 50 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 65 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
 /// Section 4.4 "Lượt 4.1 không còn phần nào": the fixed reply of a suggest turn whose share is
 /// spent at its start; it ends the plan.
 const PLAN_SPENT_TEXT: &str = "Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.";
@@ -578,12 +578,13 @@ enum PlanStep {
     Skip,
 }
 
-/// The planning call gets at most this share of the time left, so the loop keeps the rest:
-/// 30 of the contract's 90 s.
-const PLAN_SHARE: u32 = 3;
+/// The planning call gets at most 3/5 of the turn's time left, so the loop keeps the rest: 39
+/// of the suggest turns' 65 s, more than the slowest model call measured (33.3 s), so one slow
+/// answer does not skip the plan (section 4.4).
+const PLAN_SHARE: (u32, u32) = (3, 5);
 
-/// One model call without tools that plans the searches (`agent::planner`), bounded by a third
-/// of the request's time; a plan in the wrong format is reminded once within that time
+/// One model call without tools that plans the searches (`agent::planner`), bounded by 3/5 of
+/// the turn's time left; a plan in the wrong format is reminded once within that time
 /// (section 4.4). Only an unreachable gateway or a store failure ends the request; anything
 /// else falls back to the loop.
 async fn plan_step(
@@ -603,7 +604,7 @@ async fn plan_step(
         messages.insert(1, group_note(trip));
     }
     let now = Instant::now();
-    let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
+    let plan_deadline = now + deadline.saturating_duration_since(now) * PLAN_SHARE.0 / PLAN_SHARE.1;
     let mut reprompts = 0;
     let (content, plan) = loop {
         stats.model_calls += 1;
@@ -716,7 +717,7 @@ pub async fn suggest(
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    // Section 4.4: the suggest turns keep 5 calls and 40 s of the plan for its schedule turn.
+    // Section 4.4: the suggest turns keep 5 calls and 25 s of the plan for its schedule turn.
     let share = budget.for_suggest();
     if share.suggest_share_spent() {
         // Section 4.4 "Lượt 4.1 không còn phần nào": no model call, no failure; the fixed
@@ -1006,8 +1007,10 @@ async fn suggest_inner(
     }
 }
 
-/// Section 4.1 "Hết 90 giây trước khi model chọn xong": the code's top-up of the places the
-/// turn's searches found, with `limitReached`; without a known request, `agent-failed`.
+/// Section 4.1 "Hết 65 giây trước khi model chọn xong": the code's top-up of the places the
+/// turn's searches found, with `limitReached`. Without a known request, a question with
+/// `limitReached` that names the searched places and ends the plan; `agent-failed` only when
+/// nothing was found.
 async fn deadline_offer(
     store: &dyn PlaceStore,
     briefing: &Briefing,
@@ -1015,9 +1018,7 @@ async fn deadline_offer(
     messages: &[Message],
 ) -> Result<SuggestReply, AgentError> {
     let Some(request) = request else {
-        return Err(AgentError::Failed(
-            "deadline reached without an answer".into(),
-        ));
+        return deadline_question(store, &searched_ids(messages)).await;
     };
     let mut candidates = Vec::new();
     let mut warnings = vec![SUGGEST_DEADLINE_WARNING.to_string()];
@@ -1043,6 +1044,44 @@ async fn deadline_offer(
         request: request.clone(),
         candidates,
         warnings,
+        limit_reached: true,
+    })
+}
+
+/// How many searched places the deadline question of section 4.1 names.
+const DEADLINE_NAMES_MAX: usize = 5;
+
+/// Section 4.1: at the suggest deadline without a known request, the first places the turn's
+/// searches found, by their names in the data, in a question with `limitReached` (it ends the
+/// plan, section 4.4); with none found, `agent-failed`.
+async fn deadline_question(
+    store: &dyn PlaceStore,
+    searched: &[String],
+) -> Result<SuggestReply, AgentError> {
+    let first: Vec<String> = searched.iter().take(DEADLINE_NAMES_MAX).cloned().collect();
+    let places = if first.is_empty() {
+        Vec::new()
+    } else {
+        store.places(&first).await?
+    };
+    let names: Vec<&str> = first
+        .iter()
+        .filter_map(|id| places.iter().find(|p| &p.id == id))
+        .map(|p| p.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return Err(AgentError::Failed(
+            "deadline reached without an answer or a searched place".into(),
+        ));
+    }
+    Ok(SuggestReply::Question {
+        text: format!(
+            "Agent đã hết 65 giây của bước đề xuất trước khi hiểu đủ yêu cầu. Các điểm đã tìm thấy: \
+             {}. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu \
+             một kế hoạch mới nhé.",
+            names.join(", ")
+        ),
+        questions: Vec::new(),
         limit_reached: true,
     })
 }
