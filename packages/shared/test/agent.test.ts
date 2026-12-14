@@ -391,6 +391,28 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     }
   });
 
+  it('a question that ends its plan says limitReached; any other reads as false (4.1, 4.4)', () => {
+    const question = find((e) => e.kind === 'question').payload as Record<string, unknown>;
+    const message = (payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({
+        role: 'assistant',
+        kind: 'question',
+        text: 'x',
+        payload,
+        createdAt: at,
+      });
+    const limit = (parsed: ReturnType<typeof message>) => {
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      if (parsed.data?.kind !== 'question') throw new Error('a question message');
+      return parsed.data.payload.limitReached;
+    };
+    expect(limit(message(question))).toBe(false);
+    expect(limit(message({ ...question, limitReached: true }))).toBe(true);
+    for (const bad of [{ limitReached: 'yes' }, { limitReached: 1 }]) {
+      expect(message({ ...question, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('leaves out a message of a kind it does not know, but not a known kind with a bad payload', () => {
     const base = conversationExample() as { messages: unknown[] };
     const withNew = {

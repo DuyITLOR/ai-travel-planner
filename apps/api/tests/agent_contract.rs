@@ -5476,6 +5476,113 @@ async fn s4_1_a_new_plan_starts_with_the_first_suggest_turn_after_a_schedule() {
     assert_eq!(tool_turns_from(&model, 0), suggest_turn_calls());
 }
 
+/// A message the user typed (section 4.7 `text`), between the agent's seeded messages.
+fn said(text: &str) -> NewMessage {
+    NewMessage {
+        role: Role::User,
+        kind: MessageKind::Text,
+        text: text.into(),
+        payload: None,
+        context_tokens: None,
+    }
+}
+
+#[tokio::test]
+async fn s4_1_a_new_plan_starts_with_the_first_suggest_turn_after_an_offer() {
+    // A question and an offer used the whole suggest share; "gợi ý khác" is a new request,
+    // so it starts a new plan with the whole share (section 4.4).
+    let model =
+        Scripted::with_fallback(vec![], Some(tool("get_menu", json!({ "placeId": "p001" }))));
+    let app = app_with_messages(
+        &model,
+        vec![
+            said("Mai đi 4 người"),
+            used(MessageKind::Question, 3, 10.0),
+            said("9h tới 21h, mỗi người 500k"),
+            used(MessageKind::Candidates, 4, 40.0),
+        ],
+    );
+    let _t = turn(
+        &app,
+        with_conversation(ask("Gợi ý điểm khác đi"), &PLAN.to_string()),
+    )
+    .await;
+    assert_eq!(tool_turns_from(&model, 0), suggest_turn_calls());
+}
+
+/// Section 4.4 "Lượt 4.1 không còn phần nào": the fixed reply of a suggest turn whose share is
+/// spent at its start.
+fn assert_plan_spent_reply(reply: &Value) {
+    assert_eq!(reply["role"], "assistant", "{reply}");
+    assert_eq!(reply["kind"], "question", "{reply}");
+    let fixed = sentence_of_4_4("Agent đã dùng hết lượt gọi tool và thời gian");
+    assert_eq!(reply["text"], fixed.as_str(), "{reply}");
+    assert_eq!(reply["payload"]["questions"], json!([]), "{reply}");
+    assert_eq!(reply["payload"]["toolCalls"], 0, "{reply}");
+    assert_eq!(reply["payload"]["limitReached"], true, "{reply}");
+}
+
+#[tokio::test]
+async fn s4_1_a_spent_suggest_share_gets_the_fixed_reply_and_the_next_message_a_new_plan() {
+    // Question turns of one plan used the 7 calls of the suggest share.
+    let model =
+        Scripted::with_fallback(vec![], Some(tool("get_menu", json!({ "placeId": "p001" }))));
+    let app = app_with_messages(
+        &model,
+        vec![
+            said("Mai đi chơi"),
+            used(MessageKind::Question, 4, 2.0),
+            said("4 người"),
+            used(MessageKind::Question, 3, 2.0),
+        ],
+    );
+    let t = turn(
+        &app,
+        with_conversation(ask("9h tới 21h"), &PLAN.to_string()),
+    )
+    .await;
+    assert_eq!(model.calls(), 0, "the model is not asked");
+    assert_plan_spent_reply(&t.reply);
+
+    // That reply ends the plan: the next message has the whole share again.
+    let _next = turn(
+        &app,
+        with_conversation(ask("Mai đi 4 người, 9h tới 21h, 500k"), &PLAN.to_string()),
+    )
+    .await;
+    assert_eq!(tool_turns_from(&model, 0), suggest_turn_calls());
+
+    // The time of the share spent: the same fixed reply, no model call.
+    let model = Scripted::new(vec![]);
+    let app = app_with_messages(
+        &model,
+        vec![said("Mai đi chơi"), used(MessageKind::Question, 0, 88.0)],
+    );
+    let t = turn(&app, with_conversation(ask("4 người"), &PLAN.to_string())).await;
+    assert_eq!(model.calls(), 0, "the model is not asked");
+    assert_plan_spent_reply(&t.reply);
+}
+
+#[tokio::test]
+async fn s4_2_a_schedule_belongs_to_the_plan_of_the_latest_offer() {
+    // After the offer (2 calls) the user asked for something else and a question of the new
+    // plan used 5 calls without a new offer: scheduling the offer still has 12 - 2, the 3
+    // seeded calls and 7 of the model.
+    let model = Scripted::with_fallback(vec![], Some(tool("validate_plan", example_answer())));
+    let app = app_with_messages(
+        &model,
+        vec![
+            said("Mai đi 4 người"),
+            used(MessageKind::Candidates, 2, 1.0),
+            said("Gợi ý điểm khác đi"),
+            used(MessageKind::Question, 5, 1.0),
+        ],
+    );
+    let plan = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    assert_eq!(tool_turns_from(&model, 0), 12 - 2 - 3, "{plan}");
+    assert_eq!(plan["toolCalls"], 10, "{plan}");
+}
+
 // ---------- 4.4 the suggest share keeps 5 calls and 40 s for the schedule ----------
 
 /// The chosen places of the code-built schedules below: open on 2026-12-05 from 09:00.
