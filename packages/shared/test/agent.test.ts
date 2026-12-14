@@ -291,7 +291,16 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
       const parsed = StoredMessage.safeParse(m);
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
     }
+    // Section 4.1: a place the server added carries `addedByServer: true`, never `false`.
+    const list = candidates.candidates as Record<string, unknown>[];
+    const added = { ...list[0], score: 0, addedByServer: true };
+    const withAdded = { ...good[2]!, payload: { ...good[2]!.payload, candidates: [added] } };
+    expect(StoredMessage.safeParse(withAdded).success).toBe(true);
     const bad = [
+      {
+        ...withAdded,
+        payload: { ...withAdded.payload, candidates: [{ ...added, addedByServer: false }] },
+      },
       { ...good[0], payload: {} },
       { ...good[0], role: 'assistant' },
       { ...good[1], payload: [] },

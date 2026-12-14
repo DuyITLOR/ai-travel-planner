@@ -13,15 +13,15 @@ use tokio::time::Instant;
 use super::{
     llm::{ChatModel, Message, ModelError, Reply, ToolCall, ToolChoice},
     model::{
-        CANDIDATES_MAX, CandidateView, ChatLine, PlaceData, REASON_LEN_MAX, ScheduleReply, Speaker,
-        SuggestReply, TripRequest, format_hhmm, is_place_id, parse_trip_request, truncate_utf16,
-        vnd, weekday_key,
+        CANDIDATES_MAX, CANDIDATES_MIN, CandidateView, ChatLine, Place, PlaceData, REASON_LEN_MAX,
+        ScheduleReply, Speaker, SuggestReply, TripRequest, format_hhmm, is_place_id,
+        parse_trip_request, truncate_utf16, vnd, weekday_key,
     },
     planner::{
         Plan, PlanError, Progress, StepStatus, build_questions, missing_info_question, parse_plan,
         plan_messages, plan_prompt, plan_reminder, seed_messages,
     },
-    store::{LOOKUP_IDS_MAX, PlaceStore, StoreError},
+    store::{LOOKUP_IDS_MAX, PlaceQuery, PlaceStore, StoreError},
     tools::{
         Briefing, ScheduleContext, parse_draft, run_suggest_tool_with, schedule_specs,
         suggest_specs,
@@ -366,6 +366,102 @@ async fn resolve_candidates(
     Ok((out, warnings))
 }
 
+/// The place ids the turn's `search_places` results held, the model's and the planner's, in the
+/// order they appeared, each once.
+fn searched_ids(messages: &[Message]) -> Vec<String> {
+    let searches: HashSet<&str> = messages
+        .iter()
+        .flat_map(|m| match m {
+            Message::Assistant { tool_calls, .. } => tool_calls.as_slice(),
+            _ => &[],
+        })
+        .filter(|c| c.name == "search_places")
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for m in messages {
+        let Message::Tool { call_id, content } = m else {
+            continue;
+        };
+        if !searches.contains(call_id.as_str()) {
+            continue;
+        }
+        let Ok(result) = serde_json::from_str::<Value>(content) else {
+            continue;
+        };
+        for id in result
+            .get("places")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.get("placeId").and_then(Value::as_str))
+        {
+            if !out.iter().any(|o| o == id) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Section 4.1 "Ít nhất 8 điểm khi dữ liệu đủ": fewer than 8 candidates are topped up by code
+/// with places open on the trip's day that have a menu item (the store's search only returns
+/// those), the turn's search results first, then by interests shared with the request and the
+/// profile, then by id. Short of 8 even so, a warning says why.
+async fn top_up(
+    store: &dyn PlaceStore,
+    request: &TripRequest,
+    briefing: &Briefing,
+    searched: &[String],
+    candidates: &mut Vec<CandidateView>,
+    warnings: &mut Vec<String>,
+) -> Result<(), AgentError> {
+    if candidates.len() >= CANDIDATES_MIN {
+        return Ok(());
+    }
+    let Some((today, _)) = request.weekday_keys() else {
+        return Ok(());
+    };
+    let taken: HashSet<String> = candidates.iter().map(|c| c.place_id.clone()).collect();
+    let interests: HashSet<&str> = request
+        .interests
+        .iter()
+        .chain(briefing.interests.iter().flatten())
+        .map(String::as_str)
+        .collect();
+    let mut pool: Vec<Place> = store
+        .search(PlaceQuery::default())
+        .await?
+        .into_iter()
+        .filter(|p| !p.ranges(today).is_empty() && !taken.contains(&p.id))
+        .collect();
+    pool.sort_by_cached_key(|p| {
+        let shared = p
+            .interests
+            .iter()
+            .filter(|i| interests.contains(i.as_str()))
+            .count();
+        (
+            searched
+                .iter()
+                .position(|id| *id == p.id)
+                .unwrap_or(usize::MAX),
+            Reverse(shared),
+            p.id.clone(),
+        )
+    });
+    let need = CANDIDATES_MIN - candidates.len();
+    candidates.extend(pool.iter().take(need).map(CandidateView::added));
+    if candidates.len() < CANDIDATES_MIN {
+        warnings.push(format!(
+            "Chỉ có {} điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày {} và có món, chưa đủ {CANDIDATES_MIN}.",
+            candidates.len(),
+            request.day
+        ));
+    }
+    Ok(())
+}
+
 /// What the planning step leaves for the loop.
 enum PlanStep {
     /// The answer is known already: a question about missing information.
@@ -682,12 +778,21 @@ async fn suggest_inner(
                         });
                     }
                 };
-                let (candidates, warnings) = resolve_candidates(store, picks).await?;
+                let (mut candidates, mut warnings) = resolve_candidates(store, picks).await?;
                 if candidates.is_empty() {
                     return Err(AgentError::Failed(
                         "no candidate left after the check".into(),
                     ));
                 }
+                top_up(
+                    store,
+                    &request,
+                    briefing,
+                    &searched_ids(&messages),
+                    &mut candidates,
+                    &mut warnings,
+                )
+                .await?;
                 return Ok(SuggestReply::Candidates {
                     text,
                     request,
