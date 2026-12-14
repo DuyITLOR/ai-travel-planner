@@ -48,6 +48,7 @@ chỉ những gì bảng ghi.
 | `database-unavailable`   | 503    | Database unavailable                   | api chưa cấu hình database, hoặc không kết nối được                                                                                   |                                                                                             |
 | `conversation-not-found` | 404    | Conversation not found                 | `conversationId` (4.1, 4.2) hoặc `{id}` (4.7) không phải cuộc của người gọi: không tồn tại, của người khác, hay `{id}` sai dạng. Cùng một body cho mọi trường hợp |                                                                                             |
 | `trip-not-found`         | 404    | Trip not found                         | nhóm của lượt (`tripId` của 4.1, 4.2, hoặc nhóm mà tin `candidates` mới nhất của cuộc ghi ở 4.2) không phải một nhóm mà người gọi là thành viên: không tồn tại, người gọi chưa vào hoặc đã rời nhóm. Cùng một body cho mọi trường hợp, như `itineraries.md` |                                                                                             |
+| `turn-in-progress`       | 409    | A turn of this conversation is still running | `conversationId` (4.1, 4.2) là cuộc mà một lượt của người gọi vẫn đang chạy: tin người dùng của lượt đó đã lưu, tin Agent kết thúc nó chưa có (bước 6a) |                                                                                             |
 
 Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên sai:
 
@@ -59,6 +60,14 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
 5. Các trường theo mục 4.1 / 4.2, không thì `400 validation` liệt kê **mọi** trường sai.
 6. Chỉ `/agent/schedule`: mọi `placeIds` có trong database, không thì `400 validation` với pointer
    `/placeIds/<i>`. Database không dùng được thì `503 database-unavailable`.
+6a. Có `conversationId` (luôn có ở 4.2) mà một lượt 4.1 hay 4.2 của người gọi trong cuộc đó vẫn đang chạy
+   thì `409 turn-in-progress`, model không chạy và không lưu gì. Bước này giữ chỗ cho lượt **trước khi**
+   đọc cuộc (phần kế hoạch còn lại, 4.4, được đọc sau khi giữ chỗ), nên hai request song song cho cùng một
+   cuộc không cùng được `202` với cùng phần còn lại: một trong hai nhận `409`. Chỗ được giữ tới khi lượt
+   chạy nền lưu tin Agent của nó (hay hết 120 giây), hoặc tới khi request dừng ở một bước sau với lỗi.
+   Cuộc mới (không có `conversationId`) được giữ chỗ ngay khi tạo, trước `202`. Chỗ giữ nằm trong tiến
+   trình api (Render chạy một tiến trình): server khởi động lại thì lượt đang chạy mất (4.1) và cuộc không
+   bị chặn.
 6b. Có `conversationId` (luôn có ở 4.2) thì đó phải là cuộc của người gọi, không thì `404 conversation-not-found`.
    Database không dùng được thì `503 database-unavailable`. Bước này chạy trước model, để không tốn
    lượt model cho một cuộc không được phép.
@@ -400,7 +409,7 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   "role": "assistant",
   "kind": "error",
   "text": "Agent chưa trả lời được, bạn thử lại nhé.",
-  "payload": { "type": "agent-failed", "status": 502 },
+  "payload": { "type": "agent-failed", "status": 502, "toolCalls": 3, "seconds": 41.207 },
   "contextTokens": null,
   "createdAt": "2026-12-05T02:15:52.870Z"
 }
@@ -464,10 +473,15 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   không báo `usage` cho lần gọi nào. Có thể lớn hơn `contextLimit` nếu cấu hình sai; client hiện tối đa 100%.
 - `error`: lượt không ra câu trả lời. `payload.type` là `agent-failed`, `agent-unavailable`,
   `database-unavailable` hoặc `internal` (mục 2), `payload.status` là status của type đó; quá 120 giây là
-  `agent-failed`. `text` là một câu tiếng Việt cho người dùng.
+  `agent-failed`. `text` là một câu tiếng Việt cho người dùng. `payload.toolCalls`, `payload.seconds`: như
+  của dạng `candidates`, phần giới hạn lượt lỗi đã dùng; chúng **tính** vào kế hoạch (4.4), nên một lượt
+  đã tốn lần gọi tool rồi lỗi không được thử lại miễn phí. Lượt quá 120 giây ghi `seconds` là thời gian
+  lượt đã chạy và `toolCalls` là mọi lần gọi tool lượt đó còn được dùng (phần của lượt 4.1, hay phần kế
+  hoạch còn lại ở 4.2). Tin lưu trước 14 Dec 2026 không có hai trường: đọc là `0`, `0`.
 - Server khởi động lại giữa lượt thì lượt mất, không có tin nào. Client coi lượt là hỏng sau
   **130 giây** không thấy tin Agent và cho người dùng thử lại.
-- Gửi tiếp khi lượt trước chưa xong không bị chặn: cuộc có thêm một lượt, như 4.3.
+- Gửi tiếp vào cùng cuộc khi lượt trước chưa xong bị chặn: `409 turn-in-progress` (bước 6a của mục 2),
+  không lưu gì. Client chờ tin Agent của lượt đang chạy (4.8) rồi mới gửi lại.
 
 ### 4.2 `POST /agent/schedule` — xếp lịch (cần đăng nhập)
 
@@ -548,6 +562,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | `503 database-unavailable`, `500`    | có, giãn cách 1 s, 2 s, 4 s  | báo thử lại sau                                                       |
 | `404 conversation-not-found`         | không                        | cuộc đã mất hoặc không phải của người dùng: mở cuộc mới               |
 | `404 trip-not-found`                 | không                        | người dùng không (còn) ở trong nhóm: bỏ chọn nhóm, lập lịch riêng hoặc chọn nhóm khác |
+| `409 turn-in-progress`               | có, khi người dùng bấm lại   | "Agent vẫn đang trả lời tin trước của cuộc này": đợi tin Agent của lượt đó (4.8) rồi gửi lại; tin người dùng chưa được lưu |
 | `202` của 4.1 hoặc 4.2               | không                        | mở/giữ cuộc `conversationId`, chờ tin Agent theo 4.8; "Dừng" chỉ ngừng chờ, không huỷ lượt ở server |
 | tin Agent `error` (4.1, 4.2)         | theo `payload.type`          | xử như problem cùng `type`/`status` ở các dòng trên (vd `agent-failed`: "Agent chưa trả lời được, thử lại") |
 
@@ -557,7 +572,8 @@ còn lại thì gửi lại 4.1. Tin `selection` không bao giờ nằm trong `m
 trên thẻ, không phải lời nói với model.
 
 Hai endpoint `POST` chỉ **thêm** tin vào lịch sử chat, không đổi dữ liệu nào khác, nên không cần
-`Idempotency-Key`: gọi lại thì lịch sử có thêm một lượt nữa. Hai lần gọi giống nhau có thể ra hai kết
+`Idempotency-Key`: gọi lại sau khi lượt trước đã xong thì lịch sử có thêm một lượt nữa (gọi lại khi nó còn
+chạy là `409 turn-in-progress`). Hai lần gọi giống nhau có thể ra hai kết
 quả khác nhau vì model không tất định. Với cả hai, tin người dùng phải lưu được trước khi có `202`.
 
 ### 4.4 Vòng Agent và giới hạn
@@ -609,7 +625,7 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   có giới hạn mới.
 - **Phần đã dùng** là tổng `toolCalls` và `seconds` ghi trên các tin Agent của kế hoạch: tin `question`,
   `candidates` (mục 4.1) và `schedule` (ScheduleReply, mục 3) đều ghi phần lượt tạo ra nó đã dùng; tin
-  `error` không ghi gì. Tin Agent trả lời một tin `selection` (lượt 4.2) thuộc kế hoạch của tin
+  `error` cũng ghi phần lượt lỗi đã dùng (mục 4.1), nên lượt lỗi vẫn tính. Tin Agent trả lời một tin `selection` (lượt 4.2) thuộc kế hoạch của tin
   `candidates` mới nhất trước nó; mọi tin Agent khác thuộc kế hoạch của lượt 4.1 tạo ra nó. Lượt 4.1 cộng
   các tin của kế hoạch nó thuộc về (kế hoạch mới thì chưa có tin nào); lượt 4.2 cộng các tin của kế hoạch
   của tin `candidates` mới nhất. Lượt chạy với 12 trừ tổng `toolCalls` lần gọi tool và 90 trừ tổng
@@ -774,7 +790,7 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | `assistant` | `question`   | `{ "questions": [...], "toolCalls", "seconds" }`: các Question (mục 3) của câu trả lời và phần giới hạn lượt đã dùng (4.1); thêm `"limitReached": true` ở tin kết thúc kế hoạch (4.4) |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings", "limitReached", "toolCalls", "seconds" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3), có `toolCalls` và `seconds` của lượt |
-| `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp. `text` là một câu tiếng Việt cho người dùng |
+| `assistant` | `error`      | `{ "type", "status", "toolCalls", "seconds" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp, và phần giới hạn lượt đó đã dùng (4.1). `text` là một câu tiếng Việt cho người dùng |
 
 - `text` của `selection` do server viết theo mẫu cố định, để client cũng dựng được đúng chữ đó:
   `Xếp lịch với <n> điểm: <tên>, <tên>.` với `<n>` là số phần tử của `placeIds` và tên lấy từ database
@@ -931,3 +947,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Ranh giới kế hoạch (4.4): một kế hoạch mới cũng bắt đầu ở lượt 4.1 sau một tin `candidates` (đề xuất mới thay đề xuất cũ) và sau tin `question` kết thúc kế hoạch; lượt 4.2 thuộc kế hoạch của tin `candidates` mới nhất. Lượt 4.1 bắt đầu khi phần của lượt 4.1 đã hết thì không gọi model mà trả tin `question` cố định với `limitReached` `true` (mới, tuỳ chọn trong `payload` của `question`). Trước đây phần của lượt 4.1 cộng mọi tin `question` và `candidates` từ tin `schedule` cuối, nên vài lượt hỏi lại hay một lần "gợi ý khác" làm mọi tin sau đó của cuộc thành `agent-failed` mãi mãi. |
 | 14 Dec 2026 | `limitReached` (mục 3, 4.1, 4.4) chỉ `true` khi một giới hạn thật sự chạm: một lần gọi tool bị từ chối (vượt phần còn lại trong lượt, trả ở lượt không có tool, hay lần server tự chạy khi mở 4.2 không còn phần), hết thời gian, hết vòng sửa, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối rồi trả lời là `false`. Ở lượt không có tool model vẫn được sửa lịch theo vòng sửa. Trước đây `limitReached` bật ngay khi số lần gọi bằng mức trần, nên một lượt 4.1 bình thường dùng đủ 7 lần và lượt 4.2 bình thường dùng đủ 5 lần đều bị cảnh báo đỏ. |
 | 14 Dec 2026 | Phần thời gian (4.4): lượt 4.1 của kế hoạch có 65 giây, lượt 4.2 giữ 25 giây (trước đây 50 và 40); lần gọi lập kế hoạch dùng tối đa 3/5 thời gian còn lại của lượt (trước đây 1/3, tức khoảng 17 giây, ít hơn một lần gọi model đo được nên bước lập kế hoạch hay bị bỏ). Hết 65 giây ở 4.1 khi chưa biết `request` mà đã tìm được điểm thì trả tin `question` với `limitReached` kết thúc kế hoạch, thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 65 giây. Chia 7 và 5 lần gọi tool không đổi. |
+| 14 Dec 2026 | Thêm `toolCalls`, `seconds` trong `payload` của tin `error` (tin cũ đọc là `0`, `0`); chúng tính vào kế hoạch (4.4) như các tin khác. Trước đây tin `error` không ghi gì, nên một lượt tốn lần gọi tool rồi lỗi được thử lại với trọn phần cũ. Thêm bước 6a và lỗi `409 turn-in-progress` (problem type mới): gửi vào một cuộc khi lượt trước của nó chưa xong bị chặn, vì phần kế hoạch được đọc trước `202` nên hai request song song từng cùng nhận trọn phần còn lại. Trước đây gửi tiếp khi lượt trước chưa xong không bị chặn. |
