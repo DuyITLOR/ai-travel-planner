@@ -5632,3 +5632,73 @@ fn seeded_calls_of(model: &Scripted, n: usize) -> Vec<String> {
         .map(|c| c.name)
         .collect()
 }
+
+// ---------- 4.4 "Mở lượt 4.2": the prompt says what was seeded ----------
+
+/// The system prompt of model call `n`.
+fn system_prompt(model: &Scripted, n: usize) -> String {
+    match &model.request(n)[0] {
+        Message::System(text) => text.clone(),
+        other => panic!("call {n} starts with {other:?}, not the prompt"),
+    }
+}
+
+#[tokio::test]
+async fn s4_4_one_place_seeds_no_travel_time_and_the_prompt_says_so() {
+    let model = Scripted::new(vec![says(json!({
+        "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:30",
+                    "items": [{ "itemId": "p001-m1", "quantity": 1 }] }]
+    }))]);
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
+    let names: Vec<String> = seeded_calls(&model).into_iter().map(|c| c.0).collect();
+    assert_eq!(names, ["get_menu", "get_weather"]);
+    for (_, _, result) in seeded_calls(&model) {
+        assert!(
+            result.get("error").is_none(),
+            "a seeded call failed: {result}"
+        );
+    }
+    assert_eq!(plan["toolCalls"], 2, "{plan}");
+    let prompt = system_prompt(&model, 0);
+    assert!(
+        prompt.contains("Server đã gọi sẵn get_menu, get_weather"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("get_travel_time,"), "{prompt}");
+    assert!(prompt.contains("còn 10 lần gọi tool"), "{prompt}");
+    assert!(!prompt.contains("Ba lần"), "{prompt}");
+}
+
+#[tokio::test]
+async fn s4_4_the_schedule_prompt_names_the_seeded_calls_and_the_calls_left() {
+    // Nothing used yet: three seeded, nine left.
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let prompt = system_prompt(&model, 0);
+    assert!(
+        prompt.contains("Server đã gọi sẵn get_menu, get_travel_time, get_weather"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("còn 9 lần gọi tool"), "{prompt}");
+
+    // The plan has 2 calls left: two seeded, none left, and the prompt says both.
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_after_offer(&model, 10, 1.0),
+        body_into(SPENT, &["p001", "p091", "p126"]),
+    )
+    .await;
+    let prompt = system_prompt(&model, 0);
+    assert!(
+        prompt.contains("Server đã gọi sẵn get_menu, get_travel_time"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("get_weather,"), "{prompt}");
+    assert!(!prompt.contains("get_travel_time, get_weather"), "{prompt}");
+    assert!(prompt.contains("còn 0 lần gọi tool"), "{prompt}");
+    assert!(!prompt.contains("Ba lần"), "{prompt}");
+}
