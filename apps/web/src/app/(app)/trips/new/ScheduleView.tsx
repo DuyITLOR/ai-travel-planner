@@ -7,7 +7,8 @@ const vnd = (amount: number) => `${money.format(amount)}đ`;
 
 /**
  * Xác nhận 2: lịch, món, chi phí và mọi vi phạm còn lại. Mọi số tiền lấy nguyên từ response,
- * web không tự tính. Chưa có nút Lưu thật (lát mỏng F5), chỉ một nhãn "sắp có".
+ * web không tự tính. Chat không lưu lịch: Lưu (xác nhận 2, server kiểm tra lại) nằm ở bước 6 của
+ * `/itinerary`, nên ở đây chỉ có link sang đó.
  */
 export function ScheduleView({ plan }: { plan: ScheduleReply }) {
   const draft = !plan.complete || plan.violations.length > 0;
@@ -53,10 +54,14 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
           </div>
         </div>
       )}
-      {plan.warnings.length > 0 && (
+      {(plan.warnings.length > 0 || plan.ruleWarnings.length > 0) && (
         <ul className={styles.notes}>
           {plan.warnings.map((w) => (
             <li key={w}>{w}</li>
+          ))}
+          {/* Cảnh báo của bộ luật (rain-unchecked, ...): không chặn, hiện như ghi chú. */}
+          {plan.ruleWarnings.map((w, i) => (
+            <li key={`${w.rule}-${w.placeId ?? ''}-${i}`}>{w.message}</li>
           ))}
         </ul>
       )}
@@ -114,7 +119,10 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
         </div>
       </dl>
 
-      <p className={styles.badge}>Lưu lịch: sắp có</p>
+      <p className={styles.badge}>
+        Chat không lưu lịch. Để lưu vào nhóm, lập lịch ở <Link href="/itinerary">Lịch trình</Link>:
+        bước 6 &ldquo;Xem lại và lưu&rdquo;.
+      </p>
     </section>
   );
 }

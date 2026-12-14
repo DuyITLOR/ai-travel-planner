@@ -53,6 +53,8 @@ export const Candidate = z
     ticketPriceVnd: Vnd.nullable(),
     score: z.number().int().min(0).max(10),
     reason: z.string().max(300),
+    /** Server thêm điểm này cho đủ 8 (mục 4.1); vắng khi Agent chọn. `score` của nó là 0. */
+    addedByServer: z.literal(true).optional(),
   })
   .passthrough();
 export type Candidate = z.infer<typeof Candidate>;
@@ -150,6 +152,22 @@ export const AgentViolation = z
   .passthrough();
 export type AgentViolation = z.infer<typeof AgentViolation>;
 
+/**
+ * Section 3 RuleWarning: something the rules could not check (`rain-unchecked`: no forecast for
+ * the day, so an outdoor stop was not checked for rain). Never blocks and never counts towards
+ * `complete`; the same shape as a violation.
+ */
+export const RuleWarning = z
+  .object({
+    /** Open set: clients must accept codes they do not know (section 5). */
+    rule: z.string(),
+    message: z.string(),
+    /** Absent, never `null`, when the warning is not tied to a stop. */
+    placeId: z.string().optional(),
+  })
+  .passthrough();
+export type RuleWarning = z.infer<typeof RuleWarning>;
+
 export const ScheduleReply = z
   .object({
     text: z.string(),
@@ -168,6 +186,8 @@ export const ScheduleReply = z
     /** Section 3 ScheduleReply: a limit was hit, so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
     limitReached: z.boolean().default(false),
     warnings: z.array(z.string()),
+    /** Section 3 ScheduleReply: the rules' warnings. Messages stored before 13 Dec 2026 lack it. */
+    ruleWarnings: z.array(RuleWarning).default([]),
   })
   .passthrough()
   .refine((r) => r.complete === (r.violations.length === 0), {

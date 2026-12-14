@@ -5,7 +5,7 @@ của chuyến (ngày đầu, khung giờ mỗi ngày, số người, trần chi
 "Xem lại và lưu" của tab Lịch trình) hoặc do người dùng tự xếp (`source` = `manual`); cả hai dùng chung một
 tài nguyên, một bộ endpoint và một bộ luật, nên nơi nào cần lưu hay đọc một lịch đều gọi được.
 
-Server chỉ lưu **id địa điểm, giờ, id món và số lượng**. Tên, giá, thời gian đi lại, chi phí và vi phạm luôn do
+Server chỉ lưu **id địa điểm, giờ, id món và số lượng**. Tên, giá, thời gian đi lại, chi phí, vi phạm và cảnh báo luôn do
 server tính lại từ dữ liệu địa điểm bằng đúng bộ luật của `docs/contract/agent.md` mục 4.5; client không gửi số
 tiền nào. **Lịch còn vi phạm thì không được lưu** (`422 plan-rejected`).
 
@@ -40,7 +40,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | ------------------------ | ------ | ------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `invalid-json`           | 400    | Malformed JSON                 | body không phải JSON hợp lệ (kể cả body rỗng)                                                  |                                                                                                |
 | `validation`             | 400    | Invalid request                | body sai luật ở mục 3.2                                                                        | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
-| `idempotency-key-missing` | 400 | Idempotency-Key required | chỉ `POST /itineraries`: có header `Idempotency-Key` nhưng sai luật ở mục 4.2 (rỗng, dài hơn 255, ký tự ngoài ASCII in được, hay nhiều hơn một header) | |
+| `idempotency-key-missing` | 400 | Idempotency-Key required | chỉ `POST /itineraries`: có header `Idempotency-Key` nhưng sai luật ở mục 4.2 (rỗng, dài hơn 255, ký tự ngoài ASCII in được, hay nhiều hơn một header), hoặc body có `tripId` mà không có header này (mục 4.2). Không có gì được lưu | |
 | `unauthenticated`        | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer` |                                                                                                |
 | `itinerary-not-found`    | 404    | Itinerary not found            | không có lịch với `id` này, `id` sai dạng, hoặc lịch là của người khác (cùng một body)         |                                                                                                |
 | `trip-not-found`         | 404    | Trip not found                 | `tripId` (mục 3.2) hay `{tripId}` (4.7) không phải một nhóm mà người gọi là thành viên, hoặc sai dạng (cùng một body) |                                                                                                |
@@ -106,7 +106,8 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
         "totalVnd": 130000,
         "budgetPerPersonVnd": 500000
       },
-      "violations": []
+      "violations": [],
+      "warnings": []
     }
   ],
   "stops": [
@@ -135,6 +136,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     "budgetPerPersonVnd": 500000
   },
   "violations": [],
+  "warnings": [],
   "complete": true,
   "createdAt": "2026-12-10T05:20:11.000Z",
   "updatedAt": "2026-12-10T05:20:11.000Z"
@@ -157,22 +159,25 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
 | `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3) cho **cả chuyến**: `perPersonVnd` là tổng các ngày, tính lại mỗi lần đọc                      |
 | `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi, hoặc khi nhóm của lịch đổi (mục 3.2 "Lưu vào nhóm") |
-| `complete`       | `true` đúng khi `violations` rỗng                                                                                                                       |
+| `warnings`       | cảnh báo **không chặn lưu**, tính lại lúc đọc như `violations`, của mọi ngày, theo thứ tự ngày rồi thứ tự điểm. Mỗi phần tử là RuleWarning của `docs/contract/agent.md` mục 3 (`rule`, `message`, `placeId`), kèm `day` như vi phạm của chuyến nhiều ngày (bên dưới). Mã hiện có: `rain-unchecked` (mục 3.2 "Luật mưa"). Luôn có mặt, có thể rỗng |
+| `complete`       | `true` đúng khi `violations` rỗng; `warnings` không tính                                                                                                |
 | `createdAt`      | lúc tạo                                                                                                                                                 |
 | `updatedAt`      | lần lưu gần nhất                                                                                                                                        |
 
 **DayView** (phần tử của `days`):
 
 ```json
-{ "day": "2026-12-12", "stops": [], "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 }, "violations": [] }
+{ "day": "2026-12-12", "stops": [], "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 }, "violations": [], "warnings": [] }
 ```
 
 `day` là ngày `YYYY-MM-DD`; `stops` là các điểm của ngày đó như `stops` ở trên; `cost` là tiền của riêng ngày đó
 (`budgetPerPersonVnd` vẫn là mức của cả chuyến); `violations` là vi phạm của riêng ngày đó, không gồm
-`over-budget` và `over-group-budget` của chuyến nhiều ngày (mục 3.2).
+`over-budget` và `over-group-budget` của chuyến nhiều ngày (mục 3.2); `warnings` là cảnh báo của riêng ngày đó,
+không có `day`.
 
 **Vi phạm của chuyến nhiều ngày** (`dayCount` > 1) có thêm `day` (`YYYY-MM-DD`) khi thuộc về một ngày; vi phạm
 về tiền của cả chuyến không có `day`. Lịch một ngày giữ đúng Violation của `docs/contract/agent.md` mục 3.
+Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `dayCount` > 1, không có khi lịch một ngày.
 
 ### 3.2 ItineraryInput (body của `POST /itineraries` và `PUT /itineraries/{id}`)
 
@@ -235,7 +240,8 @@ các `memberCapsVnd`, và `groupBudgetVnd` chia `people` làm tròn xuống. M�
 nên mức gộp này giữ đúng cả ba giới hạn ở những lần đọc và sửa sau.
 
 **Lưu vào nhóm.** Có `tripId` thì người gọi phải là thành viên của nhóm đó, không thì `404 trip-not-found`
-và không có gì được lưu (bước 7 của mục 4). Server thay ba giá trị của `request` bằng của nhóm trước khi chạy
+và không có gì được lưu (bước 7 của mục 4). `POST /itineraries` có `tripId` phải kèm header
+`Idempotency-Key` (mục 4.2). Server thay ba giá trị của `request` bằng của nhóm trước khi chạy
 bộ luật: `people` là số thành viên, `groupBudgetVnd` là `budgetVnd` của nhóm, `memberCapsVnd` là các cap mà
 thành viên đã đặt; `budgetPerPersonVnd` client gửi vẫn là trần của riêng lịch này. Như vậy cap thấp nhất ràng
 buộc mọi thành viên và tổng của cả nhóm không vượt `budgetVnd`. Lịch vi phạm thì `422 plan-rejected`: lịch
@@ -247,7 +253,11 @@ một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` v
 lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
-khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo thì luật không chạy.
+khác. Ngày ngoài 7 ngày dự báo, hoặc khi server không có dự báo (nguồn thời tiết lỗi), luật không chạy được cho
+ngày đó: không có vi phạm, lịch vẫn lưu được và `complete` không đổi, nhưng **mỗi điểm ngoài trời**
+(`indoor_outdoor` = `outdoor`) của ngày đó có một cảnh báo `rain-unchecked` trong `warnings` (`placeId` là điểm
+đó), để không điểm nào hiện như đã kiểm tra mưa khi chưa kiểm tra. Điểm trong nhà, hay ngày có dự báo, không có
+cảnh báo này. Lần đọc sau, khi ngày đã vào 7 ngày dự báo, luật chạy và cảnh báo mất.
 
 ### 3.3 ItineraryCheck
 
@@ -259,17 +269,19 @@ khác; ngày ngoài 7 ngày dự báo hoặc khi server không có dự báo th�
       "day": "2026-12-12",
       "stops": [],
       "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
-      "violations": []
+      "violations": [],
+      "warnings": []
     }
   ],
   "stops": [],
   "cost": { "perPersonVnd": 0, "people": 2, "totalVnd": 0, "budgetPerPersonVnd": 500000 },
   "violations": [],
+  "warnings": [],
   "complete": true
 }
 ```
 
-`dayCount`, `days`, `stops` (không có `note`), `cost`, `violations`, `complete` như mục 3.1. Ngày không có điểm
+`dayCount`, `days`, `stops` (không có `note`), `cost`, `violations`, `warnings`, `complete` như mục 3.1. Ngày không có điểm
 nào vẫn có mặt trong `days`, với `stops` rỗng.
 
 ### 3.4 ItinerarySummary
@@ -300,7 +312,9 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 3. `Content-Type` → `415 unsupported-media-type`
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`
-6. Các trường → `400 validation`
+6. Các trường → `400 validation`; chỉ 4.2, sau đó: body có `tripId` (khác `null`) mà không có header
+   `Idempotency-Key` → `400 idempotency-key-missing`. Bước này chỉ xem request, chưa đụng tới nhóm hay
+   lịch đã lưu.
 7. Lịch tồn tại và là của người gọi → `404 itinerary-not-found`; `tripId` là nhóm của người gọi →
    `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
    `422 idempotency-key-reused` (mục 4.2). Kiểm tra nhóm đi **trước**: người đã rời nhóm không nhận lại
@@ -311,7 +325,7 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
 
 Body: `{ "request", "days" }` hoặc `{ "request", "stops" }` theo mục 3.2 (mỗi `stops` được rỗng); các trường khác bị bỏ qua.
-`200`: ItineraryCheck. Vi phạm nằm trong `violations` của response `200`, không phải lỗi: màn xếp lịch thủ
+`200`: ItineraryCheck. Vi phạm nằm trong `violations` (cảnh báo trong `warnings`) của response `200`, không phải lỗi: màn xếp lịch thủ
 công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời gian đi lại và luật đang vướng.
 
 ### 4.2 `POST /itineraries` — lưu một lịch mới
@@ -319,7 +333,7 @@ công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời 
 Body: ItineraryInput. `201`: Itinerary vừa lưu, kèm header `Location: /itineraries/<id>`.
 Lịch còn vi phạm → `422 plan-rejected` kèm `violations`, không có gì được lưu.
 
-Header `Idempotency-Key` (tuỳ chọn, web luôn gửi): đúng một header, 1–255 ký tự ASCII in được (`0x20`–`0x7E`)
+Header `Idempotency-Key` (**bắt buộc khi body có `tripId`**, tuỳ chọn cho lịch riêng; web luôn gửi): đúng một header, 1–255 ký tự ASCII in được (`0x20`–`0x7E`)
 sau khi bỏ khoảng trắng hai đầu, do client chọn, **một key cho mỗi body**: bấm Lưu lại với đúng body đó dùng lại key
 cũ, sửa lịch thì key mới. Key thuộc về người gọi: hai người dùng cùng một key không ảnh hưởng nhau.
 
@@ -329,7 +343,9 @@ cũ, sửa lịch thì key mới. Key thuộc về người gọi: hai người 
 - Key đã dùng với **body khác** → `422 idempotency-key-reused`, không có gì được lưu.
 - Lịch đã xoá thì key của nó được dùng lại như key mới.
 
-Không gửi key: mỗi request tạo một lịch.
+Không gửi key, với lịch riêng (không có `tripId`, hoặc `tripId` = `null`): mỗi request tạo một lịch.
+Có `tripId` mà không gửi key → `400 idempotency-key-missing` (bước 6 của mục 4), không có gì được lưu: gửi
+cùng một lần lưu vào nhóm hai lần không bao giờ thành hai lịch trong nhóm.
 
 ### 4.3 `GET /itineraries` — các lịch của người gọi
 
@@ -370,3 +386,5 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 11 Dec 2026 | Lưu vào nhóm: `tripId` trong ItineraryInput, `tripId` và `mine` trong Itinerary, `tripId` trong ItinerarySummary, `GET /trips/{tripId}/itineraries` (4.7), lỗi `trip-not-found`. Bộ luật dùng mức tiền của nhóm lúc lưu và lúc đọc. |
 | 13 Dec 2026 | Chỉ api ghi được lịch và điểm dừng; ghi thẳng qua PostgREST bị từ chối (`42501`). |
 | 13 Dec 2026 | `Idempotency-Key` cho `POST /itineraries`: bấm Lưu hai lần hay gửi lại request chỉ tạo một lịch; lỗi `idempotency-key-missing`, `idempotency-key-reused`. |
+| 13 Dec 2026 | Thêm `warnings` (RuleWarning của `docs/contract/agent.md` mục 3, không chặn lưu, không tính vào `complete`) trong Itinerary, ItineraryCheck và DayView. Ngày không có dự báo: mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (mục 3.2 "Luật mưa"). Client đọc dữ liệu cũ không có `warnings` là `[]`. |
+| 13 Dec 2026 | `POST /itineraries` có `tripId` thì bắt buộc `Idempotency-Key`; thiếu → `400 idempotency-key-missing` (bước 6 của mục 4). Lịch riêng không đổi: key vẫn tuỳ chọn. |

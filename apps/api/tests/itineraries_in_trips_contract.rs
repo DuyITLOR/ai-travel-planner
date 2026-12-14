@@ -183,10 +183,25 @@ struct Res {
 }
 
 async fn send(app: &Router, method: Method, path: &str, user: Uuid, body: Option<Value>) -> Res {
+    send_keyed(app, method, path, user, body, None).await
+}
+
+/// `send`, with an `Idempotency-Key` header when `key` is given.
+async fn send_keyed(
+    app: &Router,
+    method: Method,
+    path: &str,
+    user: Uuid,
+    body: Option<Value>,
+    key: Option<&str>,
+) -> Res {
     let mut b = Request::builder()
         .method(method)
         .uri(path)
         .header("authorization", format!("Bearer {}", token(user)));
+    if let Some(key) = key {
+        b = b.header("idempotency-key", key);
+    }
     let body = match body {
         Some(v) => {
             b = b.header("content-type", "application/json");
@@ -204,8 +219,16 @@ async fn send(app: &Router, method: Method, path: &str, user: Uuid, body: Option
     }
 }
 
+/// `POST /itineraries` as the web sends it: with a fresh `Idempotency-Key`, which section 4.2
+/// requires whenever the body has a `tripId`.
 async fn save(w: &World, user: Uuid, body: Value) -> Res {
-    send(&w.app, Method::POST, "/itineraries", user, Some(body)).await
+    let key = Uuid::new_v4().to_string();
+    save_with_key(w, user, body, Some(&key)).await
+}
+
+/// `POST /itineraries` with exactly the `Idempotency-Key` given, or none.
+async fn save_with_key(w: &World, user: Uuid, body: Value, key: Option<&str>) -> Res {
+    send_keyed(&w.app, Method::POST, "/itineraries", user, Some(body), key).await
 }
 
 /// Saves `example` into the trip as LINH and returns its id.
@@ -528,4 +551,89 @@ async fn s4_2_a_member_who_left_cannot_replay_a_save_into_the_trip() {
             .ends_with("/trip-not-found")
     );
     assert!(parts.headers.get("idempotent-replayed").is_none());
+}
+
+// ---------- section 4.2 / step 6: a save into a trip needs an Idempotency-Key ----------
+
+#[tokio::test]
+async fn s4_2_a_save_into_a_trip_without_a_key_is_400_and_saves_nothing() {
+    let w = world(1_000_000).await;
+    for user in [LINH, MINH] {
+        let res = save_with_key(&w, user, example(Some(w.trip)), None).await;
+        assert_problem(&res, ProblemType::IdempotencyKeyMissing);
+    }
+    assert!(
+        w.itineraries.is_empty(),
+        "a keyless save never reaches the group"
+    );
+}
+
+#[tokio::test]
+async fn s4_2_the_same_save_into_a_trip_sent_twice_without_a_key_makes_no_itinerary() {
+    let w = world(1_000_000).await;
+    let first = save_with_key(&w, LINH, example(Some(w.trip)), None).await;
+    let again = save_with_key(&w, LINH, example(Some(w.trip)), None).await;
+    assert_problem(&first, ProblemType::IdempotencyKeyMissing);
+    assert_problem(&again, ProblemType::IdempotencyKeyMissing);
+    let res = send(
+        &w.app,
+        Method::GET,
+        &format!("/trips/{}/itineraries", w.trip),
+        MINH,
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["itineraries"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_6_the_missing_key_is_checked_before_the_trip() {
+    // Step 6 looks at the request only: someone outside the trip, or a trip that does not
+    // exist, gets the 400 before step 7 asks whether the trip is the caller's.
+    let w = world(1_000_000).await;
+    let res = save_with_key(&w, KHOA, example(Some(w.trip)), None).await;
+    assert_problem(&res, ProblemType::IdempotencyKeyMissing);
+    let res = save_with_key(&w, LINH, example(Some(Uuid::new_v4())), None).await;
+    assert_problem(&res, ProblemType::IdempotencyKeyMissing);
+    assert!(w.itineraries.is_empty());
+}
+
+#[tokio::test]
+async fn s4_6_the_fields_are_checked_before_the_missing_key() {
+    let w = world(1_000_000).await;
+    let mut body = example(Some(w.trip));
+    body["title"] = json!("");
+    let res = save_with_key(&w, LINH, body, None).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(res.json["errors"][0]["pointer"], "/title");
+}
+
+#[tokio::test]
+async fn s4_2_a_save_into_a_trip_with_a_key_is_201_and_saved_once() {
+    let w = world(1_000_000).await;
+    let first = save_with_key(&w, LINH, example(Some(w.trip)), Some("linh-save-1")).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.json);
+    assert_eq!(first.json["tripId"], w.trip.to_string());
+    assert!(first.headers.get("idempotent-replayed").is_none());
+
+    let again = save_with_key(&w, LINH, example(Some(w.trip)), Some("linh-save-1")).await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.json);
+    assert_eq!(again.headers["idempotent-replayed"], "true");
+    assert_eq!(again.json["id"], first.json["id"]);
+    assert_eq!(w.itineraries.len(), 1, "one itinerary in the group");
+}
+
+#[tokio::test]
+async fn s4_2_a_personal_save_needs_no_key() {
+    let w = world(1_000_000).await;
+    // `tripId` null, and `tripId` absent: both are a personal plan.
+    let mut absent = example(None);
+    absent.as_object_mut().unwrap().remove("tripId");
+    for body in [example(None), absent] {
+        let res = save_with_key(&w, LINH, body, None).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+        assert_eq!(res.json["tripId"], Value::Null);
+    }
+    assert_eq!(w.itineraries.len(), 2, "without a key each save is new");
 }

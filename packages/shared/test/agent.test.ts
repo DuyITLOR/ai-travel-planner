@@ -9,6 +9,7 @@ import {
   AgentQuestion,
   AgentViolation,
   Candidate,
+  RuleWarning,
   Conversation,
   ConversationList,
   ScheduleReply,
@@ -136,6 +137,32 @@ describe('agent schemas', () => {
   it('ignores fields it does not know', () => {
     const reply = { ...scheduleExample(), weather: { rain: 0.1 } };
     expect(ScheduleReply.safeParse(reply).success).toBe(true);
+  });
+
+  it('ruleWarnings holds RuleWarnings, read as [] on a message stored before it existed', () => {
+    const example = scheduleExample();
+    const parsed = ScheduleReply.parse(example);
+    // The example: no forecast, so the outdoor p091 is a warning and the plan is still complete.
+    expect(parsed.complete).toBe(true);
+    expect(parsed.ruleWarnings).toEqual([
+      expect.objectContaining({ rule: 'rain-unchecked', placeId: 'p091' }),
+    ]);
+    const older = Object.fromEntries(Object.entries(example).filter(([k]) => k !== 'ruleWarnings'));
+    expect(ScheduleReply.parse(older).ruleWarnings).toEqual([]);
+    expect(ScheduleReply.safeParse({ ...example, ruleWarnings: ['mưa'] }).success).toBe(false);
+  });
+
+  it('the RuleWarning example parses; a code it does not know too, placeId absent but not null', () => {
+    const doc = contract.slice(
+      contract.indexOf('### RuleWarning'),
+      contract.indexOf('### Question'),
+    );
+    const [example] = examplesIn(doc);
+    expect(RuleWarning.parse(example)).toEqual(example);
+    expect(RuleWarning.safeParse({ rule: 'heat-unchecked', message: 'Chưa có.' }).success).toBe(
+      true,
+    );
+    expect(RuleWarning.safeParse({ ...example, placeId: null }).success).toBe(false);
   });
 });
 
@@ -270,8 +297,17 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
       payload: { ...good[2]!.payload, tripId: '7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d' },
     };
     expect(StoredMessage.safeParse(forGroup).success).toBe(true);
+    // Section 4.1: a place the server added carries `addedByServer: true`, never `false`.
+    const list = candidates.candidates as Record<string, unknown>[];
+    const added = { ...list[0], score: 0, addedByServer: true };
+    const withAdded = { ...good[2]!, payload: { ...good[2]!.payload, candidates: [added] } };
+    expect(StoredMessage.safeParse(withAdded).success).toBe(true);
     const bad = [
       { ...forGroup, payload: { ...forGroup.payload, tripId: 'nhóm 1' } },
+      {
+        ...withAdded,
+        payload: { ...withAdded.payload, candidates: [{ ...added, addedByServer: false }] },
+      },
       { ...good[0], payload: {} },
       { ...good[0], role: 'assistant' },
       { ...good[1], payload: [] },

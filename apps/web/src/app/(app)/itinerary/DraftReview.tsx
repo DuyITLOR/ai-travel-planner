@@ -1,7 +1,9 @@
 import type { ScheduleReply } from '@atp/shared';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
+import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import styles from './itinerary.module.css';
+import { RuleWarnings } from './RuleWarnings';
 import { CostPanel, ScheduleTimeline } from './ScheduleTimeline';
 
 /**
@@ -74,11 +76,10 @@ export function DraftReview({
       ) : (
         <div role="status" className={styles.ok}>
           <strong>Lịch đạt mọi luật kiểm tra</strong>
-          <span>
-            Giờ mở cửa · không chồng giờ · đường đi xe máy · mưa ở điểm ngoài trời · ngân sách
-          </span>
+          <span>{checkedRulesLine(plan.ruleWarnings)}</span>
         </div>
       )}
+      <RuleWarnings warnings={plan.ruleWarnings} />
 
       <div className={styles.layout}>
         <section className={styles.card} aria-labelledby="draft-title">

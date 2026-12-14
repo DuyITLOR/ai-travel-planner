@@ -501,6 +501,24 @@
   color: var(--note-ink);
 }
 
+/* Cảnh báo không chặn lưu của bộ luật (rain-unchecked, ...): ghi chú vàng, không phải đỏ. */
+.ruleWarnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--rainy-line);
+  border-radius: var(--r-md);
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 0.875rem;
+}
+
+.ruleWarnings ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
 .rainNote {
   display: flex;
   align-items: flex-start;
@@ -1062,6 +1080,14 @@
   background: var(--brand-soft);
   color: var(--brand-dark);
   font-weight: 700;
+}
+
+/* Server thêm cho đủ 8 điểm (agent.md 4.1): không có điểm của Agent. */
+.score[data-added] {
+  background: var(--note-bg);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .candBody {

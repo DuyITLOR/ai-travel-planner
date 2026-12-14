@@ -102,11 +102,18 @@ export function CandidatePicker({
             const pinned = choice === 'pinned';
             return (
               <li key={c.placeId} className={styles.cand} data-pinned={pinned ? '' : undefined}>
-                <span className={styles.score}>
-                  <span className={styles.sr}>Điểm phù hợp </span>
-                  {c.score}
-                  <span className={styles.sr}> trên 10</span>
-                </span>
+                {c.addedByServer ? (
+                  // Agent không chấm điểm này: server thêm cho đủ 8 điểm (agent.md mục 4.1).
+                  <span className={styles.score} data-added="">
+                    Thêm<span className={styles.sr}> bởi server, Agent chưa chấm điểm</span>
+                  </span>
+                ) : (
+                  <span className={styles.score}>
+                    <span className={styles.sr}>Điểm phù hợp </span>
+                    {c.score}
+                    <span className={styles.sr}> trên 10</span>
+                  </span>
+                )}
                 <div className={styles.candBody}>
                   <Link href={`/places/${c.placeId}`} className={styles.candName}>
                     {c.name}

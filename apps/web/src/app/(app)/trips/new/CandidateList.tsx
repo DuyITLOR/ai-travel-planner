@@ -86,9 +86,16 @@ export function CandidateList({
               }`}
             >
               <div className={styles.cardTop}>
-                <span className={styles.score} aria-label={`Điểm phù hợp ${c.score} trên 10`}>
-                  {c.score}/10
-                </span>
+                {c.addedByServer ? (
+                  // Agent không chấm điểm này: server thêm cho đủ 8 điểm (agent.md mục 4.1).
+                  <span className={styles.score} aria-label="Server thêm, Agent chưa chấm điểm">
+                    Server thêm
+                  </span>
+                ) : (
+                  <span className={styles.score} aria-label={`Điểm phù hợp ${c.score} trên 10`}>
+                    {c.score}/10
+                  </span>
+                )}
                 <div className={styles.cardActions}>
                   <button
                     type="button"

@@ -10,11 +10,11 @@ import { TagIcon } from '@/components/icons/TagIcon';
 import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
 import { lora } from '@/lib/fonts';
 import { fetchNotebook } from '@/lib/notebook/api';
-import { filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
+import { PRICE_FILTER_LABEL, filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { dayLabel, formatClock, openLabel, openStatus, saigonNow } from '@/lib/places/hours';
 import { placeImageUrl } from '@/lib/places/images';
 import { listPlaces } from '@/lib/places/queries';
-import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type Category } from '@/lib/places/types';
+import { CATEGORY_LABEL, DAYS, type Category } from '@/lib/places/types';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
 import styles from '../app.module.css';
@@ -209,9 +209,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
             className={styles.select}
           >
             <option value="">Mọi mức giá</option>
-            {[1, 2, 3, 4].map((l) => (
+            {/* Mức chi tối đa mỗi người: điểm rẻ hơn cũng hợp (PlaceFilters.priceLevel). */}
+            {Object.entries(PRICE_FILTER_LABEL).map(([l, label]) => (
               <option key={l} value={l}>
-                {PRICE_LEVEL_LABEL[l]}
+                {label}
               </option>
             ))}
           </select>

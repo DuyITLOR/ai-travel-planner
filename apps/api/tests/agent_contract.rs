@@ -959,10 +959,15 @@ async fn s4_1_tool_results_reach_the_model_and_candidates_come_back_by_score() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|c| c.get("addedByServer").is_none())
         .map(|c| c["placeId"].as_str().unwrap())
         .collect();
     assert_eq!(ids, vec!["p001", "p126"]);
-    assert_eq!(t.reply["payload"]["warnings"], json!([]));
+    // The fixture has 6 places open that day: the server tops up to 6 and says why not 8.
+    assert_eq!(
+        t.reply["payload"]["warnings"],
+        json!([short_list_warning(6, "2026-12-05")])
+    );
 
     // The second request carries the tool result: the cafés of the fixture open at 09:00.
     let Some(Message::Tool { content, .. }) = model.request(1).last().cloned() else {
@@ -991,14 +996,19 @@ async fn s4_1_hallucinated_place_ids_are_dropped_with_a_warning() {
         ]
     }))]);
     let t = turn(&app_with(&model), ask("Mai đi")).await;
-    assert_eq!(
-        t.reply["payload"]["candidates"].as_array().unwrap().len(),
-        1
-    );
-    assert_eq!(t.reply["payload"]["candidates"][0]["placeId"], "p001");
+    let picked: Vec<&Value> = t.reply["payload"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c.get("addedByServer").is_none())
+        .collect();
+    assert_eq!(picked.len(), 1);
+    assert_eq!(picked[0]["placeId"], "p001");
+    // The dropped ids first, then why the list is short of 8 (section 4.1).
     let warnings = t.reply["payload"]["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings.len(), 2);
     assert!(warnings[0].as_str().unwrap().contains("p777"));
+    assert_eq!(warnings[1], short_list_warning(6, "2026-12-05"));
 }
 
 #[tokio::test]
@@ -3887,6 +3897,54 @@ async fn s4_5_rain_of_exactly_60_percent_is_allowed() {
     assert_eq!(model.calls(), 1);
 }
 
+/// The RuleWarning example of section 3, read from the contract.
+fn rule_warning_example() -> Value {
+    examples_between("### RuleWarning", "### Question")
+        .into_iter()
+        .next()
+        .expect("the RuleWarning example of section 3")
+}
+
+#[tokio::test]
+async fn s4_5_without_a_forecast_an_outdoor_stop_is_a_rule_warning_not_a_violation() {
+    // No weather source: the rain at the outdoor p091 (11:00–11:45) cannot be checked.
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["ruleWarnings"], json!([rule_warning_example()]));
+    // A warning is not sent back to the model for repair.
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn s4_5_an_indoor_stop_without_a_forecast_has_no_rule_warning() {
+    let model = Scripted::new(vec![says(without_p091())]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["ruleWarnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_5_with_a_forecast_there_is_no_rule_warning() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_briefed(&model, 60).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["ruleWarnings"], json!([]));
+}
+
 #[tokio::test]
 async fn s4_5_a_schedule_over_the_group_total_or_a_member_cap_is_a_draft() {
     // The example costs 166.000 each, 664.000 for the four of them.
@@ -3944,6 +4002,199 @@ async fn s4_4_the_limits_are_those_of_the_contract() {
             "{name} is not in the table of 4.4"
         );
     }
+}
+
+// ---------- section 4.1 "Ít nhất 8 điểm khi dữ liệu đủ" ----------
+
+/// Every place and menu item of the data set, no travel times: enough places for 8.
+fn full_store() -> InMemoryPlaceStore {
+    static STORE: OnceLock<InMemoryPlaceStore> = OnceLock::new();
+    STORE
+        .get_or_init(|| InMemoryPlaceStore {
+            places: serde_json::from_str(&data_file("places.json")).unwrap(),
+            menu: serde_json::from_str(&data_file("menu_items.json")).unwrap(),
+            travel: Vec::new(),
+            unavailable: false,
+        })
+        .clone()
+}
+
+/// The backticked sentence of the contract's section 4.1 that starts with `start`.
+fn sentence_of_4_1(start: &str) -> String {
+    let doc = contract();
+    let section = &doc[doc.find("### 4.1").unwrap()..doc.find("### 4.2").unwrap()];
+    let from = section
+        .find(&format!("`{start}"))
+        .unwrap_or_else(|| panic!("4.1 has no sentence starting with {start}"));
+    let rest = &section[from + 1..];
+    rest[..rest.find('`').unwrap()].to_string()
+}
+
+/// The `reason` of a place the server added (section 4.1).
+fn added_reason() -> String {
+    sentence_of_4_1("Server thêm")
+}
+
+/// The warning of a list short of 8 (section 4.1).
+fn short_list_warning(n: usize, day: &str) -> String {
+    sentence_of_4_1("Chỉ có <n>")
+        .replace("<n>", &n.to_string())
+        .replace("<day>", day)
+}
+
+/// The candidates of a `candidates` reply, and the ids the server added.
+fn split_offer(reply: &Value) -> (Vec<String>, Vec<String>) {
+    assert_eq!(reply["kind"], "candidates", "{reply}");
+    let list = reply["payload"]["candidates"].as_array().unwrap();
+    let mut picked = Vec::new();
+    let mut added = Vec::new();
+    for c in list {
+        let id = c["placeId"].as_str().unwrap().to_string();
+        match c.get("addedByServer") {
+            None => {
+                assert!(
+                    added.is_empty(),
+                    "an added place came before a pick: {reply}"
+                );
+                picked.push(id);
+            }
+            Some(flag) => {
+                assert_eq!(flag, true, "{c}");
+                assert_eq!(c["score"], 0, "{c}");
+                assert_eq!(c["reason"], added_reason().as_str(), "{c}");
+                added.push(id);
+            }
+        }
+    }
+    (picked, added)
+}
+
+/// Open on the weekday `key` and with a menu item, in the data set.
+fn eligible(id: &str, key: &str) -> bool {
+    let data = full_store();
+    let open = data
+        .places
+        .iter()
+        .any(|p| p.id == id && !p.ranges(key).is_empty());
+    open && data.menu.iter().any(|m| m.place_id == id)
+}
+
+#[tokio::test]
+async fn s4_1_three_picks_are_topped_up_to_8_from_the_turns_search_first() {
+    let model = Scripted::new(vec![
+        calls(
+            "search_places",
+            json!({ "category": "cafe", "day": "2026-12-05" }),
+        ),
+        says(json!({
+            "kind": "candidates", "text": "Mình chọn ba điểm.",
+            "request": trip("2026-12-05"),
+            "candidates": [
+                { "placeId": "p001", "score": 9, "reason": "Bảo tàng trong nhà." },
+                { "placeId": "p091", "score": 8, "reason": "Bánh mì nổi tiếng." },
+                { "placeId": "p126", "score": 7, "reason": "Cà phê lâu đời." }
+            ]
+        })),
+    ]);
+    let app = build_app(
+        &config(),
+        base_state()
+            .with_places(Arc::new(full_store()))
+            .with_model(model.clone()),
+    );
+    let t = turn(&app, ask("Mai đi 4 người")).await;
+    let (picked, added) = split_offer(&t.reply);
+    assert_eq!(picked, ["p001", "p091", "p126"]);
+    assert_eq!(picked.len() + added.len(), 8, "{}", t.reply);
+    // The cafés the search found come first, in the order the model saw them.
+    let Some(Message::Tool { content, .. }) = model.request(1).last().cloned() else {
+        panic!("the model did not get the search result");
+    };
+    let result: Value = serde_json::from_str(&content).unwrap();
+    let found: Vec<String> = result["places"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["placeId"].as_str().unwrap().to_string())
+        .filter(|id| !picked.contains(id))
+        .take(5)
+        .collect();
+    assert!(!found.is_empty());
+    assert_eq!(added[..found.len()], found[..], "{}", t.reply);
+    // 2026-12-05 is a Saturday: every addition is open then and has a menu item.
+    for id in &added {
+        assert!(eligible(id, "sat"), "{id} is not eligible");
+    }
+    let mut all = [picked.clone(), added.clone()].concat();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 8);
+    assert_eq!(t.reply["payload"]["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_1_eight_picks_get_no_addition() {
+    let ids = [
+        "p001", "p003", "p004", "p005", "p006", "p007", "p008", "p009",
+    ];
+    for id in ids {
+        assert!(eligible(id, "sat"), "{id}");
+    }
+    let picks: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "placeId": id, "score": 6, "reason": "Hợp với chuyến đi." }))
+        .collect();
+    let model = Scripted::new(vec![says(json!({
+        "kind": "candidates", "text": "Tám điểm.",
+        "request": trip("2026-12-05"), "candidates": picks
+    }))]);
+    let app = build_app(
+        &config(),
+        base_state()
+            .with_places(Arc::new(full_store()))
+            .with_model(model.clone()),
+    );
+    let t = turn(&app, ask("Mai đi")).await;
+    let (picked, added) = split_offer(&t.reply);
+    assert_eq!(picked, ids);
+    assert!(added.is_empty());
+}
+
+#[tokio::test]
+async fn s4_1_only_5_eligible_places_give_5_and_the_reason() {
+    // 2026-12-07 is a Monday: p002 is closed, so the fixture has 5 places open that day.
+    let model = Scripted::new(vec![says(json!({
+        "kind": "candidates", "text": "Một điểm.",
+        "request": trip("2026-12-07"),
+        "candidates": [{ "placeId": "p001", "score": 9, "reason": "Bảo tàng trong nhà." }]
+    }))]);
+    let t = turn(&app_with(&model), ask("Thứ Hai đi")).await;
+    let (picked, added) = split_offer(&t.reply);
+    assert_eq!(picked, ["p001"]);
+    // No search this turn and no shared interest: by place id.
+    assert_eq!(added, ["p091", "p098", "p126", "p130"]);
+    assert_eq!(
+        t.reply["payload"]["warnings"],
+        json!([short_list_warning(5, "2026-12-07")])
+    );
+}
+
+#[tokio::test]
+async fn s4_1_additions_without_a_search_go_by_shared_interests() {
+    // LINH's profile holds history and cafe. p126 shares both; p001, p002 and p130 one; p098 none.
+    let model = Scripted::new(vec![says(json!({
+        "kind": "candidates", "text": "Một điểm.",
+        "request": trip("2026-12-05"),
+        "candidates": [{ "placeId": "p091", "score": 9, "reason": "Bánh mì nổi tiếng." }]
+    }))]);
+    let t = turn(&app_briefed(&model, 0).await, ask("Mai đi")).await;
+    let (picked, added) = split_offer(&t.reply);
+    assert_eq!(picked, ["p091"]);
+    assert_eq!(added, ["p126", "p001", "p002", "p130", "p098"]);
+    assert_eq!(
+        t.reply["payload"]["warnings"],
+        json!([short_list_warning(6, "2026-12-05")])
+    );
 }
 
 // ---------- section 3 "Lượt có nhóm", steps 6c and 6d ----------

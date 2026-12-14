@@ -146,7 +146,8 @@ không lưu trên server, ba trường lấy từ request như cũ.
 
 ### Candidate
 
-Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do server điền từ `places`.
+Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). Mọi trường trừ `score` và `reason` do server
+điền từ `places`.
 
 ```json
 {
@@ -164,8 +165,9 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | Trường           | Luật                                                                      |
 | ---------------- | ------------------------------------------------------------------------- |
 | `ticketPriceVnd` | số nguyên, hoặc `null` khi dữ liệu không có giá vé                        |
-| `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm                          |
+| `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm; `0` ở điểm server thêm (model chưa chấm) |
 | `reason`         | một câu tiếng Việt, tối đa 300 ký tự                                       |
+| `addedByServer`  | `true` khi server thêm điểm này cho đủ 8 (mục 4.1); không có (không phải `false`) khi Agent chọn. Web cho người dùng phân biệt hai loại |
 
 ### ScheduleReply
 
@@ -205,7 +207,14 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
   "violations": [],
   "complete": true,
   "limitReached": false,
-  "warnings": []
+  "warnings": [],
+  "ruleWarnings": [
+    {
+      "rule": "rain-unchecked",
+      "message": "Chưa có dự báo thời tiết cho ngày 2026-12-05: chưa kiểm tra mưa ở Bánh mì Huỳnh Hoa (điểm ngoài trời).",
+      "placeId": "p091"
+    }
+  ]
 }
 ```
 
@@ -223,6 +232,7 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `complete`                  | `true` khi và chỉ khi `violations` rỗng. `false`: web hiện cảnh báo đỏ, lịch chỉ là bản nháp            |
 | `limitReached`              | `true` khi lượt đã chạm một giới hạn của mục 4.4: hết 12 lần gọi tool, hết 90 giây, hay hết 2 vòng sửa mà còn vi phạm. Khi đó web hiện cảnh báo đỏ, kể cả khi `complete` là `true`. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `false` |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
+| `ruleWarnings`              | cảnh báo của bộ luật (RuleWarning, bên dưới), theo thứ tự các điểm. **Không chặn**: không tính vào `complete`, không gửi lại cho Agent sửa. Luôn có mặt, có thể rỗng. Ví dụ trên: ngày không có dự báo nên luật mưa chưa chạy ở điểm ngoài trời p091. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `[]` |
 
 ### Violation
 
@@ -236,6 +246,20 @@ Một điểm Agent đề xuất. Mọi trường trừ `score` và `reason` do 
 | `message`                | một câu tiếng Việt cho người dùng                                                         |
 | `placeId`                | có khi vi phạm gắn với một điểm, không có (không phải `null`) khi không gắn              |
 | `amountVnd`, `limitVnd`  | chỉ có ở `over-budget` (`cost.perPersonVnd` và `cost.budgetPerPersonVnd`) và `over-group-budget` (`cost.totalVnd` và `cost.groupBudgetVnd`) |
+
+### RuleWarning
+
+```json
+{ "rule": "rain-unchecked", "message": "Chưa có dự báo thời tiết cho ngày 2026-12-05: chưa kiểm tra mưa ở Bánh mì Huỳnh Hoa (điểm ngoài trời).", "placeId": "p091" }
+```
+
+Một điều người dùng cần biết mà bộ luật **không kiểm tra được**; không phải vi phạm. Cùng dạng với Violation.
+
+| Trường    | Luật                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------- |
+| `rule`    | mã cảnh báo. Hiện có: `rain-unchecked` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5)   |
+| `message` | một câu tiếng Việt cho người dùng                                                                      |
+| `placeId` | có khi cảnh báo gắn với một điểm, không có (không phải `null`) khi không gắn                           |
 
 ### Question
 
@@ -377,9 +401,22 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   ở TP.HCM, khi đó `text` từ chối ngắn gọn và hỏi lại về chuyến đi. Agent không trả lời câu hỏi tự do.
 - `tripId` của `payload` dạng `candidates`: nhóm của lượt (bước 6d), không có (không phải `null`) khi lượt
   không có nhóm. Khi có, `request` đã mang ba trường của nhóm, và 4.2 trong cuộc này dùng nhóm đó.
-- `candidates`: 1–12 điểm, xếp theo `score` giảm dần, mỗi `placeId` một lần. Chỉ gồm điểm có giờ mở và
-  ít nhất một món (data/README.md). Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào
-  `warnings`. Bỏ xong không còn điểm nào thì là tin `error` với `agent-failed`.
+- `candidates`: 1–12 điểm, mỗi `placeId` một lần: trước là các điểm Agent chọn, xếp theo `score` giảm
+  dần; sau là các điểm server thêm (nếu có). Chỉ gồm điểm có giờ mở và ít nhất một món (data/README.md).
+  Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào `warnings`. Bỏ xong không còn điểm nào
+  thì là tin `error` với `agent-failed`.
+- **Ít nhất 8 điểm khi dữ liệu đủ.** Bỏ xong mà Agent còn dưới 8 điểm thì server thêm bằng code (không
+  gọi model) cho đủ 8, chỉ lấy điểm **đủ điều kiện**: mở cửa ngày `request.day` (`opening_hours` của thứ
+  đó có ít nhất một khung), có ít nhất một món, chưa có trong danh sách. Thứ tự lấy: trước các điểm mà
+  các lần `search_places` của lượt này (của model hay của bước lập kế hoạch, mục 4.4) đã trả về, theo thứ
+  tự chúng hiện ra; rồi các điểm còn lại của dữ liệu, điểm trùng nhiều sở thích hơn trước (so `interests`
+  của điểm với `request.interests` và sở thích trong hồ sơ của `get_profile`), bằng nhau thì theo
+  `placeId`. Điểm thêm có `addedByServer: true`, `score` 0 và `reason` đúng câu
+  `Server thêm để đủ 8 điểm: mở cửa ngày đi và có món trong dữ liệu.`
+- Dữ liệu không có đủ điểm đủ điều kiện để tới 8 thì `candidates` có ít hơn 8 điểm và `warnings` có câu
+  `Chỉ có <n> điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày <day> và có món, chưa đủ 8.`
+  (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`), sau câu về id bị bỏ nếu có. Danh sách
+  ngắn không bao giờ im lặng.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
 - `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi bước lập kế
@@ -467,7 +504,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
 | tin Agent `question` (4.1)           | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
 | tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
-| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm |
+| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm. `ruleWarnings` khác rỗng thì hiện từng `message` như một ghi chú (không đỏ) và không ghi là đã kiểm tra mưa |
 | tin Agent `schedule` (4.2), `complete` false| người dùng quyết định | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
 | `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
 | `400`, `405`, `413`, `415`           | không                        | lỗi của client; hiện `detail`                                         |
@@ -535,14 +572,14 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 | `overlap`               | điểm bắt đầu trước khi điểm trước kết thúc (chạm nhau thì được)                                              |
 | `outside-opening-hours` | khoảng `start`–`end` của điểm không nằm trọn trong một khung mở cửa của ngày đó (`opening_hours`, khung qua nửa đêm như `["17:00","26:00"]` tính tới 02:00 hôm sau) |
 | `travel-too-long`       | khoảng trống giữa hai điểm liền nhau ngắn hơn `travel_times.minutes`. Bằng đúng thì được                      |
-| `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo; không có dự báo thì luật không chạy. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
+| `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo. Không có dự báo (ngày ngoài 7 ngày, hoặc nguồn thời tiết lỗi) thì không có vi phạm này, nhưng mỗi điểm ngoài trời có một cảnh báo `rain-unchecked` (RuleWarning, mục 3) với `placeId` là điểm đó; điểm trong nhà thì không. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
 | `over-budget`           | `cost.perPersonVnd` lớn hơn `cost.budgetPerPersonVnd` (mức mỗi người hiệu lực, mục 3). Bằng thì được          |
 | `over-group-budget`     | request có `groupBudgetVnd` và `cost.totalVnd` lớn hơn nó. Bằng thì được                                      |
 | `pinned-missing`        | chỉ `/agent/schedule`: một id trong `pinnedIds` của request không có trong `stops`. `placeId` là điểm đó. Lịch đã lưu (`/itineraries`) không mang ghim nên không có luật này |
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
 `travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
-`pinnedIds`.
+`pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -693,5 +730,7 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | Thêm `limitReached` trong ScheduleReply: chạm giới hạn thì web hiện cảnh báo đỏ, kể cả khi lịch qua hết luật. |
 | 13 Dec 2026 | `/agent/schedule` bước 6c: `placeIds` phải là ứng viên của tin `candidates` mới nhất trong cuộc, không bỏ qua được xác nhận 1 bằng request gửi thẳng. |
 | 13 Dec 2026 | Điểm ghim bắt buộc có trong lịch: luật `pinned-missing` cho `/agent/schedule`. |
+| 13 Dec 2026 | Thêm `ruleWarnings` trong ScheduleReply và tài nguyên RuleWarning: ngày không có dự báo thì mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (4.5). Không breaking: cảnh báo không đổi `complete`. Tên `warnings` đã dùng cho câu chữ về giới hạn của lượt nên cảnh báo của bộ luật có trường riêng. |
+| 13 Dec 2026 | Tin `candidates` có ít nhất 8 điểm khi dữ liệu đủ: server thêm điểm đủ điều kiện (`addedByServer`, mới trong Candidate), thiếu thì `warnings` nói vì sao (không breaking: trường mới). |
 | 13 Dec 2026 | Lượt có nhóm: `tripId` tuỳ chọn trong request 4.1 và 4.2, `tripId` trong `payload` của tin `candidates`; bước 6d; lỗi `trip-not-found`. Có nhóm thì `people`, `groupBudgetVnd`, `memberCapsVnd` là của nhóm, không lấy từ body hay model (không breaking: trường và problem type mới). |
 | 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |
