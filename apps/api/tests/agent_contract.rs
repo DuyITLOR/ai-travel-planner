@@ -4190,3 +4190,208 @@ async fn s4_1_additions_without_a_search_go_by_shared_interests() {
         json!([short_list_warning(6, "2026-12-05")])
     );
 }
+
+// ---------- section 4.9: what leaves the server for the model ----------
+
+/// LINH as an examiner would sign her in: a display name, an email and a phone number in the
+/// token's claims and in every profile the api keeps (section 4.9).
+const LINH_NAME: &str = "Nguyễn Thị Linh";
+const LINH_EMAIL: &str = "linh.nguyen.pii@example.com";
+const LINH_PHONE: &str = "+84901234567";
+
+fn token_with_pii(user: Uuid) -> String {
+    let exp = chrono::Utc::now().timestamp() + 3600;
+    encode(
+        &Header::default(),
+        &json!({
+            "sub": user, "aud": AUDIENCE, "exp": exp, "role": "authenticated",
+            "email": LINH_EMAIL, "phone": LINH_PHONE,
+            "user_metadata": { "full_name": LINH_NAME, "name": LINH_NAME, "email": LINH_EMAIL },
+            "app_metadata": { "provider": "email" }
+        }),
+        &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+async fn post_with_pii(app: &Router, uri: &str, body: Value) -> Res {
+    let req = Request::post(uri)
+        .header("authorization", format!("Bearer {}", token_with_pii(LINH)))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    send_raw(app, req).await
+}
+
+/// The planner on, LINH's travel profile holding two interests, and her display name in the
+/// stores of posts and the notebook, so any path from a store to the prompt would show.
+async fn app_with_pii(model: &Arc<Scripted>) -> Router {
+    use atp_api::{
+        notebook::store::InMemoryNotebookStore,
+        posts::memory::InMemoryPostStore,
+        travel_profile::{
+            model::TravelProfileInput,
+            store::{InMemoryTravelProfileStore, TravelProfileStore},
+        },
+    };
+    let profiles = InMemoryTravelProfileStore::default();
+    profiles.insert_account(LINH);
+    profiles
+        .put(
+            LINH,
+            TravelProfileInput {
+                interests: vec!["history", "cafe"],
+                pace: None,
+                daily_budget: None,
+                free_times: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let posts = InMemoryPostStore::default();
+    posts.insert_profile(LINH, LINH_NAME, false);
+    let notebook = InMemoryNotebookStore::default();
+    notebook.insert_account(LINH, LINH_NAME);
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_agent_planner(true)
+            .with_travel_profiles(Arc::new(profiles))
+            .with_posts(Arc::new(posts))
+            .with_notebook(Arc::new(notebook)),
+    )
+}
+
+/// Everything of LINH that must never reach the model (section 4.9), lower-cased.
+fn linh_identifiers() -> Vec<String> {
+    let mut found = vec![
+        LINH_NAME.to_lowercase(),
+        "nguyễn thị".to_string(),
+        LINH_EMAIL.to_string(),
+        "linh.nguyen.pii".to_string(),
+        "example.com".to_string(),
+        LINH_PHONE.to_string(),
+        "0901234567".to_string(),
+        LINH.hyphenated().to_string(),
+        LINH.simple().to_string(),
+    ];
+    found.sort();
+    found
+}
+
+/// Each identifier of LINH found in the requests the model got, with the call it was in.
+fn identifiers_sent(model: &Scripted) -> Vec<(usize, String)> {
+    let banned = linh_identifiers();
+    (0..model.calls())
+        .flat_map(|n| {
+            // The body the gateway would get (`request_body`), and the messages as the model
+            // trait saw them, both searched: whatever the encoding, nothing may slip through.
+            let sent = model.request(n);
+            let text = format!("{}\n{:?}", request_body("m", &sent, &[]), sent).to_lowercase();
+            banned
+                .iter()
+                .filter(|b| text.contains(b.as_str()))
+                .map(|b| (n, b.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn s4_9_no_name_email_phone_or_user_id_reaches_the_model_in_a_whole_trip() {
+    // 2026-12-07 is a Monday: p002 is closed, so the first schedule needs a repair round.
+    let day = "2026-12-07";
+    let closed = json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]});
+    let fixed = json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![
+        // /agent/suggest: the planning call, a tool call to the profile, the candidates.
+        planned(trip(day), json!([{ "category": "museum" }])),
+        calls("get_profile", json!({})),
+        says(json!({
+            "kind": "candidates", "text": "Mình chọn hai bảo tàng.",
+            "request": trip(day),
+            "candidates": [
+                { "placeId": "p001", "score": 9, "reason": "Bảo tàng trong nhà." },
+                { "placeId": "p002", "score": 8, "reason": "Gần trung tâm." }
+            ]
+        })),
+        // /agent/schedule: a schedule on a closed place, then the repaired one.
+        says(closed),
+        says(fixed),
+    ]);
+    let app = app_with_pii(&model).await;
+
+    let res = post_with_pii(&app, "/agent/suggest", ask("Thứ Hai đi bảo tàng")).await;
+    let (conversation, message_id) = accepted(&res);
+    let offer = reply_after(&app, LINH, &conversation, message_id).await;
+    assert_eq!(offer["kind"], "candidates", "{offer}");
+
+    let res = post_with_pii(
+        &app,
+        "/agent/schedule",
+        json!({ "request": trip(day), "placeIds": ["p001", "p002"], "conversationId": conversation }),
+    )
+    .await;
+    let (_, message_id) = accepted(&res);
+    let plan = reply_after(&app, LINH, &conversation, message_id).await;
+    assert_eq!(plan["kind"], "schedule", "{plan}");
+    assert_eq!(plan["payload"]["complete"], true, "{plan}");
+
+    // Every kind of request was recorded: the plan call, the loop with a tool result, the
+    // schedule and its repair round.
+    assert_eq!(
+        model.calls(),
+        5,
+        "plan, 2 loop calls, schedule, 1 repair round"
+    );
+    assert_eq!(model.choice(0), ToolChoice::None);
+    let loop_call = model.request(2);
+    let profile = tool_results(&loop_call, "call-get_profile");
+    assert!(
+        profile.iter().any(|r| r.contains("history")),
+        "the profile tool ran and its result reached the model: {profile:?}"
+    );
+    let Some(Message::User(feedback)) = model.request(4).last().cloned() else {
+        panic!("the repair round did not tell the model what was wrong");
+    };
+    assert!(feedback.contains("outside-opening-hours"), "{feedback}");
+
+    assert_eq!(identifiers_sent(&model), Vec::<(usize, String)>::new());
+    // Nor the conversation id: it names the user's chat, and the model has no use for it.
+    for n in 0..model.calls() {
+        let text = request_body("m", &model.request(n), &[]).to_string();
+        assert!(
+            !text.contains(&conversation),
+            "call {n} carries {conversation}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn s4_9_the_check_would_see_an_identifier_the_user_typed() {
+    // The search of the test above can fail: what the user types reaches the model verbatim
+    // (section 4.9), so an email in the text is found.
+    let model = Scripted::new(vec![says(
+        json!({ "kind": "question", "text": "Bạn đi ngày nào?" }),
+    )]);
+    let app = build_app(&config(), base_state().with_model(model.clone()));
+    let res = post_with_pii(
+        &app,
+        "/agent/suggest",
+        ask(&format!("Mình là {LINH_NAME}, email {LINH_EMAIL}")),
+    )
+    .await;
+    let (conversation, message_id) = accepted(&res);
+    reply_after(&app, LINH, &conversation, message_id).await;
+    let found: Vec<String> = identifiers_sent(&model)
+        .into_iter()
+        .map(|(_, b)| b)
+        .collect();
+    assert!(found.contains(&LINH_EMAIL.to_string()), "{found:?}");
+    assert!(found.contains(&LINH_NAME.to_lowercase()), "{found:?}");
+}
