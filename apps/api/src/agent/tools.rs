@@ -539,7 +539,9 @@ impl Briefing {
         }
     }
 
-    /// One line for the schedule brief: the hours an outdoor stop must avoid.
+    /// The hours an outdoor stop must avoid, as one Vietnamese line. No prompt carries it any
+    /// more: rain reaches the model only through `get_weather` (section 4.9); it is kept for the
+    /// test of the 7-day rain rule.
     pub fn rain_line(&self, day: &str) -> Option<String> {
         let rain = self.rain(day)?;
         let hours: Vec<String> = rain
