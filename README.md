@@ -166,9 +166,11 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
 
 ## Contract và contract test
 
-- `POST /plans/{planId}/save` (bước Save chia sẻ lịch trình cho nhóm) và `GET /plans/{planId}` (đọc plan và `version` trước khi save): [`docs/contract/save-plan.md`](docs/contract/save-plan.md).
-- Test: `apps/api/tests/save_plan_contract.rs` (mỗi problem `type`, quyền sở hữu, idempotency, validator)
-  và `packages/shared/test/plan.test.ts` (schema Zod khớp contract). Cả hai chạy trong `pnpm test`.
+- Lưu lịch và chia sẻ cho nhóm: `POST /itineraries` có `tripId` ([`docs/contract/itineraries.md`](docs/contract/itineraries.md) mục 3.2),
+  luật tiền `over-budget` và `over-group-budget`. Test: `apps/api/tests/itineraries_contract.rs`, `itineraries_in_trips_contract.rs`.
+- `POST /plans/{planId}/save` của PA#2 đã **ngừng từ PA#3**: sau bước kiểm token luôn trả `410 endpoint-retired`
+  ([`docs/contract/save-plan.md`](docs/contract/save-plan.md) mục 0; phần còn lại của file là lịch sử). `GET /plans/{planId}` giữ nguyên.
+  Test: `apps/api/tests/save_plan_contract.rs` và `packages/shared/test/plan.test.ts`. Tất cả chạy trong `pnpm test`.
 - Bảng lỗi trong contract được test đọc trực tiếp: sửa code mà không sửa contract (hoặc ngược lại) thì CI đỏ.
 
 ## Model và spending cap

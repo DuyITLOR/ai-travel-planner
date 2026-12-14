@@ -1,14 +1,49 @@
-# `POST /plans/{planId}/save` — contract, version 1
+# `POST /plans/{planId}/save` — contract, version 1 (retired as of PA#3)
 
 With its companion `GET /plans/{planId}` (section 4.8), which a client needs to get the
 `version` it saves.
 
 AI Travel Planner api (`apps/api`) · frozen for PA#2, 26 Nov 2026
 
-> **PA#3:** saving into a group goes through `POST`/`PUT /itineraries` ([`itineraries.md`](itineraries.md)
-> section 3.2), whose budget rules are `over-budget` (the lowest cap) and `over-group-budget` (the
-> group total). This endpoint is the PA#2 path, kept with its own rule names `over-member-cap` and
-> `over-trip-budget`; the web app no longer calls it.
+## 0. Retired as of PA#3 (14 Dec 2026)
+
+**`POST /plans/{planId}/save` is retired.** There is one way to save a schedule and share it with a group:
+`POST /itineraries` with a `tripId` (and `PUT /itineraries/{id}`), [`itineraries.md`](itineraries.md)
+section 3.2 "Lưu vào nhóm". Its rules are those of [`agent.md`](agent.md) section 4.5, and its budget
+rules are `over-budget` (the lowest cap) and `over-group-budget` (the group total); the PA#2 rule names
+`over-member-cap` and `over-trip-budget` below are no longer checked anywhere. The web app does not call
+this path.
+
+What the path answers now, in this order, whatever the body, headers or `planId`:
+
+0. The method is `POST`, else `405 method-not-allowed` with `Allow: POST` (no token needed), as before.
+   `OPTIONS` is still the CORS layer's (section 4.3, step 0).
+1. Bearer token valid (section 4.1), else `401 unauthenticated` with `WWW-Authenticate: Bearer`, as
+   before: the token is still checked first, so an anonymous caller learns nothing more than before.
+2. **`410 endpoint-retired`**, a problem (section 2) whose `detail` names `POST /itineraries`. Nothing
+   is read, checked, stored or replayed: no `Idempotency-Key`, `Content-Type`, body or plan lookup, and
+   no `Idempotent-Replayed` header.
+
+```http
+HTTP/1.1 410 Gone
+Content-Type: application/problem+json
+
+{
+  "type": "https://atp.example/problems/endpoint-retired",
+  "title": "Endpoint retired",
+  "status": 410,
+  "detail": "POST /plans/{planId}/save is retired; save with POST /itineraries and a tripId (docs/contract/itineraries.md section 3.2)."
+}
+```
+
+A client that gets `410 endpoint-retired` does not retry: it saves through `POST /itineraries`.
+`GET /plans/{planId}` (section 4.8) is unchanged.
+
+This is a breaking change made in place, not at `/v2` as section 5 asks: it is made before the first
+release, the only client was this repository's web app, and it stopped calling the path before this
+change. Sections 1 to 4.7 below are the **history** of the PA#2 save, kept as it was frozen; where they
+disagree with this section, this section holds. Problem types marked "PA#2 save only" in section 2 are no
+longer answered by any path of this file.
 
 Saving is the step that shares a schedule with the group (brief, section 3, step 6).
 Before it, a plan is a **draft** only its creator sees; after it, every member of the
@@ -76,20 +111,25 @@ Content-Type: application/problem+json
 | `detail`     | one sentence about **this** occurrence. Never a stack trace, an SQL message, a table name, a token or a file path                                                   |
 | extra member | only those named in the table: `errors`, `currentVersion`, `violations`                                                                                             |
 
+Since PA#3 the paths of this file answer only `unauthenticated`, `not-plan-owner`, `plan-not-found`,
+`method-not-allowed`, `endpoint-retired` and `internal`; the rows marked "PA#2 save only" are the history
+of the retired save (section 0).
+
 | Slug                      | Status | Title                          | When                                                                                                                                   | Extra member                                                                                           |
 | ------------------------- | ------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `invalid-json`            | 400    | Malformed JSON                 | the body is not valid JSON (an empty body included)                                                                                    |                                                                                                        |
-| `validation`              | 400    | Invalid request                | the body breaks a rule of section 4.2                                                                                                  | `errors`: one `{ "pointer", "detail" }` per broken field; `pointer` is a JSON Pointer, `""` = the body |
-| `idempotency-key-missing` | 400    | Idempotency-Key required       | no `Idempotency-Key` header, or one that breaks the rule of section 4.2 (empty, longer than 255, or a character outside printable ASCII) |                                                                                                        |
+| `invalid-json`            | 400    | Malformed JSON                 | PA#2 save only: the body is not valid JSON (an empty body included)                                                                                    |                                                                                                        |
+| `validation`              | 400    | Invalid request                | PA#2 save only: the body breaks a rule of section 4.2                                                                                                  | `errors`: one `{ "pointer", "detail" }` per broken field; `pointer` is a JSON Pointer, `""` = the body |
+| `idempotency-key-missing` | 400    | Idempotency-Key required       | PA#2 save only: no `Idempotency-Key` header, or one that breaks the rule of section 4.2 (empty, longer than 255, or a character outside printable ASCII) |                                                                                                        |
 | `unauthenticated`         | 401    | Authentication required        | no `Authorization: Bearer` token, or one that is invalid, expired or not for this project. The response also has `WWW-Authenticate: Bearer` |                                                                                                        |
 | `not-plan-owner`          | 403    | Not the plan's creator         | the caller is a member of the plan's trip but did not create the plan: on a save (4.1), or on reading a plan that is still a draft (4.8) |                                                                                                        |
 | `plan-not-found`          | 404    | Plan not found                 | no plan with that id, `planId` is not a UUID, **or the plan belongs to a trip the caller is not a member of**                          |                                                                                                        |
 | `method-not-allowed`      | 405    | Method not allowed             | a method the path does not accept: anything but `POST` on `/save` (`Allow: POST`), anything but `GET`/`HEAD` on `/plans/{planId}` (`Allow: GET, HEAD`) |                                                                                                        |
-| `version-conflict`        | 409    | Plan changed since review      | `expectedVersion` is not the plan's current `version`: someone edited it after the caller reviewed it                                  | `currentVersion`: integer                                                                              |
-| `body-too-large`          | 413    | Request body too large         | the body is larger than 16 KiB (16384 bytes)                                                                                           |                                                                                                        |
-| `unsupported-media-type`  | 415    | Unsupported media type         | `Content-Type` is missing or is not `application/json` (parameters such as `; charset=utf-8` are allowed)                              |                                                                                                        |
-| `plan-rejected`           | 422    | Plan rejected by the validator | the backend validator found at least one violation (section 4.4). Nothing was saved or shared                                         | `violations`: array, at least one entry                                                                |
-| `idempotency-key-reused`  | 422    | Idempotency-Key reused         | the caller already used this key, within 24 hours, for a different request (section 4.5)                                               |                                                                                                        |
+| `version-conflict`        | 409    | Plan changed since review      | PA#2 save only: `expectedVersion` is not the plan's current `version`: someone edited it after the caller reviewed it                                  | `currentVersion`: integer                                                                              |
+| `body-too-large`          | 413    | Request body too large         | PA#2 save only: the body is larger than 16 KiB (16384 bytes)                                                                                           |                                                                                                        |
+| `unsupported-media-type`  | 415    | Unsupported media type         | PA#2 save only: `Content-Type` is missing or is not `application/json` (parameters such as `; charset=utf-8` are allowed)                              |                                                                                                        |
+| `plan-rejected`           | 422    | Plan rejected by the validator | PA#2 save only: the backend validator found at least one violation (section 4.4). Nothing was saved or shared                                         | `violations`: array, at least one entry                                                                |
+| `idempotency-key-reused`  | 422    | Idempotency-Key reused         | PA#2 save only: the caller already used this key, within 24 hours, for a different request (section 4.5)                                               |                                                                                                        |
+| `endpoint-retired`        | 410    | Endpoint retired               | any authenticated `POST /plans/{planId}/save`, since PA#3 (section 0). `detail` names `POST /itineraries` |                                                                                                        |
 | `internal`                | 500    | Internal error                 | anything else. `detail` is a fixed, generic sentence. Nothing was saved                                                                |                                                                                                        |
 
 Clients decide what to do from `type`, never from `title` or `detail`.
@@ -364,3 +404,4 @@ No body, no `Idempotency-Key`: reading changes nothing and is always safe to ret
 | Date        | Change                       |
 | ----------- | ---------------------------- |
 | 26 Nov 2026 | Version 1: the save (4.1–4.7) and the read it depends on (4.8) |
+| 14 Dec 2026 | **Breaking, before the first release** (the web app no longer called it): the save is retired (section 0). After the token check every `POST /plans/{planId}/save` answers `410 endpoint-retired`, a new problem type; saving into a group is `POST /itineraries` with a `tripId`. Sections 1–4.7 kept as history. No `/v2`. `GET /plans/{planId}` unchanged. |

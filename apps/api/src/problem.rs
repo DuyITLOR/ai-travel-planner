@@ -55,11 +55,13 @@ pub enum ProblemType {
     PlaceNotFound,
     CheckinRequired,
     DirectionsUnavailable,
+    EndpointRetired,
 }
 
 impl ProblemType {
-    /// The problems of `docs/contract/save-plan.md`.
-    pub const ALL: [ProblemType; 13] = [
+    /// The problems of `docs/contract/save-plan.md`, the retired save's `endpoint-retired`
+    /// (section 0) included.
+    pub const ALL: [ProblemType; 14] = [
         Self::InvalidJson,
         Self::Validation,
         Self::IdempotencyKeyMissing,
@@ -73,6 +75,7 @@ impl ProblemType {
         Self::PlanRejected,
         Self::IdempotencyKeyReused,
         Self::Internal,
+        Self::EndpointRetired,
     ];
 
     /// The problems of `docs/contract/posts.md`.
@@ -207,6 +210,7 @@ impl ProblemType {
             Self::PlanRejected => "plan-rejected",
             Self::IdempotencyKeyReused => "idempotency-key-reused",
             Self::Internal => "internal",
+            Self::EndpointRetired => "endpoint-retired",
             Self::NotVerifiedBusiness => "not-verified-business",
             Self::NotPostAuthor => "not-post-author",
             Self::NotCommentAuthor => "not-comment-author",
@@ -259,6 +263,7 @@ impl ProblemType {
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::PlanRejected | Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::EndpointRetired => StatusCode::GONE,
             Self::AgentFailed => StatusCode::BAD_GATEWAY,
             Self::DatabaseUnavailable
             | Self::AgentUnavailable
@@ -282,6 +287,7 @@ impl ProblemType {
             Self::PlanRejected => "Plan rejected by the validator",
             Self::IdempotencyKeyReused => "Idempotency-Key reused",
             Self::Internal => "Internal error",
+            Self::EndpointRetired => "Endpoint retired",
             Self::NotVerifiedBusiness => "Not a verified business",
             Self::NotPostAuthor => "Not the post's author",
             Self::NotCommentAuthor => "Not the comment's author",

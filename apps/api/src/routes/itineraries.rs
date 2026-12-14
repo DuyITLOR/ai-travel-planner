@@ -11,10 +11,7 @@ use axum::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{
-    plans::IDEMPOTENCY_KEY,
-    posts::{json_response, read_object, validation},
-};
+use super::posts::{json_response, read_object, validation};
 use crate::{
     AppState,
     agent::{
@@ -37,7 +34,9 @@ use crate::{
 
 type IdPath = Result<Path<String>, PathRejection>;
 
-/// Section 4.2: the longest `Idempotency-Key`, as for `POST /plans/{planId}/save`.
+/// Section 4.2: the header that makes a save into a trip safe to retry.
+const IDEMPOTENCY_KEY: &str = "idempotency-key";
+/// Section 4.2: the longest `Idempotency-Key`.
 const MAX_KEY_LEN: usize = 255;
 
 fn not_found() -> Problem {

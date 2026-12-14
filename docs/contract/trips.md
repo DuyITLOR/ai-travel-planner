@@ -1,10 +1,11 @@
 # Nhóm đi chơi (`/trips`) — contract, version 1
 
 Một **trip** là nhóm cùng đi (F4 của brief, mục 4): một tổng ngân sách cho cả nhóm, mỗi thành viên tự đặt
-mức chi tối đa của riêng mình (cap), và người khác vào nhóm bằng link mời. Đây cũng là "trip" mà
-`docs/contract/save-plan.md` nói tới: plan thuộc một trip, validator dùng `budgetVnd` của trip và cap thấp
-nhất trong các thành viên. Lịch được lưu vào nhóm qua `tripId` của `docs/contract/itineraries.md` (mục 3.2
-"Lưu vào nhóm"), và các thành viên đọc chúng ở `GET /trips/{tripId}/itineraries` (mục 4.7 của file đó).
+mức chi tối đa của riêng mình (cap), và người khác vào nhóm bằng link mời. Lịch được lưu vào nhóm qua
+`tripId` của `docs/contract/itineraries.md` (mục 3.2 "Lưu vào nhóm"): bộ luật dùng `budgetVnd` của trip cho
+luật `over-group-budget` và cap thấp nhất trong các thành viên cho luật `over-budget`. Các thành viên đọc lịch
+ở `GET /trips/{tripId}/itineraries` (mục 4.7 của file đó). (`POST /plans/{planId}/save` của
+`docs/contract/save-plan.md`, với luật `over-member-cap` / `over-trip-budget`, đã ngừng từ PA#3.)
 
 api chạy mọi truy vấn dưới quyền của người gọi (vai trò `authenticated` của Postgres kèm `sub` của token),
 nên RLS và quyền cột trong `supabase/migrations/*_create_trips.sql` là lớp chặn cuối: một người không đọc
@@ -92,8 +93,9 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 
 Thành viên: người tạo, và người đã vào bằng link mời (4.7). v1 chưa có rời nhóm hay mời bằng email.
 
-**Thay đổi trip là thay đổi plan.** Như `save-plan.md` mục 4.2: một người vào nhóm, `budgetVnd` đổi hay một
-cap đổi là một lần sửa mỗi plan của trip; plan đã lưu quay về bản nháp và phải qua validator lại khi lưu.
+**Thay đổi trip là thay đổi lịch.** Như `itineraries.md` mục 3.2 ("Thay đổi nhóm là thay đổi lịch"): một người
+vào nhóm, `budgetVnd` đổi hay một cap đổi thì mỗi lần đọc lịch của nhóm, bộ luật chạy lại với giá trị hiện tại;
+lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false` cho tới khi được sửa và lưu lại.
 
 ## 4. Endpoint
 
