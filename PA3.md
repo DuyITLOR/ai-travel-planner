@@ -20,7 +20,7 @@ Submitted tag: `pa3`
 Four accounts in one group on the deployment, made only for grading: no real data, small caps.
 Sign in at https://ai-travel-planner.duyitlor.dev/sign-in with the email and the password `123456`.
 
-| Email                     | Role in the group "Ngao du bốn phương" | Cap (VND) |
+| Email                     | Role in the group "Nhóm chấm điểm PA3" | Cap (VND) |
 | ------------------------- | -------------------------------------- | --------- |
 | `pa3.member1@example.com` | owner                                  | 300,000   |
 | `pa3.member2@example.com` | member                                 | 250,000   |
@@ -36,9 +36,10 @@ refused with `422 plan-rejected` and never reaches the group.
 The agent calls `gemini-3.5-flash` on Google's free tier, which allows a small number of requests per
 day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video shows a full run.
 
-In the video (recorded 14/12) the group still had a fifth member, a teammate's own account with a cap of
-1,000 VND, so the save into the group is refused by the server's rules and the plan is then saved for one
-person; that is the validator on Save at work, not a fault.
+The group has exactly these four members. An earlier test group, "Ngao du bốn phương", also holds a
+teammate's own account with a cap of 1,000 VND, and v1 has no way to leave a group, so use "Nhóm chấm
+điểm PA3". In the first video of 14/12 the save went into that earlier group and was refused by the
+server's rules (the 1,000 VND cap), which is the validator on Save at work, not a fault.
 
 ## Where each criterion lives
 
