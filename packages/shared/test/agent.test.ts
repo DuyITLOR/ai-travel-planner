@@ -498,12 +498,28 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       contextTokens: null,
       createdAt: at,
     });
-    expect(error.kind === 'error' && error.payload).toEqual({ type: 'agent-failed', status: 502 });
+    // An error stored before 14 Dec 2026 has no usage: read as 0, 0 (4.1, 4.7).
+    expect(error.kind === 'error' && error.payload).toEqual({
+      type: 'agent-failed',
+      status: 502,
+      toolCalls: 0,
+      seconds: 0,
+    });
+    const used = StoredMessage.parse({
+      ...error,
+      payload: { type: 'agent-failed', status: 502, toolCalls: 3, seconds: 41.2 },
+    });
+    expect(used.kind === 'error' && [used.payload.toolCalls, used.payload.seconds]).toEqual([
+      3, 41.2,
+    ]);
     for (const bad of [
       { ...error, role: 'user' },
       { ...error, payload: null },
       { ...error, payload: { type: 'agent-failed' } },
       { ...error, payload: { type: '', status: 502 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, toolCalls: 13 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, toolCalls: 1.5 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, seconds: -1 } },
       { ...error, id: 0 },
       { ...error, id: 2.5 },
       { ...reply, contextTokens: -1 },

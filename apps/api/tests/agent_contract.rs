@@ -471,7 +471,8 @@ fn assert_question_payload(payload: &Value) {
 }
 
 /// An `error` message (section 4.1): the problem's slug and its status **from the contract**,
-/// a Vietnamese `text`, no usage.
+/// what the turn used of the plan (changed on 14 Dec 2026: it was `{ type, status }` alone), a
+/// Vietnamese `text`, no context.
 fn assert_error_message(m: &Value, kind: ProblemType) {
     let slug = kind.slug();
     let row = contract_table()
@@ -480,11 +481,12 @@ fn assert_error_message(m: &Value, kind: ProblemType) {
         .unwrap_or_else(|| panic!("`{slug}` is not in the contract's problem table"));
     assert_eq!(m["role"], "assistant", "{m}");
     assert_eq!(m["kind"], "error", "{m}");
-    assert_eq!(
-        m["payload"],
-        json!({ "type": slug, "status": row.status }),
-        "{m}"
-    );
+    let payload = &m["payload"];
+    assert_eq!(payload["type"], slug, "{m}");
+    assert_eq!(payload["status"], row.status, "{m}");
+    assert!(payload["toolCalls"].as_u64().is_some(), "{m}");
+    assert!(payload["seconds"].as_f64().is_some_and(|s| s >= 0.0), "{m}");
+    assert_eq!(payload.as_object().unwrap().len(), 4, "{m}");
     assert!(!m["text"].as_str().expect("text").is_empty(), "{m}");
     assert_eq!(m["contextTokens"], Value::Null, "{m}");
 }
@@ -5815,6 +5817,117 @@ async fn s4_2_a_schedule_belongs_to_the_plan_of_the_latest_offer() {
     let plan = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
     assert_eq!(tool_turns_from(&model, 0), 12 - 2 - 3, "{plan}");
     assert_eq!(plan["toolCalls"], 10, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_4_an_error_turn_counts_toward_the_plan() {
+    // The first turn makes 3 tool calls, then answers twice in no format: an error that stores
+    // its 3 calls. Retrying in the same conversation has only the rest of the suggest share.
+    let model = Scripted::with_fallback(
+        vec![
+            calls("get_menu", json!({ "placeId": "p001" })),
+            calls("get_menu", json!({ "placeId": "p091" })),
+            calls("get_menu", json!({ "placeId": "p126" })),
+            prose("chưa biết"),
+            prose("vẫn chưa biết"),
+        ],
+        Some(tool("get_menu", json!({ "placeId": "p001" }))),
+    );
+    let app = app_history(&model, &history(Mode::Working));
+    let first = turn(&app, ask("Mai đi chơi")).await;
+    assert_error_message(&first.reply, ProblemType::AgentFailed);
+    assert_eq!(first.reply["payload"]["toolCalls"], 3, "{}", first.reply);
+    let id = first.accepted["conversationId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _retry = turn(&app, with_conversation(ask("Mai đi chơi"), &id)).await;
+    assert_eq!(tool_turns_from(&model, 5), suggest_turn_calls() - 3);
+}
+
+/// Section 2 `turn-in-progress`, with status and title from the contract's table.
+fn assert_turn_in_progress(res: &Res) {
+    let row = contract_table()
+        .iter()
+        .find(|r| r.slug == "turn-in-progress")
+        .expect("`turn-in-progress` in the contract's problem table");
+    assert_eq!(res.status.as_u16(), row.status, "{}", res.json);
+    assert_eq!(res.headers["content-type"], "application/problem+json");
+    assert_eq!(res.json["type"], format!("{TYPE_BASE}turn-in-progress"));
+    assert_eq!(res.json["title"], row.title.as_str());
+    assert_eq!(res.json["status"], row.status);
+    assert!(!res.json["detail"].as_str().expect("detail").is_empty());
+}
+
+#[tokio::test]
+async fn s2_6a_409_while_a_turn_of_the_conversation_is_running() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted::with_fallback(
+        vec![Step::Gated(
+            gate.clone(),
+            say(json!({ "kind": "question", "text": "Mấy người?" })),
+        )],
+        Some(say(json!({ "kind": "question", "text": "Ngày nào?" }))),
+    );
+    let app = app_history(&model, &history(Mode::Working));
+    let res = post(&app, "/agent/suggest", ask("Mai đi chơi")).await;
+    let (id, message_id) = accepted(&res);
+
+    // The turn is running: another suggest or a schedule into the same conversation is 409,
+    // and nothing is saved.
+    let again = post(
+        &app,
+        "/agent/suggest",
+        with_conversation(ask("4 người"), &id),
+    )
+    .await;
+    assert_turn_in_progress(&again);
+    let conversation = parse_uuid(&id);
+    let schedule = post(&app, "/agent/schedule", body_into(conversation, &["p001"])).await;
+    assert_turn_in_progress(&schedule);
+    assert_eq!(messages_of(&app, LINH, &id).await.len(), 1);
+    assert_eq!(model.calls(), 1, "only the running turn asked the model");
+
+    // Someone else's post with that id is still the 404 of a conversation that is not theirs.
+    let req = Request::post("/agent/suggest")
+        .header(
+            "authorization",
+            format!("Bearer {}", token(Uuid::from_u128(7))),
+        )
+        .header("content-type", "application/json")
+        .body(Body::from(
+            with_conversation(ask("Xin chào"), &id).to_string(),
+        ))
+        .unwrap();
+    let other = send_raw(&app, req).await;
+    assert_problem(&other, ProblemType::ConversationNotFound);
+
+    // Once the reply is saved the conversation takes a turn again.
+    gate.notify_one();
+    let _reply = reply_after(&app, LINH, &id, message_id).await;
+    let next = turn(&app, with_conversation(ask("4 người"), &id)).await;
+    assert_eq!(next.reply["kind"], "question", "{}", next.reply);
+}
+
+#[tokio::test]
+async fn s2_6a_a_turn_that_stops_before_the_202_holds_nothing() {
+    // A post refused at a later step (an unknown trip) leaves the conversation free.
+    let model = always_asks();
+    let app = app_history(&model, &history(Mode::Working));
+    let id = start_conversation(&app, LINH, "Mai đi chơi").await;
+    let refused = post(
+        &app,
+        "/agent/suggest",
+        with_trip(with_conversation(ask("4 người"), &id), Uuid::from_u128(9)),
+    )
+    .await;
+    assert_problem(&refused, ProblemType::TripNotFound);
+    let next = turn(&app, with_conversation(ask("4 người"), &id)).await;
+    assert_eq!(next.reply["kind"], "question", "{}", next.reply);
+}
+
+fn parse_uuid(id: &str) -> Uuid {
+    Uuid::parse_str(id).expect("a uuid")
 }
 
 // ---------- 4.4 the suggest share keeps 5 calls and 40 s for the schedule ----------
