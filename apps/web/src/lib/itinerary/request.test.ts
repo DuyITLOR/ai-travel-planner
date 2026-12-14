@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ItineraryInput,
+  agentTripId,
   groupFields,
   parseVnd,
   perPersonVnd,
@@ -77,6 +78,16 @@ describe('requestMessage', () => {
     expect(text).not.toContain('\n');
     expect(text.length).toBeLessThanOrEqual(2000);
     expect(text).toContain('Sở thích: Cà phê, Lịch sử.');
+  });
+});
+
+describe('agentTripId', () => {
+  it('sends the chosen group only when the form says "Cả nhóm"', () => {
+    const trip = '7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d';
+    expect(agentTripId('group', trip)).toBe(trip);
+    expect(agentTripId('solo', trip)).toBeNull();
+    expect(agentTripId('group', null)).toBeNull();
+    expect(agentTripId('group', '')).toBeNull();
   });
 });
 

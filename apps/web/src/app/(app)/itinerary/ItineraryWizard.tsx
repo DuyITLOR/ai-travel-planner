@@ -24,6 +24,7 @@ import {
   INTERESTS_MAX,
   addDays,
   evenShare,
+  agentTripId,
   groupFields,
   perPersonVnd,
   requestMessage,
@@ -254,8 +255,10 @@ export function ItineraryWizard({
         avoid: before.flatMap((d) => d.plan.stops.map((s) => s.name)),
       },
     });
+    // "Cả nhóm" với một nhóm đã chọn: server lấy số người, tổng và các cap từ nhóm.
+    const group = agentTripId(v.who, tripId);
     try {
-      const accepted = await suggest([{ role: 'user', text }], signal);
+      const accepted = await suggest([{ role: 'user', text }], signal, { tripId: group });
       const reply = await awaitReply(accepted.conversationId, accepted.messageId, signal);
       if (signal.aborted) return;
       if (reply.kind === 'candidates') {
@@ -263,8 +266,9 @@ export function ItineraryWizard({
           conversationId: accepted.conversationId,
           text: reply.text,
           ...reply.payload,
-          // Tổng của nhóm và mức trần là số người dùng nhập ở form: gắn vào yêu cầu để server
-          // kiểm tra ở bước xếp lịch và lúc lưu, không nhờ model chép lại.
+          // Tổng của nhóm và mức trần là số người dùng nhập ở form (phần của ngày này khi chuyến
+          // nhiều ngày): gắn vào yêu cầu để server kiểm tra ở bước xếp lịch và lúc lưu, không nhờ
+          // model chép lại. Có nhóm thì server chỉ dùng chúng khi chúng thấp hơn mức của nhóm.
           // Ngày và mức chi của ngày này cũng lấy từ form: Agent lập từng ngày của chuyến.
           request: {
             ...reply.payload.request,

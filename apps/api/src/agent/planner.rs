@@ -4,7 +4,8 @@
 //! trip information is missing) or the trip request plus a few searches. The server checks the
 //! plan like any other model output and runs the searches itself, checking each one in code:
 //! too few places widens the search once, places whose ticket is over the budget per person
-//! are dropped. The results reach the loop as if the model had called `search_places`.
+//! are dropped. The results reach the loop as if the model had called `search_places`, and
+//! each search run counts toward the turn's 12 tool calls (contract section 4.4).
 //!
 //! `Progress` is the server's record of those searches and of the ones the model adds in the
 //! loop. Before each model call the loop writes it as one short note, so the model reads what
@@ -34,7 +35,7 @@ use super::{
     tools::{CATEGORIES, INTERESTS, SEARCH_RESULTS_MAX, run_suggest_tool},
 };
 
-/// Searches one plan may ask for (section 4.4); they do not count against the model's 12.
+/// Searches one plan may ask for (section 4.4); each run counts toward the turn's 12 tool calls.
 pub const PLAN_SEARCHES_MAX: usize = 4;
 /// Places each planned search returns: 4 searches of 8 keep the loop's context small.
 pub const PLAN_RESULTS_PER_SEARCH: usize = 8;

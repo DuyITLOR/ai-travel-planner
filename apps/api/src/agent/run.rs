@@ -28,8 +28,12 @@ use super::{
     },
     validator::Checked,
 };
+use crate::{
+    itineraries::model::{TripLimits, tighten_to_trip},
+    trips::model::Trip,
+};
 
-/// Section 4.4: tool calls per request.
+/// Section 4.4: tool calls per request, whoever starts them: the planner's own searches count.
 pub const MAX_TOOL_CALLS: usize = 12;
 /// Section 4.4: time per request.
 pub const DEADLINE: Duration = Duration::from_secs(90);
@@ -70,7 +74,7 @@ struct Stats {
     cached_calls: usize,
     /// What the planning step of `/agent/suggest` did; empty when it did not run.
     plan: &'static str,
-    /// Searches the server ran for the plan, a widened one twice; not in `tool_calls`.
+    /// Searches the server ran for the plan, a widened one twice; already in `tool_calls`.
     plan_searches: usize,
     /// Format reminders the planning step needed (section 4.4: at most one).
     plan_reprompts: usize,
@@ -244,6 +248,17 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
         weekday = weekday_vi(today),
         max_tools = MAX_TOOL_CALLS,
     )
+}
+
+/// Section 3 "Lượt có nhóm": what the server tells the model about the group, so it neither asks
+/// for the group's size nor guesses its amounts: the group's own limits, which the request may
+/// only lower (`tighten_to_trip`).
+fn group_note(trip: &Trip) -> Message {
+    Message::System(format!(
+        "Lượt này lập lịch cho một nhóm. Server đã biết và tự điền ba trường sau của request, \
+không hỏi lại số người và không tự đổi chúng: {}. Mức chi mỗi người vẫn rút ra từ hội thoại.",
+        json!(TripLimits::of(trip))
+    ))
 }
 
 /// The model's final answer to `/agent/suggest`, before the server checks it.
@@ -483,13 +498,17 @@ const PLAN_SHARE: u32 = 3;
 /// else falls back to the loop.
 async fn plan_step(
     model: &dyn ChatModel,
-    store: &dyn PlaceStore,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
     stats: &mut Stats,
 ) -> Result<PlanStep, AgentError> {
+    let SuggestSources { store, trip, .. } = sources;
     let mut messages = plan_messages(plan_prompt(today, weekday_vi(today)), lines);
+    if let Some(trip) = trip {
+        messages.insert(1, group_note(trip));
+    }
     let now = Instant::now();
     let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
     let mut reprompts = 0;
@@ -549,12 +568,19 @@ async fn plan_step(
                 questions: build_questions(&missing, extra, today),
             })
         }
-        Plan::Search { request, searches } => {
+        Plan::Search {
+            mut request,
+            searches,
+        } => {
+            if let Some(trip) = trip {
+                tighten_to_trip(&mut request, trip);
+            }
             let mut progress = Progress::new(&request);
             let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
                 .await
                 .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
-            // Section 4.4: the server's searches are not among the model's 12 tool calls.
+            // Section 4.4: every tool call of the turn counts toward the 12, the server's
+            // searches too, so the model's loop gets what is left of them.
             stats.plan_searches = progress
                 .steps
                 .iter()
@@ -563,6 +589,7 @@ async fn plan_step(
                     _ => 1,
                 })
                 .sum::<usize>();
+            stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
             PlanStep::Seed(seed_messages(&request, &ran), progress)
         }
@@ -582,17 +609,15 @@ pub struct SuggestOutcome {
 /// `POST /agent/suggest` after its checks (section 4.1).
 pub async fn suggest(
     model: &dyn ChatModel,
-    store: &dyn PlaceStore,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     limit: Duration,
     planner: bool,
-    briefing: &Briefing,
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
     let deadline = started + limit;
-    let sources = Sources { store, briefing };
     let result = suggest_inner(model, sources, lines, today, deadline, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
@@ -608,25 +633,32 @@ pub async fn suggest(
     })
 }
 
-/// Where the tools of `/agent/suggest` read from.
+/// Where the tools of `/agent/suggest` read from, and the group the turn plans for.
 #[derive(Clone, Copy)]
-struct Sources<'a> {
-    store: &'a dyn PlaceStore,
-    briefing: &'a Briefing,
+pub struct SuggestSources<'a> {
+    pub store: &'a dyn PlaceStore,
+    pub briefing: &'a Briefing,
+    /// The group of the turn, read at step 6d: its size, total and caps replace the request's.
+    pub trip: Option<&'a Trip>,
 }
 
 async fn suggest_inner(
     model: &dyn ChatModel,
-    sources: Sources<'_>,
+    sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
     deadline: Instant,
     planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
-    let Sources { store, briefing } = sources;
+    let SuggestSources {
+        store,
+        briefing,
+        trip,
+    } = sources;
     let tools = suggest_specs();
     let mut messages = vec![Message::System(suggest_prompt(today))];
+    messages.extend(trip.map(group_note));
     // Earlier answers are conversation, never tool results or data.
     messages.extend(lines.iter().map(|l| match l.role {
         Speaker::User => Message::User(l.text.clone()),
@@ -637,7 +669,7 @@ async fn suggest_inner(
     }));
     let mut progress = None;
     if planner {
-        match plan_step(model, store, lines, today, deadline, stats).await? {
+        match plan_step(model, sources, lines, today, deadline, stats).await? {
             PlanStep::Reply(reply) => return Ok(reply),
             PlanStep::Seed(seed, p) => {
                 messages.extend(seed);
@@ -770,7 +802,12 @@ async fn suggest_inner(
                 picks,
             }) => {
                 let request = match parse_trip_request(Some(&request), "") {
-                    Ok(r) => r,
+                    Ok(mut r) => {
+                        if let Some(trip) = trip {
+                            tighten_to_trip(&mut r, trip);
+                        }
+                        r
+                    }
                     Err(errors) => {
                         return Ok(SuggestReply::Question {
                             text: missing_info_question(&errors),
@@ -1172,4 +1209,112 @@ async fn schedule_inner(
         warnings,
         rule_warnings: best.warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::VecDeque, sync::Mutex};
+
+    use super::*;
+    use crate::agent::{
+        llm::ModelFuture,
+        model::{MenuItem, Place},
+        store::InMemoryPlaceStore,
+    };
+
+    /// Plays its replies in order; no network, no model.
+    struct Scripted(Mutex<VecDeque<Reply>>);
+
+    impl ChatModel for Scripted {
+        fn complete<'a>(
+            &'a self,
+            _messages: &'a [Message],
+            _tools: &'a [Value],
+            _choice: ToolChoice,
+            _timeout: Duration,
+        ) -> ModelFuture<'a> {
+            let reply = self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted reply");
+            Box::pin(std::future::ready(Ok(reply)))
+        }
+    }
+
+    fn says(v: Value) -> Reply {
+        Reply {
+            content: Some(v.to_string()),
+            tool_calls: Vec::new(),
+            usage: None,
+        }
+    }
+
+    fn data<T: serde::de::DeserializeOwned>(name: &str) -> T {
+        let path = format!("{}/../../data/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// Section 4.4: the tool-call count the run logs includes the planner's own searches.
+    #[tokio::test]
+    async fn the_logged_tool_calls_include_the_planners_searches() {
+        let store = InMemoryPlaceStore {
+            places: data::<Vec<Place>>("places.json"),
+            menu: data::<Vec<MenuItem>>("menu_items.json"),
+            travel: Vec::new(),
+            unavailable: false,
+        };
+        let request = json!({
+            "day": "2026-12-05", "start": "09:00", "end": "21:00",
+            "people": 4, "budgetPerPersonVnd": 500000
+        });
+        let model = Scripted(Mutex::new(VecDeque::from([
+            says(json!({
+                "kind": "plan", "request": request,
+                "searches": [{ "category": "museum" }, { "category": "cafe" }]
+            })),
+            Reply {
+                content: None,
+                tool_calls: vec![ToolCall {
+                    id: "menu".into(),
+                    name: "get_menu".into(),
+                    arguments: json!({ "placeId": "p001" }).to_string(),
+                }],
+                usage: None,
+            },
+            says(json!({ "kind": "question", "text": "Bạn muốn đi quận nào?" })),
+        ])));
+        let lines = [ChatLine {
+            role: Speaker::User,
+            text: "Mai đi 4 người, thích bảo tàng với cà phê".into(),
+        }];
+        let today = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        let mut stats = Stats::default();
+        let sources = SuggestSources {
+            store: &store,
+            briefing: &Briefing::default(),
+            trip: None,
+        };
+        let reply = suggest_inner(
+            &model,
+            sources,
+            &lines,
+            today,
+            Instant::now() + DEADLINE,
+            true,
+            &mut stats,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(reply, SuggestReply::Question { .. }), "{reply:?}");
+        assert_eq!(stats.plan, "searched");
+        assert!(stats.plan_searches >= 2, "{stats:?}");
+        assert_eq!(
+            stats.tool_calls,
+            stats.plan_searches + 1,
+            "the server's searches and the model's one call: {stats:?}"
+        );
+    }
 }

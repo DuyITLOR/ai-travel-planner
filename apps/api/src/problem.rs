@@ -94,7 +94,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/agent.md`.
-    pub const AGENT: [ProblemType; 11] = [
+    pub const AGENT: [ProblemType; 12] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -106,6 +106,7 @@ impl ProblemType {
         Self::AgentUnavailable,
         Self::DatabaseUnavailable,
         Self::ConversationNotFound,
+        Self::TripNotFound,
     ];
 
     /// The problems of `docs/contract/travel-profile.md`.

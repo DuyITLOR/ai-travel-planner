@@ -32,6 +32,10 @@ use atp_api::{
     config::{Config, LlmGatewayConfig},
     db::Db,
     problem::{ProblemType, TYPE_BASE},
+    trips::{
+        model::NewTrip,
+        store::{InMemoryTripStore, TripStore},
+    },
 };
 use axum::{
     Router,
@@ -133,17 +137,19 @@ fn offer(ids: &[&str]) -> NewMessage {
 /// A history store in `mode` that already holds LINH's `CONVERSATION`, where the agent offered
 /// every fixture place (step 6c), and the three conversations above.
 fn seeded_history(mode: Mode) -> Arc<InMemoryConversationStore> {
-    Arc::new(
-        InMemoryConversationStore::new(mode)
-            .with_conversation(LINH, CONVERSATION, "Mai đi bảo tàng")
-            .with_message(LINH, CONVERSATION, offer(&FIXTURE_IDS))
-            .with_conversation(LINH, NARROW, "Hai điểm")
-            .with_message(LINH, NARROW, offer(&["p001", "p091"]))
-            .with_conversation(LINH, NO_OFFER, "Chưa có đề xuất")
-            .with_conversation(LINH, TWO_OFFERS, "Hai lần đề xuất")
-            .with_message(LINH, TWO_OFFERS, offer(&["p001", "p126"]))
-            .with_message(LINH, TWO_OFFERS, offer(&["p001", "p091"])),
-    )
+    Arc::new(seeded_store(mode))
+}
+
+fn seeded_store(mode: Mode) -> InMemoryConversationStore {
+    InMemoryConversationStore::new(mode)
+        .with_conversation(LINH, CONVERSATION, "Mai đi bảo tàng")
+        .with_message(LINH, CONVERSATION, offer(&FIXTURE_IDS))
+        .with_conversation(LINH, NARROW, "Hai điểm")
+        .with_message(LINH, NARROW, offer(&["p001", "p091"]))
+        .with_conversation(LINH, NO_OFFER, "Chưa có đề xuất")
+        .with_conversation(LINH, TWO_OFFERS, "Hai lần đề xuất")
+        .with_message(LINH, TWO_OFFERS, offer(&["p001", "p126"]))
+        .with_message(LINH, TWO_OFFERS, offer(&["p001", "p091"]))
 }
 
 /// Places from the data set, a working in-memory history holding `CONVERSATION`, no model.
@@ -1841,7 +1847,9 @@ async fn s4_4_planner_searches_run_on_the_server_then_the_loop_reads_them_and_th
     );
     let note = note(&model, 1);
     assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
-    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
+    // The server's one search is one of the turn's tool calls.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -1868,7 +1876,9 @@ async fn s4_4_planner_widens_a_search_that_finds_too_few_places() {
         note.contains("- museum: chỉ 1 điểm, đã tìm rộng hơn (bỏ quận, sở thích): 2 điểm ✓"),
         "{note}"
     );
-    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
+    // The search and its widened rerun are two of the turn's tool calls.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -1940,8 +1950,9 @@ async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_searc
         note.contains("- [Agent tìm thêm] street_food: 2 điểm ✓"),
         "{note}"
     );
-    // The planned search does not count; the repeated call and the new one do.
-    assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
+    // The planned search counts, and so do the repeated call and the new one.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -2260,7 +2271,7 @@ async fn s4_4_planner_limits_come_from_the_contract() {
 }
 
 #[tokio::test]
-async fn s4_4_planner_searches_do_not_count_against_the_models_12() {
+async fn s4_4_planner_searches_count_toward_the_12() {
     // The museum search is widened, so the server runs three searches in all.
     let model = Scripted::new(vec![
         planned(
@@ -2273,8 +2284,76 @@ async fn s4_4_planner_searches_do_not_count_against_the_models_12() {
     assert_ne!(t.reply["kind"], "error", "{}", t.reply);
     assert_eq!(seeded(&model, 1).len(), 2);
     let note = note(&model, 1);
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit());
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
     assert!(note.contains(&left), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_planner_searches_and_the_models_calls_stop_at_12_together() {
+    // Three server searches (the museum one widened), then the model's calls: the turn stops
+    // at 12 tool calls in all, and the model answers in a last turn without tools.
+    let max = tool_call_limit();
+    let server = 3;
+    let mut steps = vec![planned(
+        trip("2026-12-05"),
+        json!([{ "category": "museum", "district": "Quận 1" }, { "category": "cafe" }]),
+    )];
+    // One call a turn until one is left, then a turn of two: the second is past the limit.
+    let single = max - server - 1;
+    steps.extend((0..single).map(|_| calls("get_menu", json!({ "placeId": "p001" }))));
+    steps.push(Step::Answer(Reply {
+        content: None,
+        tool_calls: vec![
+            ToolCall {
+                id: "last".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p126" }).to_string(),
+            },
+            ToolCall {
+                id: "past".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p130" }).to_string(),
+            },
+        ],
+        usage: None,
+    }));
+    steps.push(candidates(&["p001", "p126"]));
+    let model = Scripted::new(steps);
+    let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+
+    // The plan call, `single` turns of one call, the turn of two, then the last turn.
+    let last = 1 + single + 1;
+    assert_eq!(model.calls(), last + 1);
+    assert_eq!(model.choice(last - 1), ToolChoice::Auto);
+    assert_eq!(
+        model.choice(last),
+        ToolChoice::None,
+        "no tool after 12 calls"
+    );
+    let sent = model.request(last);
+    let ran = tool_results(&sent, "last");
+    assert_eq!(ran.len(), 1);
+    assert!(!ran[0].contains("error"), "the 12th call runs: {}", ran[0]);
+    let past = tool_results(&sent, "past");
+    assert_eq!(past.len(), 1);
+    assert!(
+        past[0].contains(&format!("đã hết {max} lượt gọi tool")),
+        "the 13th call is answered, not run: {}",
+        past[0]
+    );
+    let limit_said = format!("Đã hết {max} lượt");
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, Message::User(t) if t.contains(&limit_said))),
+        "the model is told the limit is reached"
+    );
+    // The calls left told to the model count the server's searches.
+    let first = note(&model, 1);
+    let left = format!("Còn {} lượt gọi tool", max - server);
+    assert!(first.contains(&left), "{first}");
+    let before_last = note(&model, last - 1);
+    assert!(before_last.contains("Còn 1 lượt gọi tool"), "{before_last}");
 }
 
 #[tokio::test]
@@ -2293,8 +2372,8 @@ async fn s4_4_a_repeated_search_without_day_hits_the_cache() {
     let hit: Value = serde_json::from_str(results[0]).unwrap();
     assert_eq!(hit["fromCache"], true, "{hit}");
     assert_eq!(hit["count"], 2);
-    // The repeated call is not run again, but it is one of the model's calls.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    // The repeated call is not run again, but it counts, like the server's planned search.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
     let note = note(&model, 2);
     assert!(note.contains(&left), "{note}");
     assert!(!note.contains("[Agent tìm thêm]"), "{note}");
@@ -2348,7 +2427,8 @@ async fn s4_4_repeated_calls_still_end_the_loop() {
     );
     let sent = model.request(model.calls() - 1);
     let results = tool_results(&sent, "call-search_places");
-    assert_eq!(results.len(), tool_call_limit());
+    // The server's planned search is one of the 12: the model gets the rest.
+    assert_eq!(results.len(), tool_call_limit() - 1);
     assert!(results.iter().all(|r| r.contains("fromCache")));
 }
 
@@ -4189,6 +4269,378 @@ async fn s4_1_additions_without_a_search_go_by_shared_interests() {
         t.reply["payload"]["warnings"],
         json!([short_list_warning(6, "2026-12-05")])
     );
+}
+
+// ---------- section 3 "Lượt có nhóm", steps 6c and 6d ----------
+
+/// Joins LINH's group and sets the lowest cap.
+const MINH: Uuid = Uuid::from_u128(0x0b7e_1d2c_1111_4222_8333_9444_5555_6666);
+/// Owns a group LINH is not in.
+const KHOA: Uuid = Uuid::from_u128(0x0c7e_1d2c_1111_4222_8333_9444_5555_7777);
+/// LINH's conversation whose latest offer was made for the group.
+const GROUP_OFFER: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e20);
+
+struct Group {
+    trips: Arc<InMemoryTripStore>,
+    /// LINH (owner) and MINH, 300.000đ for the group, MINH's cap 100.000đ.
+    id: Uuid,
+    /// KHOA's group, without LINH.
+    other: Uuid,
+}
+
+async fn group() -> Group {
+    let trips = Arc::new(InMemoryTripStore::default());
+    for (user, name) in [(LINH, "Linh"), (MINH, "Minh"), (KHOA, "Khoa")] {
+        trips.insert_account(user, name);
+    }
+    let new = |budget_vnd| NewTrip {
+        name: "Cuối tuần".into(),
+        budget_vnd,
+    };
+    let created = trips.create(LINH, new(300_000)).await.unwrap();
+    let invite = created.invite.expect("a new trip has an invite").token;
+    trips.join(MINH, invite).await.unwrap();
+    trips
+        .set_cap(MINH, created.id, MINH, Some(100_000))
+        .await
+        .unwrap();
+    let other = trips.create(KHOA, new(9_000_000)).await.unwrap().id;
+    Group {
+        trips,
+        id: created.id,
+        other,
+    }
+}
+
+/// The agent's offer of p001, p091 and p126, made for `trip` (4.7 `payload.tripId`).
+fn group_offer(trip: Uuid) -> NewMessage {
+    let mut message = offer(&["p001", "p091", "p126"]);
+    if let Some(payload) = message.payload.as_mut() {
+        payload["tripId"] = json!(trip.to_string());
+    }
+    message
+}
+
+/// `base_state` with the group's trips and, besides the seeded conversations, `GROUP_OFFER`.
+fn app_group(model: &Arc<Scripted>, g: &Group) -> Router {
+    let history = Arc::new(
+        seeded_store(Mode::Working)
+            .with_conversation(LINH, GROUP_OFFER, "Cả nhóm")
+            .with_message(LINH, GROUP_OFFER, group_offer(g.id)),
+    );
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_trips(g.trips.clone())
+            .with_conversations(history),
+    )
+}
+
+/// A request that claims more than the group allows: 4 people, 10 million, a 900.000 cap.
+fn generous() -> Value {
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(10_000_000);
+    request["memberCapsVnd"] = json!([900_000]);
+    request
+}
+
+fn with_trip(mut body: Value, trip: impl ToString) -> Value {
+    body["tripId"] = json!(trip.to_string());
+    body
+}
+
+/// The brief of the chosen places that opens a schedule turn (section 4.2).
+fn schedule_brief_of(model: &Scripted) -> String {
+    model
+        .request(0)
+        .iter()
+        .find_map(|m| match m {
+            Message::User(t) if t.starts_with("Yêu cầu:") => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the brief of the request and the chosen places")
+}
+
+fn rules_of(plan: &Value) -> Vec<String> {
+    plan["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["rule"].as_str().map(str::to_string))
+        .collect()
+}
+
+async fn conversation_count(app: &Router) -> usize {
+    let res = get_as(app, LINH, "/agent/conversations").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    res.json["conversations"].as_array().unwrap().len()
+}
+
+#[tokio::test]
+async fn s3_a_group_schedule_takes_people_total_and_caps_from_the_trip_not_the_body() {
+    let g = group().await;
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let app = app_group(&model, &g);
+    let body = with_trip(schedule_body(&generous(), &["p001", "p091", "p126"]), g.id);
+    let plan = scheduled(&app, body).await;
+    // The example costs 166.000 each: over MINH's 100.000 cap, and 332.000 for the two of them
+    // is over the group's 300.000. The body's 4 people, 10 million and 900.000 count for nothing.
+    assert_eq!(plan["cost"]["people"], 2, "{plan}");
+    assert_eq!(plan["cost"]["totalVnd"], 332_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 100_000, "{plan}");
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 300_000, "{plan}");
+    assert_eq!(rules_of(&plan), ["over-budget", "over-group-budget"]);
+    assert_eq!(plan["complete"], false);
+    // And the agent was briefed with the group's numbers, never the body's.
+    let brief = schedule_brief_of(&model);
+    assert!(brief.contains("\"people\":2"), "{brief}");
+    assert!(brief.contains("\"groupBudgetVnd\":300000"), "{brief}");
+    assert!(brief.contains("\"memberCapsVnd\":[100000]"), "{brief}");
+    assert!(!brief.contains("10000000"), "{brief}");
+    assert!(!brief.contains("900000"), "{brief}");
+}
+
+#[tokio::test]
+async fn s4_1_a_group_turn_offers_with_the_trips_values_and_schedule_keeps_them() {
+    let g = group().await;
+    let picks: Vec<Value> = ["p001", "p091", "p126"]
+        .iter()
+        .map(|id| json!({ "placeId": id, "score": 8, "reason": "Hợp với chuyến đi." }))
+        .collect();
+    // The model copies the user's claims into its request; the server does not keep them.
+    let model = Scripted::with_fallback(
+        vec![says(json!({
+            "kind": "candidates", "text": "Mình chọn vài điểm.",
+            "request": generous(), "candidates": picks
+        }))],
+        Some(say(example_answer())),
+    );
+    let app = app_group(&model, &g);
+    let t = turn(
+        &app,
+        with_trip(ask("Mai 5/12 đi 4 người, 9h tới 21h, mỗi người 500k"), g.id),
+    )
+    .await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["tripId"], g.id.to_string(), "{payload}");
+    assert_eq!(payload["request"]["people"], 2, "{payload}");
+    assert_eq!(payload["request"]["groupBudgetVnd"], 300_000, "{payload}");
+    assert_eq!(
+        payload["request"]["memberCapsVnd"],
+        json!([100_000]),
+        "{payload}"
+    );
+    // `budgetPerPersonVnd` stays this plan's own ceiling.
+    assert_eq!(
+        payload["request"]["budgetPerPersonVnd"], 500_000,
+        "{payload}"
+    );
+    // The model was told the group's numbers by the server.
+    let told = model.request(0).iter().any(|m| {
+        matches!(m, Message::System(text)
+            if text.contains("\"people\":2") && text.contains("\"groupBudgetVnd\":300000"))
+    });
+    assert!(told, "{:?}", model.request(0));
+
+    // 4.2 in that conversation, without `tripId` and with the generous request: the trip's.
+    let conversation = t.accepted["conversationId"].as_str().unwrap();
+    let body = json!({
+        "request": generous(), "placeIds": ["p001", "p091", "p126"],
+        "conversationId": conversation
+    });
+    let res = post(&app, "/agent/schedule", body).await;
+    let (id, message_id) = accepted(&res);
+    let reply = reply_after(&app, LINH, &id, message_id).await;
+    let cost = &reply["payload"]["cost"];
+    assert_eq!(cost["people"], 2, "{reply}");
+    assert_eq!(cost["budgetPerPersonVnd"], 100_000, "{reply}");
+    assert_eq!(cost["groupBudgetVnd"], 300_000, "{reply}");
+}
+
+#[tokio::test]
+async fn s4_2_the_offers_trip_binds_a_schedule_without_trip_id() {
+    let g = group().await;
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let app = app_group(&model, &g);
+    let body = json!({
+        "request": generous(), "placeIds": ["p001", "p091", "p126"],
+        "conversationId": GROUP_OFFER.to_string()
+    });
+    let plan = scheduled(&app, body).await;
+    assert_eq!(plan["cost"]["people"], 2, "{plan}");
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 300_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 100_000, "{plan}");
+}
+
+#[tokio::test]
+async fn s2_6d_404_for_a_trip_the_caller_is_not_in_before_the_model_and_nothing_saved() {
+    let g = group().await;
+    let model = Scripted::new(vec![]);
+    let app = app_group(&model, &g);
+    let before = conversation_count(&app).await;
+    for trip in [g.other.to_string(), UNKNOWN_ID.to_string()] {
+        let res = post(&app, "/agent/suggest", with_trip(ask("Mai đi"), &trip)).await;
+        assert_problem(&res, ProblemType::TripNotFound);
+        let body = with_trip(plan_body("2026-12-05", &["p001", "p091"]), &trip);
+        let res = post(&app, "/agent/schedule", body).await;
+        assert_problem(&res, ProblemType::TripNotFound);
+    }
+    assert_eq!(model.calls(), 0);
+    assert_eq!(conversation_count(&app).await, before);
+    assert!(
+        messages_after_offer(&app, LINH, &CONVERSATION.to_string())
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn s2_6d_a_member_who_left_cannot_schedule_the_groups_offer() {
+    let g = group().await;
+    g.trips.remove_member(g.id, LINH);
+    let model = Scripted::new(vec![]);
+    let app = app_group(&model, &g);
+    let body = json!({
+        "request": trip("2026-12-05"), "placeIds": ["p001", "p091"],
+        "conversationId": GROUP_OFFER.to_string()
+    });
+    let res = post(&app, "/agent/schedule", body).await;
+    assert_problem(&res, ProblemType::TripNotFound);
+    assert_eq!(model.calls(), 0);
+    assert!(
+        messages_after_offer(&app, LINH, &GROUP_OFFER.to_string())
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn s2_6c_400_for_a_trip_other_than_the_offers() {
+    let g = group().await;
+    let model = Scripted::new(vec![]);
+    let app = app_group(&model, &g);
+    let body = json!({
+        "request": trip("2026-12-05"), "placeIds": ["p001", "p091"],
+        "conversationId": GROUP_OFFER.to_string(), "tripId": g.other.to_string()
+    });
+    let res = post(&app, "/agent/schedule", body).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/tripId"]);
+    // The offer's own trip is accepted.
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let app = app_group(&model, &g);
+    let body = json!({
+        "request": trip("2026-12-05"), "placeIds": ["p001", "p091", "p126"],
+        "conversationId": GROUP_OFFER.to_string(), "tripId": g.id.to_string()
+    });
+    let plan = scheduled(&app, body).await;
+    assert_eq!(plan["cost"]["people"], 2, "{plan}");
+}
+
+#[tokio::test]
+async fn s2_5_400_for_a_malformed_trip_id() {
+    let g = group().await;
+    let model = Scripted::new(vec![]);
+    let app = app_group(&model, &g);
+    for bad in [json!("abc"), json!(7), json!(g.id.simple().to_string())] {
+        let mut body = ask("Mai đi");
+        body["tripId"] = bad.clone();
+        let res = post(&app, "/agent/suggest", body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), ["/tripId"], "{bad}");
+        let mut body = plan_body("2026-12-05", &["p001"]);
+        body["tripId"] = bad.clone();
+        let res = post(&app, "/agent/schedule", body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), ["/tripId"], "{bad}");
+    }
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s2_6d_503_when_the_trips_cannot_be_read() {
+    // `base_state` keeps the default trip store, Postgres without a database.
+    let model = Scripted::new(vec![]);
+    let app = app_with(&model);
+    let res = post(&app, "/agent/suggest", with_trip(ask("Mai đi"), UNKNOWN_ID)).await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+    let body = with_trip(plan_body("2026-12-05", &["p001"]), UNKNOWN_ID);
+    let res = post(&app, "/agent/schedule", body).await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+    assert_eq!(model.calls(), 0);
+}
+
+/// A schedule turn for the group with `request`: the plan and the brief the agent read.
+async fn group_schedule(g: &Group, request: Value) -> (Value, String) {
+    let model = Scripted::with_fallback(vec![], Some(say(example_answer())));
+    let app = app_group(&model, g);
+    let body = with_trip(schedule_body(&request, &["p001", "p091", "p126"]), g.id);
+    let plan = scheduled(&app, body).await;
+    (plan, schedule_brief_of(&model))
+}
+
+#[tokio::test]
+async fn s3_a_day_share_below_the_trips_limits_is_kept() {
+    // A day of a longer trip: 200.000 of the group's 300.000, and 80.000 of MINH's 100.000 cap.
+    let g = group().await;
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(200_000);
+    request["memberCapsVnd"] = json!([80_000]);
+    let (plan, brief) = group_schedule(&g, request).await;
+    // `people` is still the trip's; the smaller amounts are the body's, a cap for each member.
+    assert_eq!(plan["cost"]["people"], 2, "{plan}");
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 200_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 80_000, "{plan}");
+    assert_eq!(rules_of(&plan), ["over-budget", "over-group-budget"]);
+    assert_eq!(plan["violations"][0]["limitVnd"], 80_000, "{plan}");
+    assert_eq!(plan["violations"][1]["limitVnd"], 200_000, "{plan}");
+    assert!(brief.contains("\"groupBudgetVnd\":200000"), "{brief}");
+    assert!(brief.contains("\"memberCapsVnd\":[80000,80000]"), "{brief}");
+}
+
+#[tokio::test]
+async fn s3_the_body_tightens_one_limit_and_cannot_loosen_the_other() {
+    let g = group().await;
+    // A total above the trip's is cut to the trip's; a cap below every cap of the trip holds.
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(10_000_000);
+    request["memberCapsVnd"] = json!([50_000]);
+    let (plan, _) = group_schedule(&g, request).await;
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 300_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 50_000, "{plan}");
+    // A smaller total holds; caps above the trip's lowest are dropped, not echoed to the agent.
+    let mut request = trip("2026-12-05");
+    request["groupBudgetVnd"] = json!(250_000);
+    request["memberCapsVnd"] = json!([400_000, 150_000]);
+    let (plan, brief) = group_schedule(&g, request).await;
+    assert_eq!(plan["cost"]["groupBudgetVnd"], 250_000, "{plan}");
+    assert_eq!(plan["cost"]["budgetPerPersonVnd"], 100_000, "{plan}");
+    assert!(brief.contains("\"memberCapsVnd\":[100000]"), "{brief}");
+    assert!(!brief.contains("150000"), "{brief}");
+    assert!(!brief.contains("400000"), "{brief}");
+}
+
+#[tokio::test]
+async fn s3_without_a_trip_nothing_changes() {
+    let g = group().await;
+    let picks = vec![json!({ "placeId": "p001", "score": 8, "reason": "Hợp với chuyến đi." })];
+    let model = Scripted::new(vec![says(json!({
+        "kind": "candidates", "text": "Mình chọn vài điểm.",
+        "request": generous(), "candidates": picks
+    }))]);
+    let app = app_group(&model, &g);
+    let t = turn(&app, ask("Mai 5/12 đi 4 người, 9h tới 21h, mỗi người 500k")).await;
+    let payload = &t.reply["payload"];
+    assert!(payload.get("tripId").is_none(), "{payload}");
+    assert_eq!(payload["request"], generous(), "{payload}");
+    // No group note reaches the model.
+    let noted = model
+        .request(0)
+        .iter()
+        .any(|m| matches!(m, Message::System(text) if text.contains("groupBudgetVnd\":")));
+    assert!(!noted);
 }
 
 // ---------- section 4.9: what leaves the server for the model ----------
