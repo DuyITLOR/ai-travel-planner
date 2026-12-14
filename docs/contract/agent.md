@@ -533,8 +533,8 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   | ----------------- | ----------------------------------------------------------------------------------------------- | -------- |
   | `get_profile`     | `interests` (mã sở thích trong hồ sơ du lịch của người gọi) và `visitedPlaceIds`. Không có tên, email hay id người dùng | 4.1      |
   | `search_places`   | các điểm đã kiểm, lọc theo loại, quận, mức giá, sở thích, đang mở lúc nào                         | 4.1      |
-  | `get_menu`        | món và vé của một điểm, giá là số nguyên VND                                                     | 4.1, 4.2 |
-  | `get_travel_time` | phút xe máy giữa hai điểm                                                                        | 4.1, 4.2 |
+  | `get_menu`        | món và vé của một điểm (`placeId`), hoặc của 1–12 điểm trong một lần gọi (`placeIds`, trả `{ "menus": [...] }`); giá là số nguyên VND. Ở 4.2 mỗi điểm kèm `name`, `indoorOutdoor`, `hoursThatDay` (giờ mở ngày đi) và `typicalDurationMin` | 4.1, 4.2 |
+  | `get_travel_time` | phút xe máy giữa hai điểm (`fromPlaceId`, `toPlaceId`), hoặc giữa mọi cặp có thứ tự của 2–12 điểm trong một lần gọi (`placeIds`, trả `{ "minutes": [...] }`) | 4.1, 4.2 |
   | `get_weather`     | của một ngày (`day`, mặc định ngày đi): khả năng mưa từng giờ, `rainyHours` (các giờ trên 60%), ngày lễ | 4.1, 4.2 |
   | `compute_cost`    | tiền mỗi người và cả nhóm, code thuần                                                            | 4.2      |
   | `validate_plan`   | kết quả các luật mục 4.5, code thuần                                                             | 4.2      |
@@ -548,6 +548,12 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   bước lập kế hoạch bên dưới). Số lần gọi tool lượt ghi lại (`tool_calls` trong dòng log của lượt, số
   lượt còn lại báo cho model) gồm cả các lần server tự chạy. Đủ 12 lần thì model trả lời ở một lượt
   cuối không có tool; lần gọi vượt giới hạn trong cùng một lượt được trả lỗi cho model, không chạy.
+- **Mở lượt 4.2.** Tin đầu tiên của model chỉ có `request`, mã và tên các điểm đã chọn và điểm nào được
+  ghim: không giờ mở, món, giá, phút đi đường hay giờ mưa. Những thứ đó chỉ tới model qua tool: trước lần
+  gọi model đầu tiên, server tự chạy ba lần gọi tool thật, theo thứ tự `get_menu` với `placeIds` (mọi điểm
+  đã chọn), `get_travel_time` với `placeIds`, `get_weather` (ngày đi), và đưa kết quả vào hội thoại thành
+  lượt tool, như các lượt tìm của bước lập kế hoạch bên dưới. Ba lần đó **tính** vào 12 lần gọi tool của
+  lượt, nên model còn 9 lần cho `compute_cost`, `validate_plan`, gọi thêm và các vòng sửa.
 - Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
   là `true` và `warnings` ghi giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
@@ -717,9 +723,10 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 Mỗi request tới gateway (`POST {LLM_GATEWAY_BASE_URL}/chat/completions`) chỉ mang:
 
 - prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4);
-- các dòng `messages` của request 4.1 đúng như người dùng gõ, hoặc bản tóm tắt 4.2: `request`, mã và
-  dữ liệu các điểm đã chọn (tên điểm, giờ mở, món, giá, phút đi đường), điểm nào được ghim;
-- kết quả các tool của 4.4: dữ liệu điểm, `interests` và `visitedPlaceIds` của hồ sơ, dự báo;
+- các dòng `messages` của request 4.1 đúng như người dùng gõ, hoặc tin mở đầu của 4.2: `request`, mã và
+  tên các điểm đã chọn, điểm nào được ghim. Không có giờ mở, món, giá, phút đi đường hay giờ mưa: những
+  thứ đó tới model chỉ qua tool (mục 4.4 "Mở lượt 4.2");
+- kết quả các tool của 4.4, kể cả các lần gọi server tự chạy: dữ liệu điểm, `interests` và `visitedPlaceIds` của hồ sơ, dự báo;
 - câu nhắc của server (tiến độ, sai định dạng, danh sách vi phạm của vòng sửa).
 
 Không bao giờ có: tên hiển thị, email, số điện thoại, id người dùng (`sub` của token), claim nào khác của
@@ -780,3 +787,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 13 Dec 2026 | Lượt có nhóm: `tripId` tuỳ chọn trong request 4.1 và 4.2, `tripId` trong `payload` của tin `candidates`; bước 6d; lỗi `trip-not-found`. Có nhóm thì `people`, `groupBudgetVnd`, `memberCapsVnd` là của nhóm, không lấy từ body hay model (không breaking: trường và problem type mới). |
 | 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |
 | 14 Dec 2026 | Thêm 4.9: những gì rời server tới model (không tên, email hay id người dùng) và nhật ký prompt tuỳ chọn `AGENT_PROMPT_LOG` (mặc định tắt). Response không đổi. |
+| 14 Dec 2026 | Dữ liệu chỉ tới model qua 7 tool: tin mở đầu của 4.2 chỉ còn `request`, mã, tên và ghim (trước đây có giờ mở, món, giá, phút đi đường và giờ mưa). Server chạy `get_menu`, `get_travel_time` và `get_weather` như lần gọi tool thật, tính vào 12, nên model của 4.2 còn 9 lần gọi tool. Thêm `placeIds` cho `get_menu` và `get_travel_time` (một lần gọi cho mọi điểm). Response không đổi. |
