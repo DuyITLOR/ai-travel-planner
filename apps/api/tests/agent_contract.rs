@@ -1847,7 +1847,9 @@ async fn s4_4_planner_searches_run_on_the_server_then_the_loop_reads_them_and_th
     );
     let note = note(&model, 1);
     assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
-    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
+    // The server's one search is one of the turn's tool calls.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -1874,7 +1876,9 @@ async fn s4_4_planner_widens_a_search_that_finds_too_few_places() {
         note.contains("- museum: chỉ 1 điểm, đã tìm rộng hơn (bỏ quận, sở thích): 2 điểm ✓"),
         "{note}"
     );
-    assert!(note.contains("Còn 12 lượt gọi tool"), "{note}");
+    // The search and its widened rerun are two of the turn's tool calls.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -1946,8 +1950,9 @@ async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_searc
         note.contains("- [Agent tìm thêm] street_food: 2 điểm ✓"),
         "{note}"
     );
-    // The planned search does not count; the repeated call and the new one do.
-    assert!(note.contains("Còn 10 lượt gọi tool"), "{note}");
+    // The planned search counts, and so do the repeated call and the new one.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
+    assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
@@ -2266,7 +2271,7 @@ async fn s4_4_planner_limits_come_from_the_contract() {
 }
 
 #[tokio::test]
-async fn s4_4_planner_searches_do_not_count_against_the_models_12() {
+async fn s4_4_planner_searches_count_toward_the_12() {
     // The museum search is widened, so the server runs three searches in all.
     let model = Scripted::new(vec![
         planned(
@@ -2279,8 +2284,76 @@ async fn s4_4_planner_searches_do_not_count_against_the_models_12() {
     assert_ne!(t.reply["kind"], "error", "{}", t.reply);
     assert_eq!(seeded(&model, 1).len(), 2);
     let note = note(&model, 1);
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit());
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
     assert!(note.contains(&left), "{note}");
+}
+
+#[tokio::test]
+async fn s4_4_planner_searches_and_the_models_calls_stop_at_12_together() {
+    // Three server searches (the museum one widened), then the model's calls: the turn stops
+    // at 12 tool calls in all, and the model answers in a last turn without tools.
+    let max = tool_call_limit();
+    let server = 3;
+    let mut steps = vec![planned(
+        trip("2026-12-05"),
+        json!([{ "category": "museum", "district": "Quận 1" }, { "category": "cafe" }]),
+    )];
+    // One call a turn until one is left, then a turn of two: the second is past the limit.
+    let single = max - server - 1;
+    steps.extend((0..single).map(|_| calls("get_menu", json!({ "placeId": "p001" }))));
+    steps.push(Step::Answer(Reply {
+        content: None,
+        tool_calls: vec![
+            ToolCall {
+                id: "last".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p126" }).to_string(),
+            },
+            ToolCall {
+                id: "past".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p130" }).to_string(),
+            },
+        ],
+        usage: None,
+    }));
+    steps.push(candidates(&["p001", "p126"]));
+    let model = Scripted::new(steps);
+    let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+
+    // The plan call, `single` turns of one call, the turn of two, then the last turn.
+    let last = 1 + single + 1;
+    assert_eq!(model.calls(), last + 1);
+    assert_eq!(model.choice(last - 1), ToolChoice::Auto);
+    assert_eq!(
+        model.choice(last),
+        ToolChoice::None,
+        "no tool after 12 calls"
+    );
+    let sent = model.request(last);
+    let ran = tool_results(&sent, "last");
+    assert_eq!(ran.len(), 1);
+    assert!(!ran[0].contains("error"), "the 12th call runs: {}", ran[0]);
+    let past = tool_results(&sent, "past");
+    assert_eq!(past.len(), 1);
+    assert!(
+        past[0].contains(&format!("đã hết {max} lượt gọi tool")),
+        "the 13th call is answered, not run: {}",
+        past[0]
+    );
+    let limit_said = format!("Đã hết {max} lượt");
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, Message::User(t) if t.contains(&limit_said))),
+        "the model is told the limit is reached"
+    );
+    // The calls left told to the model count the server's searches.
+    let first = note(&model, 1);
+    let left = format!("Còn {} lượt gọi tool", max - server);
+    assert!(first.contains(&left), "{first}");
+    let before_last = note(&model, last - 1);
+    assert!(before_last.contains("Còn 1 lượt gọi tool"), "{before_last}");
 }
 
 #[tokio::test]
@@ -2299,8 +2372,8 @@ async fn s4_4_a_repeated_search_without_day_hits_the_cache() {
     let hit: Value = serde_json::from_str(results[0]).unwrap();
     assert_eq!(hit["fromCache"], true, "{hit}");
     assert_eq!(hit["count"], 2);
-    // The repeated call is not run again, but it is one of the model's calls.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    // The repeated call is not run again, but it counts, like the server's planned search.
+    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
     let note = note(&model, 2);
     assert!(note.contains(&left), "{note}");
     assert!(!note.contains("[Agent tìm thêm]"), "{note}");
@@ -2354,7 +2427,8 @@ async fn s4_4_repeated_calls_still_end_the_loop() {
     );
     let sent = model.request(model.calls() - 1);
     let results = tool_results(&sent, "call-search_places");
-    assert_eq!(results.len(), tool_call_limit());
+    // The server's planned search is one of the 12: the model gets the rest.
+    assert_eq!(results.len(), tool_call_limit() - 1);
     assert!(results.iter().all(|r| r.contains("fromCache")));
 }
 
