@@ -1372,17 +1372,18 @@ async fn s4_4_stops_after_12_tool_calls_with_the_best_draft() {
         schedule_body(&request, &["p001", "p091", "p126"]),
     )
     .await;
-    // 12 turns that each call a tool, then one last turn with no tool offered; its answer is
-    // one more tool call, which is not run, so the best draft is returned.
-    assert_eq!(model.calls(), 13);
+    // The server's 3 seeded calls (section 4.4 "Mở lượt 4.2"), then 9 turns that each call a
+    // tool, then one last turn with no tool offered; its answer is one more tool call, which is
+    // not run, so the best draft is returned.
+    assert_eq!(model.calls(), 10);
     let tool_results = model
-        .request(12)
+        .request(9)
         .iter()
         .filter(|m| matches!(m, Message::Tool { .. }))
         .count();
     assert_eq!(tool_results, 12, "no 13th tool result");
-    assert_eq!(model.choice(11), ToolChoice::Auto);
-    assert_eq!(model.choice(12), ToolChoice::None);
+    assert_eq!(model.choice(8), ToolChoice::Auto);
+    assert_eq!(model.choice(9), ToolChoice::None);
     assert_eq!(plan["complete"], false);
     let over = plan["violations"].as_array().unwrap().last().unwrap();
     assert_eq!(
@@ -1399,7 +1400,8 @@ async fn s4_4_stops_after_12_tool_calls_with_the_best_draft() {
 
 #[tokio::test]
 async fn s4_4_schedule_answers_after_the_12th_tool_call() {
-    let mut steps: Vec<Step> = (0..12)
+    // 3 seeded calls of the server and 9 of the model make the 12 (section 4.4).
+    let mut steps: Vec<Step> = (0..9)
         .map(|_| {
             calls(
                 "get_travel_time",
@@ -1416,9 +1418,9 @@ async fn s4_4_schedule_answers_after_the_12th_tool_call() {
     .await;
     assert_eq!(plan["complete"], true);
     assert_eq!(plan["stops"].as_array().unwrap().len(), 3);
-    assert_eq!(model.calls(), 13);
-    assert_eq!(model.choice(12), ToolChoice::None);
-    let Some(Message::User(reminder)) = model.request(12).last().cloned() else {
+    assert_eq!(model.calls(), 10);
+    assert_eq!(model.choice(9), ToolChoice::None);
+    let Some(Message::User(reminder)) = model.request(9).last().cloned() else {
         panic!("the last turn did not remind the model to answer");
     };
     assert!(reminder.contains("12"));
@@ -1429,7 +1431,8 @@ async fn s4_4_schedule_answers_after_the_12th_tool_call() {
 
 #[tokio::test]
 async fn s3_limit_reached_after_12_tool_calls_even_when_the_plan_passes() {
-    let mut steps: Vec<Step> = (0..12)
+    // 3 seeded calls of the server and 9 of the model make the 12 (section 4.4).
+    let mut steps: Vec<Step> = (0..9)
         .map(|_| {
             calls(
                 "get_travel_time",
@@ -1490,6 +1493,131 @@ async fn s3_no_limit_reached_when_one_repair_round_fixes_the_plan() {
     .await;
     assert_eq!(plan["complete"], true);
     assert_eq!(plan["limitReached"], false);
+}
+
+/// The tool calls the server ran before the first model call of a schedule turn (section 4.4
+/// "Mở lượt 4.2"): name, arguments and result, in order.
+fn seeded_calls(model: &Scripted) -> Vec<(String, Value, Value)> {
+    let first = model.request(0);
+    let calls: Vec<ToolCall> = first
+        .iter()
+        .flat_map(|m| match m {
+            Message::Assistant { tool_calls, .. } => tool_calls.clone(),
+            _ => Vec::new(),
+        })
+        .collect();
+    calls
+        .into_iter()
+        .map(|c| {
+            let result = tool_results(&first, &c.id)
+                .first()
+                .map(|r| serde_json::from_str(r).unwrap())
+                .unwrap_or(Value::Null);
+            (c.name, serde_json::from_str(&c.arguments).unwrap(), result)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn s4_4_the_schedule_brief_has_no_data_and_the_seeded_calls_count_toward_the_12() {
+    let model = Scripted::with_fallback(
+        vec![calls("validate_plan", example_answer())],
+        Some(tool(
+            "get_travel_time",
+            json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+        )),
+    );
+    let plan = scheduled(
+        &app_briefed(&model, 85).await,
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+
+    // The first user message: the request, the chosen ids and names, the pins. No price, menu,
+    // opening hours, travel time or rain.
+    let first = model.request(0);
+    let brief = first
+        .iter()
+        .find_map(|m| match m {
+            Message::User(t) => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the opening message of the schedule turn");
+    for id in ["p001", "p091", "p126"] {
+        assert!(brief.contains(id), "{brief}");
+    }
+    assert!(brief.contains("Bảo tàng Chứng tích Chiến tranh"), "{brief}");
+    for data in [
+        "priceVnd",
+        "60000",
+        "p001-m1",
+        "items",
+        "menu",
+        "hoursThatDay",
+        "07:30",
+        "17:30",
+        "indoorOutdoor",
+        "minutes",
+        "->",
+        "Phút",
+        "mưa",
+        "rainyHours",
+        "11:00",
+    ] {
+        assert!(!brief.contains(data), "`{data}` in the brief: {brief}");
+    }
+    let times: Vec<&str> = brief
+        .as_bytes()
+        .windows(5)
+        .filter(|w| {
+            w[0].is_ascii_digit()
+                && w[1].is_ascii_digit()
+                && w[2] == b':'
+                && w[3].is_ascii_digit()
+                && w[4].is_ascii_digit()
+        })
+        .map(|w| std::str::from_utf8(w).unwrap())
+        .collect();
+    assert_eq!(
+        times,
+        ["09:00", "21:00"],
+        "only the request's hours: {brief}"
+    );
+
+    // The data came as three real tool calls the server ran, seeded as tool turns.
+    let seeded = seeded_calls(&model);
+    let names: Vec<&str> = seeded.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(names, ["get_menu", "get_travel_time", "get_weather"]);
+    assert_eq!(seeded[0].1, json!({ "placeIds": ["p001", "p091", "p126"] }));
+    assert_eq!(seeded[1].1, json!({ "placeIds": ["p001", "p091", "p126"] }));
+    let menus = seeded[0].2["menus"]
+        .as_array()
+        .expect("menus of every chosen place");
+    assert_eq!(menus.len(), 3);
+    let p001 = menus.iter().find(|m| m["placeId"] == "p001").unwrap();
+    assert_eq!(p001["items"][0]["itemId"], "p001-m1");
+    assert_eq!(p001["items"][0]["priceVnd"], 60000);
+    assert!(
+        p001["hoursThatDay"]
+            .as_array()
+            .is_some_and(|h| !h.is_empty()),
+        "{p001}"
+    );
+    let minutes = seeded[1].2["minutes"].as_array().expect("travel minutes");
+    assert_eq!(minutes.len(), 6, "every ordered pair of 3 places");
+    assert_eq!(seeded[2].2["rainyHours"], json!(["11:00"]));
+
+    // They count toward the 12: the model's validate_plan and 8 more calls, then a last turn.
+    assert_eq!(model.calls(), 10);
+    assert_eq!(model.choice(8), ToolChoice::Auto);
+    assert_eq!(model.choice(9), ToolChoice::None);
+    let results = model
+        .request(9)
+        .iter()
+        .filter(|m| matches!(m, Message::Tool { .. }))
+        .count();
+    assert_eq!(results, 12);
+    assert_eq!(plan["limitReached"], true);
 }
 
 #[tokio::test]
@@ -3909,12 +4037,24 @@ async fn s4_4_get_profile_and_get_weather_answer_from_what_the_server_read() {
     assert_eq!(weather["day"], "2026-12-05");
     assert_eq!(weather["rainyHours"], json!(["11:00"]));
     assert_eq!(weather["rainRuleApplies"], true);
-    // The brief already names the wet hours, so the model needs no call for them.
+    // The wet hours and the outdoor place reach the model through the server's seeded calls,
+    // never through the brief (section 4.4 "Mở lượt 4.2").
     let Some(Message::User(brief)) = sent.get(1) else {
         panic!("no schedule brief");
     };
-    assert!(brief.contains("mưa trên 60% vào các giờ 11:00"), "{brief}");
-    assert!(brief.contains("\"indoorOutdoor\":\"outdoor\""), "{brief}");
+    assert!(!brief.contains("11:00"), "{brief}");
+    assert!(!brief.contains("indoorOutdoor"), "{brief}");
+    let seeded = seeded_calls(&model);
+    let weather = &seeded.iter().find(|c| c.0 == "get_weather").unwrap().2;
+    assert_eq!(weather["rainyHours"], json!(["11:00"]));
+    let menus = &seeded.iter().find(|c| c.0 == "get_menu").unwrap().2;
+    let p091 = menus["menus"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["placeId"] == "p091")
+        .unwrap();
+    assert_eq!(p091["indoorOutdoor"], "outdoor");
 }
 
 #[tokio::test]
