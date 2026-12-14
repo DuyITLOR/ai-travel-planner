@@ -2533,6 +2533,56 @@ async fn s4_4_a_model_search_without_day_runs_on_the_trip_day() {
 }
 
 #[tokio::test]
+async fn s4_4_with_the_planner_on_bad_arguments_are_errors_not_cache_hits() {
+    // The planner searched cafés, so each call below names a search the cache holds. Each
+    // breaks the 4.4 argument table and must be answered with an error, not the cached result
+    // and not a search on the trip's day.
+    for (bad, about) in [
+        (json!({ "category": "cafe", "limit": 0 }), "limit"),
+        (json!({ "category": "cafe", "limit": 31 }), "limit"),
+        (json!({ "category": "cafe", "limit": "8" }), "limit"),
+        (json!({ "category": "cafe", "day": 5 }), "day"),
+        (json!({ "category": "cafe", "day": true }), "day"),
+        (json!({ "category": "cafe", "day": "" }), "day"),
+        (json!({ "category": "cafe", "colour": "red" }), "colour"),
+    ] {
+        let model = Scripted::new(vec![
+            planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+            calls("search_places", bad.clone()),
+            candidates(&["p126"]),
+        ]);
+        let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+        assert_ne!(t.reply["kind"], "error", "{bad}: {}", t.reply);
+        let sent = model.request(2);
+        let results = tool_results(&sent, "call-search_places");
+        assert_eq!(results.len(), 1, "{bad}");
+        let answer: Value = serde_json::from_str(results[0]).unwrap();
+        let error = answer["error"].as_str().unwrap_or_else(|| {
+            panic!("{bad} must be an argument error, got {answer}");
+        });
+        assert!(error.contains(about), "{bad}: {error}");
+        assert!(answer.get("places").is_none(), "{bad}: {answer}");
+        assert!(answer.get("fromCache").is_none(), "{bad}: {answer}");
+    }
+
+    // `null` is as if not sent: the trip's day, answered from the planner's search.
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        calls(
+            "search_places",
+            json!({ "category": "cafe", "day": null, "limit": null }),
+        ),
+        candidates(&["p126"]),
+    ]);
+    let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+    assert_ne!(t.reply["kind"], "error", "{}", t.reply);
+    let sent = model.request(2);
+    let results = tool_results(&sent, "call-search_places");
+    let hit: Value = serde_json::from_str(results[0]).unwrap();
+    assert_eq!(hit["fromCache"], true, "{hit}");
+}
+
+#[tokio::test]
 async fn s4_4_repeated_calls_still_end_the_loop() {
     let repeat = tool(
         "search_places",
