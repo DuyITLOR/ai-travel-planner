@@ -505,6 +505,10 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   rỗng cho tới khi có tính năng check-in.
 - Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
   của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
+- **Mọi** lần gọi tool trong lượt đều tính vào 12, dù model gọi hay server tự chạy (các lượt tìm của
+  bước lập kế hoạch bên dưới). Số lần gọi tool lượt ghi lại (`tool_calls` trong dòng log của lượt, số
+  lượt còn lại báo cho model) gồm cả các lần server tự chạy. Đủ 12 lần thì model trả lời ở một lượt
+  cuối không có tool; lần gọi vượt giới hạn trong cùng một lượt được trả lỗi cho model, không chạy.
 - Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
   là `true` và `warnings` ghi giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
@@ -517,7 +521,8 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   định dạng thì nhắc lại 1 lần. Kế hoạch là một câu hỏi (trả `question` ngay, có `questions` như mục 4.1)
   hoặc tối đa 4 lượt tìm.
 - Server tự chạy các lượt tìm đó; lượt nào được dưới 3 điểm thì tìm rộng lại 1 lần, bỏ quận và sở thích.
-  Các lượt này **không tính** vào 12 lần gọi tool của model.
+  Mỗi lần server chạy là một lần gọi `search_places` và **tính** vào 12 lần gọi tool của lượt (lượt
+  được tìm rộng lại tính 2 lần), nên vòng tool của model chỉ còn phần còn lại: 12 trừ số lần đó.
 - Trong lượt đó, điểm có vé vượt `budgetPerPersonVnd` bị bỏ khỏi kết quả `search_places`.
 - Model gọi lại một tool với cùng tham số thì nhận lại kết quả đã có, không chạy lại, nhưng **vẫn tính**
   là một lần gọi. Kết quả lỗi không được dùng lại.
@@ -693,3 +698,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | Điểm ghim bắt buộc có trong lịch: luật `pinned-missing` cho `/agent/schedule`. |
 | 13 Dec 2026 | Thêm `ruleWarnings` trong ScheduleReply và tài nguyên RuleWarning: ngày không có dự báo thì mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (4.5). Không breaking: cảnh báo không đổi `complete`. Tên `warnings` đã dùng cho câu chữ về giới hạn của lượt nên cảnh báo của bộ luật có trường riêng. |
 | 13 Dec 2026 | Tin `candidates` có ít nhất 8 điểm khi dữ liệu đủ: server thêm điểm đủ điều kiện (`addedByServer`, mới trong Candidate), thiếu thì `warnings` nói vì sao (không breaking: trường mới). |
+| 13 Dec 2026 | Lượt tìm server tự chạy ở bước lập kế hoạch **tính** vào 12 lần gọi tool của lượt (trước đây không tính, nên một lượt 4.1 có thể chạy quá 12 lần gọi tool). Mọi lần gọi tool trong lượt đều tính, dù ai khởi động; số lần gọi tool lượt ghi lại gồm cả chúng (4.4). Response không đổi. |
