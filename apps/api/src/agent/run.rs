@@ -1017,12 +1017,40 @@ async fn deadline_offer(
 
 // ---------- /agent/schedule ----------
 
-fn schedule_prompt(calls_left: usize) -> String {
+/// What each seeded tool brings, for the prompt.
+fn seeded_content(name: &str) -> &'static str {
+    match name {
+        "get_menu" => "giờ mở cửa ngày đi và thực đơn",
+        "get_travel_time" => "thời gian đi xe máy giữa các điểm",
+        _ => "giờ mưa",
+    }
+}
+
+/// The schedule turn's system prompt: it names the tools the server seeded, in order, and the
+/// tool calls the model has left after them (section 4.4 "Mở lượt 4.2").
+fn schedule_prompt(seeded: &[&str], calls_left: usize) -> String {
+    let seeded_line = if seeded.is_empty() {
+        "Server chưa gọi sẵn tool nào cho các điểm đó.".to_string()
+    } else {
+        let what: Vec<&str> = seeded.iter().map(|n| seeded_content(n)).collect();
+        format!(
+            "Server đã gọi sẵn {} cho các điểm đó: kết quả nằm ở các lượt tool ngay sau, gồm {}. {} \
+             lần gọi đó đã tính vào số lần gọi tool của kế hoạch.",
+            seeded.join(", "),
+            what.join("; "),
+            seeded.len()
+        )
+    };
+    let calls_line = if calls_left == 0 {
+        "Lượt này còn 0 lần gọi tool: không gọi tool nữa, trả lời ngay.".to_string()
+    } else {
+        format!(
+            "Gọi validate_plan để kiểm tra trước khi trả lời. Lượt này còn {calls_left} lần gọi tool."
+        )
+    };
     format!(
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
-dùng đã chọn. Server đã gọi sẵn get_menu, get_travel_time và get_weather cho các điểm đó: kết quả nằm \
-ở các lượt tool ngay sau, gồm giờ mở cửa ngày đi, thực đơn, thời gian đi xe máy và giờ mưa. Ba lần gọi \
-đó đã tính vào số lần gọi tool của lượt.\n\
+dùng đã chọn. {seeded_line}\n\
 Luật:\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
 BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
@@ -1031,7 +1059,7 @@ BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đ
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
 - Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
 không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
-- Gọi validate_plan để kiểm tra trước khi trả lời. Lượt này còn {calls_left} lần gọi tool.\n\
+- {calls_line}\n\
 - quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
 {{\"stops\":[{{\"placeId\":\"p001\",\"start\":\"09:00\",\"end\":\"10:30\",\
@@ -1062,25 +1090,28 @@ fn schedule_brief(
 
 /// The tool calls the server runs before the model's first turn of `/agent/schedule`, in this
 /// order (section 4.4 "Mở lượt 4.2"): the menus and place facts, the travel times, the weather.
-fn seed_calls(ids: &[String]) -> [(&'static str, Value); 3] {
-    [
-        ("get_menu", json!({ "placeIds": ids })),
-        ("get_travel_time", json!({ "placeIds": ids })),
-        ("get_weather", json!({})),
-    ]
+/// One place has no travel time: `get_travel_time` needs 2 to 12 places, so it is left out.
+fn seed_calls(ids: &[String]) -> Vec<(&'static str, Value)> {
+    let mut calls = vec![("get_menu", json!({ "placeIds": ids }))];
+    if ids.len() >= 2 {
+        calls.push(("get_travel_time", json!({ "placeIds": ids })));
+    }
+    calls.push(("get_weather", json!({})));
+    calls
 }
 
 /// Runs at most `budget` of the seeded calls through the schedule tools, as real calls, and
 /// writes them as one assistant turn with its tool results, the shape the model already reads.
-/// Returns the messages and the number of calls run (they count toward the limit).
+/// Returns the messages and the names of the calls run (they count toward the limit).
 fn seed_schedule(
     ctx: &ScheduleContext<'_>,
     ids: &[String],
     budget: usize,
-) -> (Vec<Message>, usize) {
-    let calls: Vec<ToolCall> = seed_calls(ids)
+) -> (Vec<Message>, Vec<&'static str>) {
+    let seeds: Vec<(&'static str, Value)> = seed_calls(ids).into_iter().take(budget).collect();
+    let names: Vec<&'static str> = seeds.iter().map(|(name, _)| *name).collect();
+    let calls: Vec<ToolCall> = seeds
         .into_iter()
-        .take(budget)
         .map(|(name, args)| ToolCall {
             id: format!("seed_{name}"),
             name: name.into(),
@@ -1088,12 +1119,14 @@ fn seed_schedule(
         })
         .collect();
     if calls.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), names);
     }
+    let what: Vec<&str> = names.iter().map(|n| seeded_content(n)).collect();
     let mut out = vec![Message::Assistant {
-        content: Some(
-            "Server gọi sẵn thực đơn, thời gian đi và thời tiết của các điểm đã chọn.".into(),
-        ),
+        content: Some(format!(
+            "Server gọi sẵn {} của các điểm đã chọn.",
+            what.join("; ")
+        )),
         tool_calls: calls.clone(),
     }];
     for call in &calls {
@@ -1103,8 +1136,7 @@ fn seed_schedule(
             content: ctx.run(&call.name, &args).result.to_string(),
         });
     }
-    let ran = calls.len();
-    (out, ran)
+    (out, names)
 }
 
 fn repair_message(checked: &Checked) -> String {
@@ -1258,9 +1290,12 @@ async fn schedule_inner(
     let tools = schedule_specs();
     // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
     let (seed, seeded) = seed_schedule(ctx, ids, max_calls.saturating_sub(stats.tool_calls));
-    stats.tool_calls += seeded;
+    stats.tool_calls += seeded.len();
     let mut messages = vec![
-        Message::System(schedule_prompt(max_calls.saturating_sub(stats.tool_calls))),
+        Message::System(schedule_prompt(
+            &seeded,
+            max_calls.saturating_sub(stats.tool_calls),
+        )),
         Message::User(schedule_brief(request, ids, pinned, data)),
     ];
     messages.extend(seed);
