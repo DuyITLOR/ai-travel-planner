@@ -4,6 +4,15 @@
 //! The brief's fallback architecture (section 5): code calls the tools in a fixed order, the model
 //! only orders the candidate places by the members' interests, and a greedy algorithm places the
 //! times. `validate_plan` runs the eval's rules before a plan is written.
+//!
+//! The limits of one request (brief 4.4, eval `TOOL_LIMIT` and `TIME_LIMIT`): at most 12 tool
+//! calls, by construction (`tools::plan_calls`), and 90 seconds for the whole run (`RUN_DEADLINE`).
+//! The tools answer from memory in milliseconds; only the ranking call waits. It must be done by
+//! nine tenths of the deadline, the last tenth kept for scheduling, cost and the validator. Each
+//! model attempt gets at most `MODEL_TIMEOUT` and never more than the time left before that. When
+//! the time is up, the run stops waiting for the model and ranks by interests, as when the model
+//! fails; `RunOutput::fallback` starts with `deadline`, and a plan is still written. `run_with`
+//! takes the deadline, so a test can use a short one; `run` uses `RUN_DEADLINE`.
 
 pub mod data;
 pub mod planner;
@@ -14,6 +23,7 @@ pub mod tools;
 use std::{collections::HashMap, time::Duration};
 
 use serde_json::Value;
+use tokio::time::Instant;
 
 use crate::agent::llm::{ChatModel, Message, ToolChoice};
 use data::Dataset;
@@ -21,8 +31,13 @@ use request::{PlanLine, Request, Stop};
 use rules::Violation;
 use tools::{Found, LogLine, RainByDate, Tools, dates_of, plan_calls};
 
-/// How long the one ranking call may take before the run falls back to interests alone.
+/// How long one attempt of the ranking call may take before the run falls back to interests
+/// alone; never more than the time left before the ranking's share of the deadline.
 pub const MODEL_TIMEOUT: Duration = Duration::from_secs(40);
+/// The most one request's whole run may take (brief 4.4, eval `TIME_LIMIT`).
+pub const RUN_DEADLINE: Duration = Duration::from_secs(90);
+/// The pause before the second attempt of the ranking call.
+const RETRY_PAUSE: Duration = Duration::from_secs(5);
 /// The most candidates shown to the model, and the most ids read back.
 const MAX_SHOWN: usize = 150;
 const MAX_ORDER: usize = 40;
@@ -81,11 +96,15 @@ pub fn parse_order(text: &str) -> Option<Vec<String>> {
     (!ids.is_empty()).then_some(ids)
 }
 
+/// The model's order of the places, or the order by interests with the reason. The ranking is
+/// over by `until`: each attempt gets at most the time left, and an attempt or pause still
+/// running then is dropped, so a model that ignores its timeout cannot hold the run.
 async fn rank(
     model: Option<&dyn ChatModel>,
     req: &Request,
     interests: &[String],
     found: &[Found],
+    until: Instant,
 ) -> (Vec<Found>, Option<String>) {
     let Some(model) = model else {
         return (
@@ -98,22 +117,48 @@ async fn rank(
         Message::User(prompt(req, interests, found)),
     ];
     let mut why = String::new();
+    let attempts = ask(model, &messages, until, &mut why);
+    let order = match tokio::time::timeout_at(until, attempts).await {
+        Ok(order) => order,
+        Err(_) if why.is_empty() => {
+            why = "deadline: the model did not answer in time".into();
+            None
+        }
+        Err(_) => {
+            why = format!("deadline, after {why}");
+            None
+        }
+    };
+    match order {
+        Some(order) => (planner::apply_order(found, &order, interests), None),
+        None => (planner::rank_by_interests(found, interests), Some(why)),
+    }
+}
+
+/// Up to two attempts at an order; `why` holds what went wrong with the last one.
+async fn ask(
+    model: &dyn ChatModel,
+    messages: &[Message],
+    until: Instant,
+    why: &mut String,
+) -> Option<Vec<String>> {
     for attempt in 0..2 {
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            tokio::time::sleep(RETRY_PAUSE).await;
         }
+        let left = until.saturating_duration_since(Instant::now());
         match model
-            .complete(&messages, &[], ToolChoice::None, MODEL_TIMEOUT)
+            .complete(messages, &[], ToolChoice::None, MODEL_TIMEOUT.min(left))
             .await
         {
             Ok(reply) => match reply.content.as_deref().and_then(parse_order) {
-                Some(order) => return (planner::apply_order(found, &order, interests), None),
-                None => why = "the model's answer had no order".into(),
+                Some(order) => return Some(order),
+                None => *why = "the model's answer had no order".into(),
             },
-            Err(e) => why = format!("{e:?}"),
+            Err(e) => *why = format!("{e:?}"),
         }
     }
-    (planner::rank_by_interests(found, interests), Some(why))
+    None
 }
 
 /// Drops every stop the validator names, so what is written breaks no stop rule it can see.
@@ -126,8 +171,21 @@ fn drop_named(stops: &[Stop], violations: &[Violation]) -> Vec<Stop> {
         .collect()
 }
 
-/// One request, start to end. `seconds` is filled in by the caller, who holds the clock.
+/// One request, start to end, within `RUN_DEADLINE`. `seconds` is filled in by the caller, who
+/// holds the clock.
 pub async fn run(data: &Dataset, req: &Request, model: Option<&dyn ChatModel>) -> RunOutput {
+    run_with(data, req, model, RUN_DEADLINE).await
+}
+
+/// `run` within `deadline`: the ranking must be done by nine tenths of it, the last tenth kept
+/// for scheduling, cost and the validator, which answer from memory.
+pub async fn run_with(
+    data: &Dataset,
+    req: &Request,
+    model: Option<&dyn ChatModel>,
+    deadline: Duration,
+) -> RunOutput {
+    let ranked_by = Instant::now() + (deadline - deadline / 10);
     let mut tools = Tools::new(data, req);
     let dates = dates_of(req);
     let (weather_calls, per_date_search, profile_calls) =
@@ -174,7 +232,7 @@ pub async fn run(data: &Dataset, req: &Request, model: Option<&dyn ChatModel>) -
     }
 
     // 3. The model orders the places; code places the times.
-    let (ranked, fallback) = rank(model, req, &interests, &found).await;
+    let (ranked, fallback) = rank(model, req, &interests, &found, ranked_by).await;
     let mut stops = planner::schedule(data, req, &ranked, &rain);
 
     // 4. Cost, then the validator. A stop it names is dropped, and the rest checked again.

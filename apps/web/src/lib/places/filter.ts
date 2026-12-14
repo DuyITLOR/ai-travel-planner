@@ -5,6 +5,14 @@ export type PlaceFilters = {
   q: string;
   category: Category | '';
   district: string;
+  /**
+   * "Mức giá" là mức chi **tối đa**: giữ điểm có `price_level` từ 1 tới mức đã chọn, nên điểm rẻ
+   * hơn cũng hợp (`price_level` là mức chi thường gặp mỗi người, data/README.md: 1 < 50k,
+   * 2 = 50–150k, 3 = 150–400k, 4 > 400k VND). Đang lọc giá thì điểm không có `price_level` hợp lệ
+   * (1–4) bị bỏ, vì không biết nó có trong mức chi không. `null` là mọi mức giá. Ô chọn ghi mức
+   * trên của mỗi mức ("Dưới 50k", "Tối đa 150k", "Tối đa 400k"); mức 4 giữ mọi điểm, trùng với
+   * "Mọi mức giá", nên không có trong ô chọn (`?price=4` vẫn đọc được).
+   */
   priceLevel: number | null;
   openNow: boolean;
   /** "Mở lúc": một thứ và một giờ chọn trước (`day` + `at`), tính mọi khung giờ mở của ngày đó. */
@@ -39,6 +47,18 @@ export function parseFilters(params: Record<string, string | string[] | undefine
   };
 }
 
+/** Nhãn ô chọn "Mức giá": mức trên của mỗi mức, vì bộ lọc giữ cả điểm rẻ hơn (`priceLevel`). */
+export const PRICE_FILTER_LABEL: Record<number, string> = {
+  1: 'Dưới 50k',
+  2: 'Tối đa 150k',
+  3: 'Tối đa 400k',
+};
+
+/** `price_level` từ 1 tới `max`; giá trị không phải mức 1–4 thì không hợp. */
+function withinPriceLevel(level: number, max: number): boolean {
+  return Number.isInteger(level) && level >= 1 && level <= 4 && level <= max;
+}
+
 /** Bỏ dấu tiếng Việt, chữ thường: "Phở Hoà" → "pho hoa". */
 export function fold(text: string): string {
   return text
@@ -58,7 +78,7 @@ export function filterPlaces(
   return places.filter((p) => {
     if (f.category && p.category !== f.category) return false;
     if (f.district && p.district !== f.district) return false;
-    if (f.priceLevel !== null && p.price_level !== f.priceLevel) return false;
+    if (f.priceLevel !== null && !withinPriceLevel(p.price_level, f.priceLevel)) return false;
     if (words.length) {
       const hay = fold(`${p.name} ${p.name_en ?? ''} ${p.district}`);
       if (!words.every((w) => hay.includes(w))) return false;

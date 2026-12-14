@@ -53,6 +53,8 @@ export const Candidate = z
     ticketPriceVnd: Vnd.nullable(),
     score: z.number().int().min(0).max(10),
     reason: z.string().max(300),
+    /** Server thêm điểm này cho đủ 8 (mục 4.1); vắng khi Agent chọn. `score` của nó là 0. */
+    addedByServer: z.literal(true).optional(),
   })
   .passthrough();
 export type Candidate = z.infer<typeof Candidate>;

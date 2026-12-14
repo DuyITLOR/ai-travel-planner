@@ -1082,6 +1082,14 @@
   font-weight: 700;
 }
 
+/* Server thêm cho đủ 8 điểm (agent.md 4.1): không có điểm của Agent. */
+.score[data-added] {
+  background: var(--note-bg);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .candBody {
   display: flex;
   flex: 1;
