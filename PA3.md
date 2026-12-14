@@ -12,7 +12,7 @@ Submitted tag: `pa3`
 | Agent CLI eval, dev set  | [`runs/dev/`](runs/dev/): `plans.jsonl`, `tool-log.jsonl`, `eval-report.txt` (ends in `PASS`), `eval-summary.json`       |
 | Pull requests            | `git log --first-parent main`: every change reached `main` as a merge commit of a PR with the four required checks green |
 | CI run for the tag `pa3` | https://github.com/DuyITLOR/ai-travel-planner/actions/workflows/ci.yml?query=branch%3Apa3                                |
-| Video, under 5 minutes   | https://youtu.be/_eRhm2HyVlE (3:58, on the deployment: search, the group, the agent, both confirmations, Save)           |
+| Video, under 5 minutes   | https://youtu.be/m0mbIMhshPc (4:00, on the deployment: search, the group, the agent, both confirmations, Save)           |
 | Test accounts            | [below](#test-accounts): four members of one group, password `123456`                                                    |
 
 ## Test accounts
@@ -38,8 +38,7 @@ day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video
 
 The group has exactly these four members. An earlier test group, "Ngao du bốn phương", also holds a
 teammate's own account with a cap of 1,000 VND, and v1 has no way to leave a group, so use "Nhóm chấm
-điểm PA3". In the first video of 14/12 the save went into that earlier group and was refused by the
-server's rules (the 1,000 VND cap), which is the validator on Save at work, not a fault.
+điểm PA3". The video saves a plan into "Nhóm chấm điểm PA3" and shows it on the group's page.
 
 ## Where each criterion lives
 

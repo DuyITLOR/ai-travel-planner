@@ -2,7 +2,7 @@
 
 **Team:** 23127178 Lê Nhựt Duy · 23127334 Nguyễn Thành Dâng · 23127344 Trương Thành Đạt
 **Repository:** https://github.com/DuyITLOR/ai-travel-planner · **Tag:** `pa3` · **Links:** [`PA3.md`](PA3.md)
-**Video:** https://youtu.be/_eRhm2HyVlE · **Test accounts:** [`PA3.md`](PA3.md#test-accounts)
+**Video:** https://youtu.be/m0mbIMhshPc · **Test accounts:** [`PA3.md`](PA3.md#test-accounts)
 **PA#2 report:** [`docs/pa2/SELF_ASSESSMENT_REPORT.md`](docs/pa2/SELF_ASSESSMENT_REPORT.md)
 
 | #   | Criterion                            | Max | Claimed | Evidence                                                                                                                                                                                                                                                                                                                                                                    |
