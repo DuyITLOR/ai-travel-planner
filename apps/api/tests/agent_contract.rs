@@ -1644,9 +1644,11 @@ async fn s4_4_the_schedule_brief_has_no_data_and_the_seeded_calls_count_toward_t
 }
 
 #[tokio::test]
-async fn s4_4_suggest_answers_after_the_12th_tool_call() {
-    // Two calls in the 12th turn: the one past the limit is answered but not run.
-    let mut steps: Vec<Step> = (0..11)
+async fn s4_4_suggest_answers_after_its_last_tool_call() {
+    // Two calls in the turn of the last call the suggest share allows (changed on 14 Dec 2026:
+    // the share is 7, it was 12): the one past the limit is answered but not run.
+    let cap = suggest_turn_calls();
+    let mut steps: Vec<Step> = (0..cap - 1)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
     steps.push(Step::Answer(Reply {
@@ -1674,9 +1676,9 @@ async fn s4_4_suggest_answers_after_the_12th_tool_call() {
     let model = Scripted::new(steps);
     let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
     assert_eq!(t.reply["kind"], "candidates");
-    assert_eq!(model.calls(), 13);
-    assert_eq!(model.choice(12), ToolChoice::None);
-    let last = model.request(12);
+    assert_eq!(model.calls(), cap + 1);
+    assert_eq!(model.choice(cap), ToolChoice::None);
+    let last = model.request(cap);
     let results: Vec<&String> = last
         .iter()
         .filter_map(|m| match m {
@@ -1684,14 +1686,14 @@ async fn s4_4_suggest_answers_after_the_12th_tool_call() {
             _ => None,
         })
         .collect();
-    assert_eq!(results.len(), 13, "every call id has a result");
+    assert_eq!(results.len(), cap + 1, "every call id has a result");
     let Some(Message::Tool { content, .. }) = last.iter().rev().nth(1) else {
         panic!("the call past the limit has no result");
     };
     assert!(content.contains("error"));
 
     // The last answer unusable twice, after its one reminder: 502, and no further call.
-    let mut steps: Vec<Step> = (0..12)
+    let mut steps: Vec<Step> = (0..cap)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
     steps.push(calls("get_menu", json!({ "placeId": "p001" })));
@@ -1699,7 +1701,7 @@ async fn s4_4_suggest_answers_after_the_12th_tool_call() {
     let model = Scripted::new(steps);
     let t = turn(&app_with(&model), ask("Mai đi")).await;
     assert_error_message(&t.reply, ProblemType::AgentFailed);
-    assert_eq!(model.calls(), 14);
+    assert_eq!(model.calls(), cap + 2);
 }
 
 #[tokio::test]
@@ -1787,17 +1789,29 @@ async fn s4_4_deadline_returns_the_best_draft() {
 }
 
 #[tokio::test]
-async fn s4_4_deadline_without_a_draft_ends_with_agent_failed() {
+async fn s4_4_deadline_without_a_draft_returns_the_servers_schedule() {
+    // Changed on 14 Dec 2026: this was agent-failed; section 4.4 "Lịch server tự xếp".
     let model = Scripted::new(vec![Step::Hang]);
     let state = base_state()
         .with_model(model.clone())
         .with_agent_deadline(Duration::from_millis(200));
-    let t = schedule_turn(
+    let plan = scheduled(
         &build_app(&config(), state),
         plan_body("2026-12-05", &["p001"]),
     )
     .await;
-    assert_error_message(&t.reply, ProblemType::AgentFailed);
+    assert_eq!(plan["limitReached"], true, "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["stops"][0]["placeId"], "p001", "{plan}");
+    let built = sentence_of_4_4("Kế hoạch không còn đủ");
+    assert!(
+        plan["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str() == Some(built.as_str())),
+        "{plan}"
+    );
 }
 
 // ---------- the gateway's wire format ----------
@@ -1999,7 +2013,7 @@ async fn s4_4_planner_searches_run_on_the_server_then_the_loop_reads_them_and_th
     let note = note(&model, 1);
     assert!(note.contains("- cafe: 2 điểm ✓"), "{note}");
     // The server's one search is one of the turn's tool calls.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 1);
+    let left = format!("Còn {} lượt gọi tool", suggest_turn_calls() - 1);
     assert!(note.contains(&left), "{note}");
 }
 
@@ -2028,7 +2042,7 @@ async fn s4_4_planner_widens_a_search_that_finds_too_few_places() {
         "{note}"
     );
     // The search and its widened rerun are two of the turn's tool calls.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
+    let left = format!("Còn {} lượt gọi tool", suggest_turn_calls() - 2);
     assert!(note.contains(&left), "{note}");
 }
 
@@ -2102,7 +2116,7 @@ async fn s4_4_planner_answers_a_repeated_call_from_cache_and_records_a_new_searc
         "{note}"
     );
     // The planned search counts, and so do the repeated call and the new one.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
+    let left = format!("Còn {} lượt gọi tool", suggest_turn_calls() - 3);
     assert!(note.contains(&left), "{note}");
 }
 
@@ -2435,15 +2449,16 @@ async fn s4_4_planner_searches_count_toward_the_12() {
     assert_ne!(t.reply["kind"], "error", "{}", t.reply);
     assert_eq!(seeded(&model, 1).len(), 2);
     let note = note(&model, 1);
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 3);
+    let left = format!("Còn {} lượt gọi tool", suggest_turn_calls() - 3);
     assert!(note.contains(&left), "{note}");
 }
 
 #[tokio::test]
-async fn s4_4_planner_searches_and_the_models_calls_stop_at_12_together() {
+async fn s4_4_planner_searches_and_the_models_calls_stop_at_the_suggest_share_together() {
     // Three server searches (the museum one widened), then the model's calls: the turn stops
-    // at 12 tool calls in all, and the model answers in a last turn without tools.
-    let max = tool_call_limit();
+    // at the suggest share of 7 tool calls in all (changed on 14 Dec 2026: it was the plan's
+    // 12), and the model answers in a last turn without tools.
+    let max = suggest_turn_calls();
     let server = 3;
     let mut steps = vec![planned(
         trip("2026-12-05"),
@@ -2524,7 +2539,7 @@ async fn s4_4_a_repeated_search_without_day_hits_the_cache() {
     assert_eq!(hit["fromCache"], true, "{hit}");
     assert_eq!(hit["count"], 2);
     // The repeated call is not run again, but it counts, like the server's planned search.
-    let left = format!("Còn {} lượt gọi tool", tool_call_limit() - 2);
+    let left = format!("Còn {} lượt gọi tool", suggest_turn_calls() - 2);
     let note = note(&model, 2);
     assert!(note.contains(&left), "{note}");
     assert!(!note.contains("[Agent tìm thêm]"), "{note}");
@@ -2622,14 +2637,14 @@ async fn s4_4_repeated_calls_still_end_the_loop() {
     assert_error_message(&t.reply, ProblemType::AgentFailed);
     // The plan call, one turn per tool call, then the last turn and its one reminder.
     assert!(
-        model.calls() <= 1 + tool_call_limit() + 2,
+        model.calls() <= 1 + suggest_turn_calls() + 2,
         "{} model calls",
         model.calls()
     );
     let sent = model.request(model.calls() - 1);
     let results = tool_results(&sent, "call-search_places");
     // The server's planned search is one of the 12: the model gets the rest.
-    assert_eq!(results.len(), tool_call_limit() - 1);
+    assert_eq!(results.len(), suggest_turn_calls() - 1);
     assert!(results.iter().all(|r| r.contains("fromCache")));
 }
 
@@ -2687,7 +2702,7 @@ async fn s4_4_the_plan_gets_one_reminder() {
 
 #[tokio::test]
 async fn s4_4_the_last_turn_gets_one_reminder() {
-    let max = tool_call_limit();
+    let max = suggest_turn_calls();
     let mut steps: Vec<Step> = (0..max)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
@@ -4332,6 +4347,17 @@ fn full_store() -> InMemoryPlaceStore {
 }
 
 /// The backticked sentence of the contract's section 4.1 that starts with `start`.
+/// The sentence of section 4.4 in backticks that starts with `start`.
+fn sentence_of_4_4(start: &str) -> String {
+    let doc = contract();
+    let section = &doc[doc.find("### 4.4").unwrap()..doc.find("### 4.5").unwrap()];
+    let from = section
+        .find(&format!("`{start}"))
+        .unwrap_or_else(|| panic!("4.4 has no sentence starting with {start}"));
+    let rest = &section[from + 1..];
+    rest[..rest.find('`').unwrap()].to_string()
+}
+
 fn sentence_of_4_1(start: &str) -> String {
     let doc = contract();
     let section = &doc[doc.find("### 4.1").unwrap()..doc.find("### 4.2").unwrap()];
@@ -5125,23 +5151,24 @@ async fn s4_1_a_turn_within_the_limits_says_what_it_used() {
 }
 
 #[tokio::test]
-async fn s4_1_twelve_tool_calls_set_limit_reached_on_the_candidates() {
-    let mut steps: Vec<Step> = (0..12)
+async fn s4_1_the_suggest_share_of_tool_calls_sets_limit_reached_on_the_candidates() {
+    // Changed on 14 Dec 2026: a suggest turn stops at the suggest share (7), not at 12.
+    let cap = suggest_turn_calls();
+    let mut steps: Vec<Step> = (0..cap)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
     steps.push(candidates(&["p001"]));
     let model = Scripted::new(steps);
     let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
     assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
-    assert_eq!(model.choice(12), ToolChoice::None);
+    assert_eq!(model.choice(cap - 1), ToolChoice::Auto);
+    assert_eq!(model.choice(cap), ToolChoice::None);
     let payload = &t.reply["payload"];
     assert_eq!(payload["limitReached"], true, "{payload}");
-    assert_eq!(payload["toolCalls"], 12, "{payload}");
-    let warnings = payload["warnings"].as_array().unwrap();
-    assert!(
-        warnings.iter().any(|w| w.as_str().unwrap().contains("12")),
-        "{payload}"
-    );
+    assert_eq!(payload["toolCalls"], cap, "{payload}");
+    let warning = sentence_of_4_4("Agent đã dùng hết");
+    assert!(warning.contains(&format!("{cap} lượt")), "{warning}");
+    assert_eq!(payload["warnings"][0], warning.as_str(), "{payload}");
 }
 
 #[tokio::test]
@@ -5169,7 +5196,7 @@ async fn s4_1_at_the_deadline_the_places_already_searched_come_back_with_limit_r
     assert!(list.iter().all(|c| c["addedByServer"] == true), "{payload}");
     // The searched café first, as the top-up of section 4.1 orders them.
     assert_eq!(list[0]["placeId"], "p126", "{payload}");
-    let deadline = sentence_of_4_1("Agent đã hết 90 giây");
+    let deadline = sentence_of_4_1("Agent đã hết 50 giây");
     assert!(
         payload["warnings"]
             .as_array()
@@ -5307,9 +5334,10 @@ fn used(kind: MessageKind, tool_calls: u64, seconds: f64) -> NewMessage {
     }
 }
 
-/// Section 4.4: the tool calls the `/agent/suggest` turns of one plan may make in all.
+/// Section 4.4 "Phần của lượt 4.1": the tool calls the `/agent/suggest` turns of one plan may
+/// make in all.
 fn suggest_turn_calls() -> usize {
-    tool_call_limit()
+    limit_of_4_4("lần gọi tool của lượt 4.1")
 }
 
 /// The model calls from call `start` on that offered tools, before the first that did not.
@@ -5446,4 +5474,157 @@ async fn s4_1_a_new_plan_starts_with_the_first_suggest_turn_after_a_schedule() {
     )
     .await;
     assert_eq!(tool_turns_from(&model, 0), suggest_turn_calls());
+}
+
+// ---------- 4.4 the suggest share keeps 5 calls and 40 s for the schedule ----------
+
+/// The chosen places of the code-built schedules below: open on 2026-12-05 from 09:00.
+const CHOSEN: [&str; 3] = ["p001", "p091", "p126"];
+
+#[tokio::test]
+async fn s4_4_a_suggest_turn_that_used_its_share_leaves_5_calls_for_the_schedule() {
+    let cap = suggest_turn_calls();
+    let mut steps: Vec<Step> = (0..cap)
+        .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
+        .collect();
+    steps.push(candidates(&CHOSEN));
+    // The schedule: the 3 seeded calls, then the model's 2, then its last turn.
+    steps.push(calls("compute_cost", json!({ "stops": [] })));
+    steps.push(calls("validate_plan", example_answer()));
+    steps.push(says(example_answer()));
+    let model = Scripted::new(steps);
+    let app = app_with(&model);
+    let t = turn(&app, ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["payload"]["toolCalls"], cap, "{}", t.reply);
+    let id = t.accepted["conversationId"].as_str().unwrap().to_string();
+    let plan = scheduled(
+        &app,
+        with_conversation(plan_body("2026-12-05", &CHOSEN), &id),
+    )
+    .await;
+    let first = cap + 1;
+    assert_eq!(tool_turns_from(&model, first), tool_call_limit() - cap - 3);
+    assert_eq!(seeded_calls_of(&model, first).len(), 3);
+    assert_eq!(plan["toolCalls"], tool_call_limit() - cap, "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_4_a_suggest_turn_ends_at_its_share_of_the_time() {
+    // The plan has 900 ms here, so the suggest share is 500 ms: the deadline offer comes then,
+    // and the schedule turn still has time to ask the model.
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        Step::Hang,
+        says(example_answer()),
+    ]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_planner(true)
+        .with_agent_deadline(Duration::from_millis(900));
+    let app = build_app(&config(), state);
+    let t = turn(&app, ask("Mai đi 4 người, thích cà phê")).await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    assert_eq!(t.reply["payload"]["limitReached"], true, "{}", t.reply);
+    let seconds = t.reply["payload"]["seconds"].as_f64().unwrap();
+    assert!((0.45..0.7).contains(&seconds), "{}", t.reply);
+    let id = t.accepted["conversationId"].as_str().unwrap().to_string();
+    let offered: Vec<String> = t.reply["payload"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+        .map(|c| c["placeId"].as_str().unwrap().to_string())
+        .collect();
+    let mut body = plan_body("2026-12-05", &[]);
+    body["placeIds"] = json!(offered);
+    let plan = scheduled(&app, with_conversation(body, &id)).await;
+    assert_eq!(model.calls(), 3, "the schedule turn asked the model");
+    assert!(plan["stops"].as_array().is_some(), "{plan}");
+}
+
+#[tokio::test]
+async fn s4_4_a_schedule_with_no_call_left_is_built_by_the_server() {
+    let model = Scripted::new(vec![]);
+    let plan = scheduled(&app_after_offer(&model, 12, 1.0), body_into(SPENT, &CHOSEN)).await;
+    assert_eq!(model.calls(), 0, "the model is not asked");
+    assert_code_built(&plan, &CHOSEN);
+    assert_eq!(plan["toolCalls"], 0, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_4_a_schedule_with_no_time_left_is_built_by_the_server() {
+    let model = Scripted::new(vec![]);
+    let plan = scheduled(
+        &app_after_offer(&model, 0, 89.99),
+        body_into(SPENT, &CHOSEN),
+    )
+    .await;
+    assert_eq!(model.calls(), 0, "the model is not asked");
+    assert_code_built(&plan, &CHOSEN);
+}
+
+#[tokio::test]
+async fn s4_4_the_servers_schedule_puts_pinned_places_first_and_passes_the_rules() {
+    let model = Scripted::new(vec![]);
+    let mut body = body_into(SPENT, &CHOSEN);
+    body["pinnedIds"] = json!(["p126"]);
+    let plan = scheduled(&app_after_offer(&model, 12, 1.0), body).await;
+    assert_code_built(&plan, &CHOSEN);
+    assert_eq!(plan["stops"][0]["placeId"], "p126", "{plan}");
+
+    // A budget that fits only the cheapest stops: the others are left out, not a violation.
+    let model = Scripted::new(vec![]);
+    let mut body = body_into(SPENT, &CHOSEN);
+    body["request"]["budgetPerPersonVnd"] = json!(100000);
+    let plan = scheduled(&app_after_offer(&model, 12, 1.0), body).await;
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert!(
+        plan["cost"]["perPersonVnd"].as_i64().unwrap() <= 100000,
+        "{plan}"
+    );
+    assert!(!plan["stops"].as_array().unwrap().is_empty(), "{plan}");
+}
+
+/// A schedule the server built by code (section 4.4 "Lịch server tự xếp"): every chosen place,
+/// no violation, the red warning and its sentence.
+fn assert_code_built(plan: &Value, ids: &[&str]) {
+    assert_eq!(plan["limitReached"], true, "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    let mut placed: Vec<&str> = plan["stops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["placeId"].as_str().unwrap())
+        .collect();
+    placed.sort_unstable();
+    assert_eq!(placed, ids, "{plan}");
+    for stop in plan["stops"].as_array().unwrap() {
+        assert_eq!(stop["items"].as_array().unwrap().len(), 1, "{stop}");
+        assert_eq!(stop["items"][0]["quantity"], 1, "{stop}");
+    }
+    let built = sentence_of_4_4("Kế hoạch không còn đủ");
+    assert!(
+        plan["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str() == Some(built.as_str())),
+        "{plan}"
+    );
+}
+
+/// The calls the server seeded for the schedule turn that is model call `n`.
+fn seeded_calls_of(model: &Scripted, n: usize) -> Vec<String> {
+    model
+        .request(n)
+        .iter()
+        .flat_map(|m| match m {
+            Message::Assistant { tool_calls, .. } => tool_calls.clone(),
+            _ => Vec::new(),
+        })
+        .filter(|c| c.id.starts_with("seed_"))
+        .map(|c| c.name)
+        .collect()
 }
