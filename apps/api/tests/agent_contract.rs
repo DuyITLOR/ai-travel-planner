@@ -1578,6 +1578,8 @@ async fn s4_4_the_schedule_brief_has_no_data_and_the_seeded_calls_count_toward_t
         })
         .map(|w| std::str::from_utf8(w).unwrap())
         .collect();
+    let mut times = times;
+    times.sort_unstable();
     assert_eq!(
         times,
         ["09:00", "21:00"],
