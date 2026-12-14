@@ -411,23 +411,43 @@ Fixed: updated the development command to start both the web application and API
 
 ## 2026-12-04 — the planning agent (Đạt)
 
-Work: Đạt.
-
-Implemented the planning agent behind `/agent/suggest` and `/agent/schedule`, following the project brief and its constraints.
-
-Kept: the contract-first approach (`docs/contract/agent.md`), followed by the implementation of two tool-calling loops through the OpenAI-compatible gateway. The implementation includes 12 tool calls, a 90-second execution limit and two repair rounds. The model cannot independently determine place names or prices; the server validates the generated results against the defined rules.
-
-Verified: tests were added for each implementation stage. The planning agent was tested through the chat interface on `/trips/new`.
+Tool: Claude Code (Opus 5.5).
+Asked for: the agent behind `/agent/suggest` and `/agent/schedule` from our contract
+`docs/contract/agent.md` (`a31beee`): a client for the OpenAI-compatible gateway, the tool loop and
+its three limits.
+Kept: two tool loops in `apps/api/src/agent/run.rs` with `MAX_TOOL_CALLS = 12`, a deadline per run
+and `REPAIR_ROUNDS = 2`; each limit has a test that drives the loop with a scripted fake model
+(`Scripted` in `agent_contract.rs`) and no network.
+Changed: money stays in code. The model's schedule is read by `parse_draft`, which takes only place
+ids, times and quantities; every amount comes from `compute_cost`, and a reason line from the model
+that contains a digit is replaced, so the model cannot state a price or a total that the user then
+reads as ours (`5f1e78b`).
+Changed: the replies came back in markdown, but the chat shows plain text, so `**` and `-` showed
+raw on the screen. The prompt now asks for plain text (`3e6ffae`).
+Changed: nothing in history, but we note it: the limit tests (`fa1b7a6`) landed one second after
+the code (`5f1e78b`), and `5f1e78b` holds the loop, the tools, the validator, the gateway client,
+the store and the routes in one commit of 3,434 lines. That is not one part per commit; we did
+not rewrite it.
+Rejected: nothing.
+By hand: the contract, written before any code, and trying the agent in the chat on `/trips/new`.
 
 ## 2026-12-07 — asynchronous agent responses (Đạt)
 
-Work: Đạt.
-
-Improved the agent response flow to prevent `/agent/suggest` from holding the HTTP connection while waiting for a long-running agent execution.
-
-Implemented: messages are saved before agent execution, the API returns `202 Accepted`, and the agent processes the request in the background. Completed responses are appended to the conversation and delivered through Supabase Realtime.
-
-Fixed: an issue where responses generated during the first turn of a new conversation were saved but not displayed. Added periodic conversation refresh as a fallback while retaining Realtime as the primary delivery mechanism.
+Tool: Claude Code (Opus 5.5).
+Asked for: `/agent/suggest` should stop holding the HTTP connection for up to 90 s; on the slow
+gateway it often ended in `502`.
+Kept: the user's message is saved first, the api answers `202`, the agent runs in the background,
+and its reply is appended to the conversation and reaches the web through Supabase Realtime
+(`7c33db0`, `83a781d`, Realtime on `agent_messages` in `50afee0`).
+Rejected: a new `/v2/agent/suggest` next to the old one, which the first contract change proposed
+(`9565152`). Nothing outside our own web calls the agent yet, so keeping a v1 that waits next to a
+v2 that answers at once only doubles the code. `/agent/suggest` itself answers `202` (`4778aea`).
+Changed: on the first turn of a new conversation, a reply that came 3.4 s after the `202` was saved
+but never shown. `SUBSCRIBED` arrived before Supabase was following the table, so the event was
+missed, and the one read after `SUBSCRIBED` was earlier than the reply. While a turn waits, the web now rereads the conversation
+every 4 s until the reply or 130 s, with Realtime still the fast path (contract `da1cd19`, code
+`44213de`).
+By hand: reproducing the lost reply and deciding to drop the `/v2` path.
 
 ## 2026-12-09 — weather and interface redesign (Duy)
 
@@ -452,35 +472,68 @@ arguments by the README's names (`place`, `from`/`to`, `member`, `date`) while t
 Rejected: nothing.
 By hand: the decision which teammate checks the argument names.
 
-## 2026-12-10 — agent tools and gateway (Đạt)
+## 2026-12-10 — agent tools, limits and the Gemini gateway (Đạt)
 
-Work: Đạt.
-
-Implemented the seven tools required by the project brief: `get_profile`, `search_places`, `get_menu`, `get_travel_time`, `get_weather`, `compute_cost`, and `validate_plan`.
-
-Implemented: weather-related validation, individual member budget limits and group budget validation.
-
-Verified: the agent respects the 90-second execution limit and 120-second turn limit. Also addressed compatibility issues with Gemini's OpenAI-compatible endpoint when processing tool-call responses.
+Tool: Claude Code (Opus 5.5).
+Asked for: the seven tools of the brief (`get_profile`, `search_places`, `get_menu`,
+`get_travel_time`, `get_weather`, `compute_cost`, `validate_plan`), the rain and group-budget rules,
+and an agent that still answers when the gateway is slow.
+Changed: the 300-second deadline. To stop slow gateway answers from failing, `ca377c0` (with its
+contract change `956f748`) raised the agent's deadline from 90 s to 300 s and the turn limit from
+120 s to 330 s, and in the same commit edited the asserts in `agent_contract.rs`
+(`s4_1_the_turn_limit_is_the_contracts_120_seconds` became `…_330_seconds`) so the limit tests
+passed again. That breaks the brief's 90-second limit, and it is a test loosened in the commit that
+turned it green. We put the brief's limits back 22 minutes later: contract `0dd5e6d`, code
+`98315d8`, 90 s per run and 120 s per turn. A slow model now ends with the best draft and a
+warning. The commit stays in the history; we did not rebase it away.
+Rejected: waiting longer for the model as the answer to a slow gateway.
+Changed: on Gemini the second model call of every turn answered `400`. Gemini's OpenAI-compatible
+endpoint puts a `thought_signature` in a tool call's `extra_content` and refuses the next request
+when the assistant's tool call comes back without it. The client now sends `extra_content` back
+(`0faa2e8`).
+Kept: `get_profile` and `get_weather` take no user from the model: they answer from what the server
+read for the signed-in user (`AuthUser`) when the turn began, and `get_profile` returns interests
+only, never a name, an email or an id. `rain-outdoor` uses hourly rain within the 7-day forecast;
+`over-budget` uses the lowest member cap and `over-group-budget` the group total (`98315d8`).
+Not done: the group total and the members' caps that the agent plans with still come from the
+request body, not from the trip. Save checks the plan again with the trip's own numbers, so nothing
+over a cap reaches the group, but the agent can plan against wrong numbers.
+By hand: the decision to go back to 90 s rather than keep a limit the brief does not allow.
 
 ## 2026-12-10 — saved itineraries (Đạt)
 
-Work: Đạt.
-
-Implemented itinerary management, including saving, reading, replacing and deleting itineraries. Developed the wizard and manual itinerary builder.
-
-Extended: itinerary support from one day to up to seven days, including a trip-wide budget. Updated the database, API, shared schemas and web interface to support the new structure.
+Tool: Claude Code (Opus 5.5).
+Asked for: save, read, replace and delete an itinerary, the six-step wizard with a manual builder,
+then itineraries of up to seven days with one budget for the whole trip.
+Kept: contract first each time (`e99c1ae`, then `3ed09ac` for seven days), then the database with
+owner-only RLS (`a2034a0`, `50a9057`), the api (`f717bea`, `8e497d7`), the shared schemas and the
+web. Every save runs the validator again, including on a plan changed by hand.
+Changed: the contract's examples were not complete: the check example had no day and the itinerary
+example had a partial `DayView`, so a client copying them would send or expect the wrong shape.
+Both examples fixed before the code (`a7e86d9`, `5c386e6`).
+Changed: going back from the schedule to the agent's places ran the agent again. The last result is now kept in the tab's `sessionStorage`; a changed request
+or "Tạo lại" runs the agent, and it is cleared once the plan is saved (`675f6b6`).
+Rejected: nothing.
+By hand: nothing in the code.
 
 ## 2026-12-10 — agent CLI and evaluation (Đạt)
 
-Work: Đạt.
-
-Implemented the evaluation CLI to execute the requests from the published evaluation dataset and record the results.
-
-Implemented: tool-call logging using the exact tool names and arguments required by the evaluation README. Added candidate-place ordering, schedule generation and plan validation.
-
-Verified: the evaluation run using `gemini-3.5-flash` achieved 0 violations across 75/75 tool calls, with a p90 execution time of 28 seconds.
-
-Identified: a difference between the application's agent argument names and the evaluation specification. Documented the discrepancy in the self-assessment.
+Tool: Claude Code (Opus 5.5).
+Asked for: a command that runs the class eval's requests through our agent and writes
+`plans.jsonl` and `tool-log.jsonl` in the format of `eval/README.md`.
+Kept: the fallback architecture of brief section 5 (`fbe7bcc`): code calls the tools in a fixed
+order, the model only ranks the candidate places, a greedy scheduler places the times. The CLI
+reads weather from the data folder, never from the live forecast. The committed run on the dev set
+(`cf4aeab`): 0 violations, 75/75 tool calls with the correct structure, p90 28 s, at most 10 tool
+calls. `eval/` is kept as published (`b8b2dd5`) and never edited.
+Changed: the eval scores tool arguments by the README's names (`place`, `from`/`to`, `member`,
+`date`), while the app's agent uses our contract's `placeId`, `fromPlaceId`. Dâng found it reading
+the eval zip (entry above). The CLI's log uses the README names; the app's agent keeps its own, and
+the self-assessment says the eval measures the CLI, not the app's loop.
+Rejected: nothing.
+Not done: the CLI bounds its tool calls at 12 by planning them in advance, but it has no 90-second
+deadline for a whole request and no test with a fake model.
+By hand: running the dev set and re-scoring it with `eval.mjs`.
 
 ## 2026-12-10 — deployment and continuous delivery (Duy)
 
