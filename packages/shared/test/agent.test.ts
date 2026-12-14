@@ -495,7 +495,8 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       role: 'assistant',
       kind: 'question',
       text: 'Bạn đi mấy giờ?',
-      payload: { questions: [] },
+      // The 4.8 row holds no toolCalls or seconds: read as 0, 0 (4.1, changed on 14 Dec 2026).
+      payload: { questions: [], toolCalls: 0, seconds: 0 },
       contextTokens: 3120,
       createdAt: '2026-12-07T07:45:00.123456+00:00',
     });
