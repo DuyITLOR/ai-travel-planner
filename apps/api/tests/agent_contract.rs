@@ -5652,12 +5652,10 @@ async fn s4_4_one_place_seeds_no_travel_time_and_the_prompt_says_so() {
     let plan = scheduled(&app_with(&model), plan_body("2026-12-05", &["p001"])).await;
     let names: Vec<String> = seeded_calls(&model).into_iter().map(|c| c.0).collect();
     assert_eq!(names, ["get_menu", "get_weather"]);
-    for (_, _, result) in seeded_calls(&model) {
-        assert!(
-            result.get("error").is_none(),
-            "a seeded call failed: {result}"
-        );
-    }
+    // The menu call runs; the weather answers an error only because this state has no forecast
+    // (section 4.4: a day without a forecast is a tool error, the turn goes on).
+    let menu = &seeded_calls(&model)[0].2;
+    assert!(menu.get("error").is_none(), "{menu}");
     assert_eq!(plan["toolCalls"], 2, "{plan}");
     let prompt = system_prompt(&model, 0);
     assert!(
