@@ -178,6 +178,10 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   (`https://generativelanguage.googleapis.com/v1beta/openai`). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
   được với cùng code.
 - Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
+- `AGENT_PROMPT_LOG` (tuỳ chọn, mặc định tắt): đường dẫn một file; khi đặt, api và Agent CLI nối mỗi request gửi tới
+  model thành một dòng JSON (`at`, `turn`, `conversationId`, `toolChoice`, tên `tools`, mảng `messages`), không bao
+  giờ có API key hay header. Dùng để tự kiểm tra prompt không chứa tên, email hay id người dùng: xem mục 4.9 của
+  [`docs/contract/agent.md`](docs/contract/agent.md). Không đặt thì không ghi gì.
 - Spending cap: key thuộc một Google Cloud project **không gắn billing account** (free tier). Không có billing thì
   Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
   cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget
