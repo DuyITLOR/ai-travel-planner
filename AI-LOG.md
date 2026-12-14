@@ -788,4 +788,10 @@ repair rounds or a code-built schedule (`7e6f1fd`, `7f5f6db`, `254154e`); 65 s f
 request names the searched places instead of failing (`35ef50d`, `87cb6f4`, `bc2e488`); error turns store
 their usage, and a second post while a turn runs is `409 turn-in-progress` (`52f59e5`, `3a717c8`,
 `3c220aa`).
-By hand: (to be filled in by the team)
+Not done: a prompt log from a real model run. The CLI was run on the dev set with `AGENT_PROMPT_LOG` on
+December 14; Google answered `429` to all 24 model calls (the free tier's daily quota was spent), every plan
+fell back to ranking by interests, and that run was not committed: `runs/dev` stays the run of December 10.
+By hand (Duy): the decision to have the tag graded once more against the rubric before the deadline and to
+fix what it found; reading each round's result before the next one started; the decision to leave the
+history as it is (`ca377c0` and the late Save tests stay, nothing rebased) and to keep the claimed total at
+94; and the decision to merge PR #67 and move the tag `pa3` to it.
