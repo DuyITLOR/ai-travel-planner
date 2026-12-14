@@ -12,7 +12,7 @@ Submitted tag: `pa3`
 | Agent CLI eval, dev set  | [`runs/dev/`](runs/dev/): `plans.jsonl`, `tool-log.jsonl`, `eval-report.txt` (ends in `PASS`), `eval-summary.json`       |
 | Pull requests            | `git log --first-parent main`: every change reached `main` as a merge commit of a PR with the four required checks green |
 | CI run for the tag `pa3` | https://github.com/DuyITLOR/ai-travel-planner/actions/workflows/ci.yml?query=branch%3Apa3                                |
-| Video, under 5 minutes   | VIDEO_LINK                                                                                                               |
+| Video, under 5 minutes   | https://youtu.be/_eRhm2HyVlE (3:58, on the deployment: search, the group, the agent, both confirmations, Save)           |
 | Test accounts            | [below](#test-accounts): four members of one group, password `123456`                                                    |
 
 ## Test accounts
@@ -35,6 +35,10 @@ refused with `422 plan-rejected` and never reaches the group.
 
 The agent calls `gemini-3.5-flash` on Google's free tier, which allows a small number of requests per
 day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video shows a full run.
+
+In the video (recorded 14/12) the group still had a fifth member, a teammate's own account with a cap of
+1,000 VND, so the save into the group is refused by the server's rules and the plan is then saved for one
+person; that is the validator on Save at work, not a fault.
 
 ## Where each criterion lives
 
