@@ -342,7 +342,11 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     if (hit.data?.kind !== 'candidates') throw new Error('a candidates message');
     expect(hit.data.payload.limitReached).toBe(true);
 
-    const { limitReached: _l, toolCalls: _t, seconds: _s, ...older } = candidates;
+    const older = Object.fromEntries(
+      Object.entries(candidates).filter(
+        ([k]) => !['limitReached', 'toolCalls', 'seconds'].includes(k),
+      ),
+    );
     const read = offer(older);
     if (read.data?.kind !== 'candidates') throw new Error('a candidates message');
     expect(read.data.payload.limitReached).toBe(false);
