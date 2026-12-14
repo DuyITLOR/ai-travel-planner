@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { Plan, Problem, SAVE_PLAN_PROBLEMS, problemSlug } from '../src';
+import { PROBLEM_TYPE_BASE, Plan, Problem, SAVE_PLAN_PROBLEMS, problemSlug } from '../src';
 
 const contract = readFileSync(
   fileURLToPath(new URL('../../../docs/contract/save-plan.md', import.meta.url)),
@@ -47,6 +47,20 @@ describe('save-plan contract (docs/contract/save-plan.md)', () => {
       }),
     );
     expect(fromDoc).toEqual(SAVE_PLAN_PROBLEMS);
+  });
+
+  it('the retired save (section 0) answers 410 endpoint-retired, and its example parses', () => {
+    expect((SAVE_PLAN_PROBLEMS as Record<string, unknown>)['endpoint-retired']).toEqual({
+      status: 410,
+      title: 'Endpoint retired',
+    });
+    const retired = httpBodies().find(
+      (b) => (b as { type?: string }).type === `${PROBLEM_TYPE_BASE}endpoint-retired`,
+    );
+    expect(retired).toBeDefined();
+    const parsed = Problem.parse(retired);
+    expect(problemSlug(parsed)).toBe('endpoint-retired');
+    expect(parsed.detail).toContain('POST /itineraries');
   });
 });
 
