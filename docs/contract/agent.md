@@ -232,7 +232,7 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
 | `cost.groupBudgetVnd`       | `groupBudgetVnd` của request; không có (không phải `null`) khi request không có                         |
 | `violations`                | các vi phạm còn lại sau khi Agent đã sửa (mục 4.5). Rỗng khi lịch qua hết luật                          |
 | `complete`                  | `true` khi và chỉ khi `violations` rỗng. `false`: web hiện cảnh báo đỏ, lịch chỉ là bản nháp            |
-| `limitReached`              | `true` khi lượt đã chạm một giới hạn của mục 4.4: hết 12 lần gọi tool, hết 90 giây, hay hết 2 vòng sửa mà còn vi phạm. Khi đó web hiện cảnh báo đỏ, kể cả khi `complete` là `true`. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `false` |
+| `limitReached`              | `true` khi lượt đã thật sự chạm một giới hạn của mục 4.4: một lần gọi tool bị từ chối vì kế hoạch đã hết 12 lần (kể cả một lần server tự chạy khi mở lượt 4.2 mà không còn phần để chạy), hết 90 giây, hết 2 vòng sửa mà còn vi phạm, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối cùng rồi trả lời là **không** chạm giới hạn: `false`. Khi `true` web hiện cảnh báo đỏ, kể cả khi `complete` là `true`. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `false` |
 | `toolCalls`                 | số lần gọi tool của lượt 4.2 này (số nguyên 0–12), kể cả các lần server tự chạy (mục 4.4 "Mở lượt 4.2"). Tính vào giới hạn của kế hoạch: một lượt 4.2 nữa từ cùng tin `candidates` chỉ còn phần còn lại (mục 4.4). Tin lưu trước 14 Dec 2026 không có: đọc là `0` |
 | `seconds`                   | thời gian Agent của lượt 4.2 này (số ≥ 0, làm tròn lên tới mili giây), tính vào kế hoạch như `toolCalls`. Tin lưu trước 14 Dec 2026 không có: đọc là `0` |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
@@ -427,8 +427,8 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`), sau câu về id bị bỏ nếu có. Danh sách
   ngắn không bao giờ im lặng.
 - `limitReached`, `toolCalls`, `seconds` của `payload` dạng `candidates`: phần giới hạn lượt này đã dùng
-  (mục 4.4). `limitReached` là `true` khi lượt chạm phần của các lượt 4.1 (7 lần gọi tool hoặc 50 giây
-  của kế hoạch, mục 4.4); khi đó `warnings` ghi giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
+  (mục 4.4). `limitReached` là `true` khi lượt thật sự chạm phần của các lượt 4.1 (mục 4.4): một lần gọi
+  tool bị từ chối vì đã đủ 7 lần, hoặc hết 50 giây. Dùng đủ 7 lần rồi trả lời mà không gọi thêm là `false`. Khi `true` `warnings` ghi giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
   nguyên 0–12) là số lần gọi tool của lượt, kể cả các lượt tìm server tự chạy; `seconds` (số ≥ 0, làm tròn
   lên tới mili giây) là thời gian Agent của lượt, từ lúc Agent bắt đầu tới khi có câu trả lời. Lượt 4.2 sau
   tin này trong cùng cuộc chỉ còn phần kế hoạch còn lại (mục 4.4). Tin lưu trước 14 Dec 2026 không có ba
@@ -610,8 +610,10 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 - **Phần của lượt 4.1.** Các lượt 4.1 của một kế hoạch dùng chung tối đa **7 lần gọi tool của lượt 4.1**
   và **50 giây**; kế hoạch luôn giữ lại ít nhất 5 lần gọi tool và 40 giây cho lượt 4.2 (3 lần server tự
   chạy khi mở lượt 4.2 và 2 lần cho `compute_cost`, `validate_plan`). Lượt 4.1 vì vậy chạy với 7 trừ phần
-  các lượt 4.1 trước của kế hoạch đã dùng, và 50 trừ phần giây đó; đủ 7 lần thì model trả lời ở lượt cuối
-  không có tool, tin `candidates` có `limitReached` `true` và `warnings` có câu
+  các lượt 4.1 trước của kế hoạch đã dùng, và 50 trừ phần giây đó. Đủ 7 lần thì model được thêm một lượt
+  không có tool để trả lời; đủ 7 lần tự nó **không** phải chạm giới hạn. Chỉ khi một lần gọi tool bị từ chối
+  (model gọi quá phần còn lại trong cùng một lượt, hoặc vẫn trả lần gọi tool ở lượt không có tool) thì tin
+  `candidates` có `limitReached` `true` và `warnings` có câu
   `Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.`
   Server cấu hình thời gian kế hoạch khác 90 giây thì 50 và 40 giây đổi theo cùng tỉ lệ (5/9 và 4/9).
 - **Lượt 4.1 không còn phần nào.** Lượt 4.1 bắt đầu mà phần của lượt 4.1 (ở trên) còn lại không còn
@@ -625,6 +627,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   bước lập kế hoạch bên dưới). Số lần gọi tool lượt ghi lại (`tool_calls` trong dòng log của lượt, số
   lượt còn lại báo cho model) gồm cả các lần server tự chạy. Đủ 12 lần thì model trả lời ở một lượt
   cuối không có tool; lần gọi vượt giới hạn trong cùng một lượt được trả lỗi cho model, không chạy.
+- **Chạm giới hạn lần gọi tool** nghĩa là một lần gọi bị từ chối: lần gọi vượt phần còn lại trong cùng một
+  lượt, lần gọi tool model vẫn trả ở lượt không có tool (không chạy), hay một lần server tự chạy khi mở lượt
+  4.2 mà không còn phần để chạy. Dùng đúng tới lần cuối rồi trả lời thì không phải chạm giới hạn:
+  `limitReached` là `false` và `warnings` không có câu về lần gọi tool. Ở lượt không có tool, model vẫn được
+  sửa lịch theo các vòng sửa (sửa không cần tool).
 - **Mở lượt 4.2.** Tin đầu tiên của model chỉ có `request`, mã và tên các điểm đã chọn và điểm nào được
   ghim: không giờ mở, món, giá, phút đi đường hay giờ mưa. Những thứ đó chỉ tới model qua tool: trước lần
   gọi model đầu tiên, server tự chạy ba lần gọi tool thật, theo thứ tự `get_menu` với `placeIds` (mọi điểm
@@ -637,12 +644,12 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   `get_weather`. Prompt hệ thống của lượt nêu đúng các tool server đã chạy, theo thứ tự (dạng
   `Server đã gọi sẵn get_menu, get_weather`), và đúng số lần gọi tool model còn lại sau chúng (dạng
   `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy.
-- Chạm giới hạn ở 4.2 mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
-  là `true` và `warnings` ghi giới hạn đã chạm. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached`
+- Chạm giới hạn ở 4.2 (một lần gọi tool bị từ chối, hết thời gian hay hết vòng sửa) mà đã có bản lịch: tin
+  `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached` là `true` và `warnings` ghi giới hạn đã chạm. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached`
   `true` (mục 4.1).
 - **Lịch server tự xếp.** Lượt 4.2 bắt đầu mà phần kế hoạch còn lại quá ít để gọi model (không còn lần gọi
-  tool nào, hoặc dưới 5 giây, tức 1/18 thời gian kế hoạch), hoặc chạm giới hạn mà chưa có bản lịch nào
-  (kể cả khi lượt cuối sau khi hết lượt gọi tool vẫn sai định dạng): server không trả `agent-failed` mà tự
+  tool nào, hoặc dưới 5 giây, tức 1/18 thời gian kế hoạch), hoặc chạm giới hạn hay dùng hết lần gọi tool mà
+  chưa có bản lịch nào (kể cả khi lượt cuối sau khi hết lượt gọi tool vẫn sai định dạng): server không trả `agent-failed` mà tự
   xếp lịch bằng code từ các điểm đã chọn, không gọi model. Các điểm ghim trước, rồi các điểm còn lại, theo
   thứ tự `placeIds`; mỗi điểm vào giờ sớm nhất (bước 5 phút) sau điểm trước cộng phút đi xe máy, nằm trọn
   trong khung giờ chuyến đi và một khung giờ mở cửa ngày đi, không chạm giờ mưa trên 60% nếu ngoài trời, ở
@@ -908,3 +915,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Mở lượt 4.2 (4.4): một điểm thì server không chạy `get_travel_time` (trước đây chạy, nhận lỗi và mất một lần gọi tool); prompt hệ thống nêu đúng các tool đã chạy và số lần gọi tool còn lại (trước đây luôn nói ba lần đã chạy). Response không đổi. |
 | 14 Dec 2026 | 4.9 nói rõ chữ nào không phải kết quả tool tới model (prompt, chữ người dùng gõ, yêu cầu chuyến đi với số người, tổng và cap chỉ là con số, câu nhắc và danh sách vi phạm của vòng sửa) và rằng dữ liệu điểm chỉ tới qua kết quả tool, ngoài lời vi phạm của vòng sửa. Không đổi hành vi. |
 | 14 Dec 2026 | Ranh giới kế hoạch (4.4): một kế hoạch mới cũng bắt đầu ở lượt 4.1 sau một tin `candidates` (đề xuất mới thay đề xuất cũ) và sau tin `question` kết thúc kế hoạch; lượt 4.2 thuộc kế hoạch của tin `candidates` mới nhất. Lượt 4.1 bắt đầu khi phần của lượt 4.1 đã hết thì không gọi model mà trả tin `question` cố định với `limitReached` `true` (mới, tuỳ chọn trong `payload` của `question`). Trước đây phần của lượt 4.1 cộng mọi tin `question` và `candidates` từ tin `schedule` cuối, nên vài lượt hỏi lại hay một lần "gợi ý khác" làm mọi tin sau đó của cuộc thành `agent-failed` mãi mãi. |
+| 14 Dec 2026 | `limitReached` (mục 3, 4.1, 4.4) chỉ `true` khi một giới hạn thật sự chạm: một lần gọi tool bị từ chối (vượt phần còn lại trong lượt, trả ở lượt không có tool, hay lần server tự chạy khi mở 4.2 không còn phần), hết thời gian, hết vòng sửa, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối rồi trả lời là `false`. Ở lượt không có tool model vẫn được sửa lịch theo vòng sửa. Trước đây `limitReached` bật ngay khi số lần gọi bằng mức trần, nên một lượt 4.1 bình thường dùng đủ 7 lần và lượt 4.2 bình thường dùng đủ 5 lần đều bị cảnh báo đỏ. |
