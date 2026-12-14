@@ -44,6 +44,8 @@ pub enum ProblemType {
     AgentFailed,
     AgentUnavailable,
     ConversationNotFound,
+    /// docs/contract/agent.md step 6a: a turn of the conversation is still running.
+    TurnInProgress,
     WeatherUnavailable,
     NotTripOwner,
     NotOwnCap,
@@ -97,7 +99,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/agent.md`.
-    pub const AGENT: [ProblemType; 12] = [
+    pub const AGENT: [ProblemType; 13] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -110,6 +112,7 @@ impl ProblemType {
         Self::DatabaseUnavailable,
         Self::ConversationNotFound,
         Self::TripNotFound,
+        Self::TurnInProgress,
     ];
 
     /// The problems of `docs/contract/travel-profile.md`.
@@ -221,6 +224,7 @@ impl ProblemType {
             Self::AgentFailed => "agent-failed",
             Self::AgentUnavailable => "agent-unavailable",
             Self::ConversationNotFound => "conversation-not-found",
+            Self::TurnInProgress => "turn-in-progress",
             Self::WeatherUnavailable => "weather-unavailable",
             Self::NotTripOwner => "not-trip-owner",
             Self::NotOwnCap => "not-own-cap",
@@ -256,7 +260,10 @@ impl ProblemType {
             | Self::InviteNotFound
             | Self::ItineraryNotFound
             | Self::PlaceNotFound => StatusCode::NOT_FOUND,
-            Self::VersionConflict | Self::TripFull | Self::CheckinRequired => StatusCode::CONFLICT,
+            Self::VersionConflict
+            | Self::TripFull
+            | Self::CheckinRequired
+            | Self::TurnInProgress => StatusCode::CONFLICT,
             Self::InviteExpired => StatusCode::GONE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -298,6 +305,7 @@ impl ProblemType {
             Self::AgentFailed => "The planning agent gave no usable answer",
             Self::AgentUnavailable => "The planning agent is unavailable",
             Self::ConversationNotFound => "Conversation not found",
+            Self::TurnInProgress => "A turn of this conversation is still running",
             Self::WeatherUnavailable => "Weather unavailable",
             Self::NotTripOwner => "Not the trip's owner",
             Self::NotOwnCap => "Not your own cap",

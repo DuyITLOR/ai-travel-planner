@@ -5872,6 +5872,13 @@ async fn s2_6a_409_while_a_turn_of_the_conversation_is_running() {
     let app = app_history(&model, &history(Mode::Working));
     let res = post(&app, "/agent/suggest", ask("Mai đi chơi")).await;
     let (id, message_id) = accepted(&res);
+    // The background turn has reached the model and waits there.
+    for _ in 0..400 {
+        if model.calls() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 
     // The turn is running: another suggest or a schedule into the same conversation is 409,
     // and nothing is saved.
@@ -5911,7 +5918,8 @@ async fn s2_6a_409_while_a_turn_of_the_conversation_is_running() {
 
 #[tokio::test]
 async fn s2_6a_a_turn_that_stops_before_the_202_holds_nothing() {
-    // A post refused at a later step (an unknown trip) leaves the conversation free.
+    // A post refused at a later step (the trip cannot be read here: no trip store) leaves the
+    // conversation free.
     let model = always_asks();
     let app = app_history(&model, &history(Mode::Working));
     let id = start_conversation(&app, LINH, "Mai đi chơi").await;
@@ -5921,7 +5929,7 @@ async fn s2_6a_a_turn_that_stops_before_the_202_holds_nothing() {
         with_trip(with_conversation(ask("4 người"), &id), Uuid::from_u128(9)),
     )
     .await;
-    assert_problem(&refused, ProblemType::TripNotFound);
+    assert_problem(&refused, ProblemType::DatabaseUnavailable);
     let next = turn(&app, with_conversation(ask("4 người"), &id)).await;
     assert_eq!(next.reply["kind"], "question", "{}", next.reply);
 }

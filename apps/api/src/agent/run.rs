@@ -144,6 +144,15 @@ pub enum AgentError {
     Store(StoreError),
 }
 
+/// A turn that ended without an answer, with what it used of the plan's limits: the `error`
+/// message stores both, and they count toward the plan (section 4.1, 4.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnFailure {
+    pub error: AgentError,
+    pub tool_calls: usize,
+    pub seconds: f64,
+}
+
 impl From<StoreError> for AgentError {
     fn from(e: StoreError) -> Self {
         Self::Store(e)
@@ -714,7 +723,7 @@ pub async fn suggest(
     today: NaiveDate,
     budget: Budget,
     planner: bool,
-) -> Result<SuggestOutcome, AgentError> {
+) -> Result<SuggestOutcome, TurnFailure> {
     let started = Instant::now();
     let mut stats = Stats::default();
     // Section 4.4: the suggest turns keep 5 calls and 25 s of the plan for its schedule turn.
@@ -749,12 +758,19 @@ pub async fn suggest(
     };
     log_run("suggest", &stats, started, outcome);
     let seconds = seconds_used(started.elapsed());
-    result.map(|reply| SuggestOutcome {
-        reply,
-        context: stats.max_context,
-        tool_calls: stats.tool_calls.min(max_calls),
-        seconds,
-    })
+    let tool_calls = stats.tool_calls.min(max_calls);
+    result
+        .map(|reply| SuggestOutcome {
+            reply,
+            context: stats.max_context,
+            tool_calls,
+            seconds,
+        })
+        .map_err(|error| TurnFailure {
+            error,
+            tool_calls,
+            seconds,
+        })
 }
 
 /// Where the tools of `/agent/suggest` read from, and the group the turn plans for.
@@ -1288,7 +1304,7 @@ pub async fn schedule(
     data: &PlaceData,
     budget: Budget,
     briefing: &Briefing,
-) -> Result<ScheduleReply, AgentError> {
+) -> Result<ScheduleReply, TurnFailure> {
     let started = Instant::now();
     let mut stats = Stats::default();
     let allowed: HashSet<String> = ids.iter().cloned().collect();
@@ -1327,11 +1343,17 @@ pub async fn schedule(
     }
     log_run("schedule", &stats, started, outcome);
     let seconds = seconds_used(started.elapsed());
-    result.map(|reply| ScheduleReply {
-        tool_calls: stats.tool_calls,
-        seconds,
-        ..reply
-    })
+    result
+        .map(|reply| ScheduleReply {
+            tool_calls: stats.tool_calls,
+            seconds,
+            ..reply
+        })
+        .map_err(|error| TurnFailure {
+            error,
+            tool_calls: stats.tool_calls,
+            seconds,
+        })
 }
 
 /// What a turn may use: the tool calls and the moment the plan's limits leave it.

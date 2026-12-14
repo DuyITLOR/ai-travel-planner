@@ -97,6 +97,14 @@ function describe(e: unknown): Failure {
   if (e.slug === 'agent-failed') {
     return { text: 'Agent chưa trả lời được, thử lại.', signIn: false, canRetry: true };
   }
+  if (e.slug === 'turn-in-progress') {
+    // Mục 2 bước 6a: lượt trước của cuộc (vd đã bấm Dừng) chưa xong; tin này chưa được lưu.
+    return {
+      text: 'Agent vẫn đang trả lời tin trước của cuộc này. Đợi tin đó tới rồi thử lại nhé.',
+      signIn: false,
+      canRetry: true,
+    };
+  }
   const clientError = CLIENT_ERRORS.get(e.slug);
   if (clientError) {
     return { text: clientError, signIn: false, canRetry: false };

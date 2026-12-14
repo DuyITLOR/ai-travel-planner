@@ -339,6 +339,10 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         /** Open set, like problem types: a slug of section 2. */
         type: z.string().min(1),
         status: z.number().int().min(100).max(599),
+        /** Section 4.1: tool calls of the failed turn; they count toward the plan (4.4). Messages stored before 14 Dec 2026 lack it. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the failed turn; they count toward the plan (4.4). */
+        seconds: z.number().min(0).default(0),
       })
       .passthrough(),
   ),
@@ -421,5 +425,6 @@ export const AGENT_PROBLEMS = {
   'database-unavailable': { status: 503, title: 'Database unavailable' },
   'conversation-not-found': { status: 404, title: 'Conversation not found' },
   'trip-not-found': { status: 404, title: 'Trip not found' },
+  'turn-in-progress': { status: 409, title: 'A turn of this conversation is still running' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
 export type AgentProblemSlug = keyof typeof AGENT_PROBLEMS;

@@ -35,9 +35,10 @@ use crate::{
             parse_schedule_body, parse_suggest_body, selection_text,
         },
         prompt_log::{Logged, TurnKind},
-        run::{self, AgentError},
+        run::{self, AgentError, TurnFailure},
         store::StoreError,
         tools::Briefing,
+        turns::TurnSlot,
     },
     auth::AuthUser,
     itineraries::model::tighten_to_trip,
@@ -186,6 +187,32 @@ async fn earlier_messages(
             .map(|c| c.messages)
             .map_err(conversation_problem),
         None => Ok(Vec::new()),
+    }
+}
+
+/// 6a. A turn of this conversation is still running.
+fn turn_in_progress() -> Problem {
+    Problem::new(
+        ProblemType::TurnInProgress,
+        "A turn of this conversation is still running; send again once its reply has arrived.",
+    )
+}
+
+/// 6a. Holds the conversation's slot for this turn, before anything of it is read, so two
+/// posts into one conversation never both get its remaining budget (section 4.4). `None` for a
+/// new conversation, which gets its slot once created.
+fn claim_turn(
+    state: &AppState,
+    user: Uuid,
+    conversation: Option<Uuid>,
+) -> Result<Option<TurnSlot>, Problem> {
+    match conversation {
+        Some(id) => state
+            .agent_turns
+            .claim(user, id)
+            .map(Some)
+            .ok_or_else(turn_in_progress),
+        None => Ok(None),
     }
 }
 
@@ -448,30 +475,60 @@ fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option
 }
 
 /// Sections 4.1 and 4.2: the `error` message that ends a background turn without an answer;
-/// its `payload` is the section 4.7 `{ type, status }`.
-fn error_message(kind: ProblemType) -> NewMessage {
+/// its `payload` is the section 4.7 `{ type, status, toolCalls, seconds }`, the last two what
+/// the turn used of the plan, which count toward it (section 4.4).
+fn error_message(kind: ProblemType, tool_calls: usize, seconds: f64) -> NewMessage {
     let text = match kind {
         ProblemType::AgentFailed => "Agent chưa trả lời được, bạn thử lại nhé.",
         ProblemType::AgentUnavailable => "Agent đang tạm nghỉ, bạn thử lại sau ít phút nhé.",
         ProblemType::DatabaseUnavailable => "Chưa đọc được dữ liệu, bạn thử lại sau nhé.",
         _ => "Máy chủ gặp lỗi, bạn thử lại sau nhé.",
     };
-    let body = json!({ "type": kind.slug(), "status": kind.status().as_u16() });
+    let body = json!({
+        "type": kind.slug(),
+        "status": kind.status().as_u16(),
+        "toolCalls": tool_calls,
+        "seconds": seconds,
+    });
     NewMessage::assistant(MessageKind::Error, text, body)
+}
+
+/// What a turn used when it is known only as a whole: past `agent_turn_timeout` it is every tool
+/// call the turn could still make and the time it ran (section 4.1 `error`).
+#[derive(Clone, Copy)]
+struct TimedOut {
+    tool_calls: usize,
+    started: tokio::time::Instant,
 }
 
 /// The one assistant message that ends a background turn: the reply, or an `error` for a failed
 /// run, a reply that cannot be encoded, or a turn past `agent_turn_timeout` (`agent-failed`).
+/// An `error` stores what the turn used (section 4.1).
 fn turn_message<T>(
-    outcome: Result<Result<T, AgentError>, tokio::time::error::Elapsed>,
+    outcome: Result<Result<T, TurnFailure>, tokio::time::error::Elapsed>,
     reply: impl FnOnce(T) -> Option<NewMessage>,
+    timed_out: TimedOut,
 ) -> NewMessage {
     match outcome {
-        Ok(Ok(done)) => reply(done).unwrap_or_else(|| error_message(ProblemType::Internal)),
-        Ok(Err(err)) => error_message(agent_error_kind(&err)),
+        Ok(Ok(done)) => reply(done).unwrap_or_else(|| {
+            error_message(
+                ProblemType::Internal,
+                0,
+                run::seconds_used(timed_out.started.elapsed()),
+            )
+        }),
+        Ok(Err(failure)) => error_message(
+            agent_error_kind(&failure.error),
+            failure.tool_calls,
+            failure.seconds,
+        ),
         Err(_) => {
             tracing::warn!("the background agent turn reached its time limit");
-            error_message(ProblemType::AgentFailed)
+            error_message(
+                ProblemType::AgentFailed,
+                timed_out.tool_calls,
+                run::seconds_used(timed_out.started.elapsed()),
+            )
         }
     }
 }
@@ -506,6 +563,8 @@ async fn handle_suggest(
         answers,
         trip_id,
     } = parse_suggest_body(&obj).map_err(validation)?;
+    // 6a. One turn at a time per conversation, held before its messages are read.
+    let mut slot = claim_turn(&state, user, conversation_id)?;
     // 6b. The conversation is the caller's; its messages tell what the plan has left (4.4).
     let earlier = earlier_messages(&state, user, conversation_id).await?;
     let budget = suggest_budget(&earlier, state.agent_deadline);
@@ -532,6 +591,10 @@ async fn handle_suggest(
         tracing::error!("saving the user's message returned no message id");
         return Err(Problem::internal());
     };
+    // 6a. A new conversation holds its slot from before the `202` that names it.
+    if slot.is_none() {
+        slot = state.agent_turns.claim(user, appended.conversation_id);
+    }
     // Saved: `202`; the agent runs in the background and ends with one assistant message.
     let accepted = SuggestAcceptedView::new(
         appended.conversation_id,
@@ -547,6 +610,7 @@ async fn handle_suggest(
             lines,
             trip,
             budget,
+            slot,
         },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
@@ -572,6 +636,8 @@ struct SuggestJob {
     trip: Option<Trip>,
     /// What the plan's earlier turns left of its limits (section 4.4).
     budget: run::Budget,
+    /// The conversation's slot (section 2 step 6a), freed once the reply is saved.
+    slot: Option<TurnSlot>,
 }
 
 /// Section 4.1: runs the agent within `agent_turn_timeout` and appends exactly one assistant
@@ -585,8 +651,13 @@ async fn run_turn(
         lines,
         trip,
         budget,
+        slot,
     }: SuggestJob,
 ) {
+    let timed_out = TimedOut {
+        tool_calls: budget.for_suggest().tool_calls.min(run::SUGGEST_TOOL_CALLS),
+        started: tokio::time::Instant::now(),
+    };
     let briefing = briefing(&state, user).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
@@ -610,8 +681,10 @@ async fn run_turn(
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let trip_id = trip.map(|t| t.id);
-    let message = turn_message(outcome, |o| reply_message(&o, trip_id));
+    let message = turn_message(outcome, |o| reply_message(&o, trip_id), timed_out);
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    // Saved: the conversation takes its next turn (section 2 step 6a).
+    drop(slot);
 }
 
 /// 4.2 `POST /agent/schedule`
@@ -658,6 +731,8 @@ async fn handle_schedule(
     if !missing.is_empty() {
         return Err(validation(missing));
     }
+    // 6a. One turn at a time per conversation, held before its messages are read.
+    let slot = claim_turn(&state, user, Some(conversation_id))?;
     // 6b. The conversation is the caller's
     let conversation = state
         .conversations
@@ -747,6 +822,7 @@ async fn handle_schedule(
             pinned: pinned_ids,
             data,
             budget,
+            slot,
         },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
@@ -760,6 +836,8 @@ struct ScheduleJob {
     data: PlaceData,
     /// What the plan's earlier turns left of its limits (section 4.4).
     budget: run::Budget,
+    /// The conversation's slot (section 2 step 6a), freed once the reply is saved.
+    slot: Option<TurnSlot>,
 }
 
 /// Section 4.2: runs the schedule agent within `agent_turn_timeout` and appends exactly one
@@ -771,6 +849,10 @@ async fn run_schedule_turn(
     conversation: Uuid,
     job: ScheduleJob,
 ) {
+    let timed_out = TimedOut {
+        tool_calls: job.budget.tool_calls.min(run::MAX_TOOL_CALLS),
+        started: tokio::time::Instant::now(),
+    };
     let briefing = briefing(&state, user).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
@@ -789,8 +871,10 @@ async fn run_schedule_turn(
         &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
-    let message = turn_message(outcome, |reply| schedule_message(&reply));
+    let message = turn_message(outcome, |reply| schedule_message(&reply), timed_out);
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    // Saved: the conversation takes its next turn (section 2 step 6a).
+    drop(job.slot);
 }
 
 fn schedule_message(reply: &ScheduleReply) -> Option<NewMessage> {
