@@ -428,7 +428,7 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   ngắn không bao giờ im lặng.
 - `limitReached`, `toolCalls`, `seconds` của `payload` dạng `candidates`: phần giới hạn lượt này đã dùng
   (mục 4.4). `limitReached` là `true` khi lượt thật sự chạm phần của các lượt 4.1 (mục 4.4): một lần gọi
-  tool bị từ chối vì đã đủ 7 lần, hoặc hết 50 giây. Dùng đủ 7 lần rồi trả lời mà không gọi thêm là `false`. Khi `true` `warnings` ghi giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
+  tool bị từ chối vì đã đủ 7 lần, hoặc hết 65 giây. Dùng đủ 7 lần rồi trả lời mà không gọi thêm là `false`. Khi `true` `warnings` ghi giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
   nguyên 0–12) là số lần gọi tool của lượt, kể cả các lượt tìm server tự chạy; `seconds` (số ≥ 0, làm tròn
   lên tới mili giây) là thời gian Agent của lượt, từ lúc Agent bắt đầu tới khi có câu trả lời. Lượt 4.2 sau
   tin này trong cùng cuộc chỉ còn phần kế hoạch còn lại (mục 4.4). Tin lưu trước 14 Dec 2026 không có ba
@@ -437,14 +437,21 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   lại đã dùng. Một lượt hỏi lại vẫn thuộc kế hoạch, nên lượt 4.1 sau nó chỉ còn phần còn lại, không có
   giới hạn mới (mục 4.4). Tin lưu trước 14 Dec 2026 không có hai trường: đọc là `0`, `0`.
 - `limitReached` của `payload` dạng `question`: chỉ có, và là `true`, ở tin `question` kết thúc kế hoạch vì
-  kế hoạch đã hết phần của lượt 4.1 (mục 4.4 "Lượt 4.1 không còn phần nào"); vắng là `false`. Lượt 4.1
+  kế hoạch đã hết phần của lượt 4.1 (mục 4.4 "Lượt 4.1 không còn phần nào", hay hết 65 giây khi chưa biết
+  `request`, bên dưới); vắng là `false`. Lượt 4.1
   sau tin đó mở kế hoạch mới.
-- **Hết 50 giây trước khi model chọn xong.** Nếu lượt đã biết `request` (bước lập kế hoạch của 4.4 đã ra
+- **Hết 65 giây trước khi model chọn xong.** Nếu lượt đã biết `request` (bước lập kế hoạch của 4.4 đã ra
   `request` hợp lệ), server không trả lỗi mà trả tin `candidates` do code chọn, không gọi model nữa:
   `candidates` lấy đúng như cách thêm cho đủ 8 ở trên (trước các điểm các lượt `search_places` của lượt
   đã trả về), mọi điểm là điểm server thêm; `limitReached` là `true` và `warnings` có câu
-  `Agent đã hết 50 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.`
-  Chưa biết `request`, hoặc dữ liệu không có điểm nào đủ điều kiện: tin `error` với `agent-failed`.
+  `Agent đã hết 65 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.`
+  Chưa biết `request` mà các lượt `search_places` của lượt đã trả về ít nhất một điểm: server cũng không
+  trả lỗi mà trả tin `question` có `questions` rỗng, `limitReached` `true` (tin này kết thúc kế hoạch, mục
+  4.4) và `text` theo mẫu
+  `Agent đã hết 65 giây của bước đề xuất trước khi hiểu đủ yêu cầu. Các điểm đã tìm thấy: <tên>. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.`
+  với `<tên>` là tên (từ dữ liệu) của tối đa 5 điểm đầu tiên các lượt tìm đã trả về, theo thứ tự chúng hiện
+  ra, cách nhau `, `. Chỉ khi chưa biết `request` và chưa tìm được điểm nào, hoặc đã biết `request` mà dữ
+  liệu không có điểm nào đủ điều kiện, mới là tin `error` với `agent-failed`.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
 - `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi bước lập kế
@@ -608,14 +615,19 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   của tin `candidates` mới nhất. Lượt chạy với 12 trừ tổng `toolCalls` lần gọi tool và 90 trừ tổng
   `seconds` giây. Phần còn lại đã hết thì lượt đã chạm giới hạn ngay khi bắt đầu.
 - **Phần của lượt 4.1.** Các lượt 4.1 của một kế hoạch dùng chung tối đa **7 lần gọi tool của lượt 4.1**
-  và **50 giây**; kế hoạch luôn giữ lại ít nhất 5 lần gọi tool và 40 giây cho lượt 4.2 (3 lần server tự
+  và **65 giây**; kế hoạch luôn giữ lại ít nhất 5 lần gọi tool và 25 giây cho lượt 4.2 (3 lần server tự
   chạy khi mở lượt 4.2 và 2 lần cho `compute_cost`, `validate_plan`). Lượt 4.1 vì vậy chạy với 7 trừ phần
-  các lượt 4.1 trước của kế hoạch đã dùng, và 50 trừ phần giây đó. Đủ 7 lần thì model được thêm một lượt
+  các lượt 4.1 trước của kế hoạch đã dùng, và 65 trừ phần giây đó. Đủ 7 lần thì model được thêm một lượt
   không có tool để trả lời; đủ 7 lần tự nó **không** phải chạm giới hạn. Chỉ khi một lần gọi tool bị từ chối
   (model gọi quá phần còn lại trong cùng một lượt, hoặc vẫn trả lần gọi tool ở lượt không có tool) thì tin
   `candidates` có `limitReached` `true` và `warnings` có câu
   `Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.`
-  Server cấu hình thời gian kế hoạch khác 90 giây thì 50 và 40 giây đổi theo cùng tỉ lệ (5/9 và 4/9).
+  Server cấu hình thời gian kế hoạch khác 90 giây thì 65 và 25 giây đổi theo cùng tỉ lệ (13/18 và 5/18).
+  Vì sao 65 và 25: một lần gọi model đo được ở `runs/dev` mất 9,9–33,3 giây, nên lượt 4.1 (lần gọi lập kế
+  hoạch rồi vòng tool) cần nhiều hơn; lượt 4.2 mở bằng ba lần server tự chạy, gần như không tốn thời gian,
+  nên 25 giây đủ cho một hay hai lần gọi model, và thiếu nữa thì lịch server tự xếp (bên dưới) thay cho
+  `agent-failed`. Chia 7 và 5 lần gọi tool giữ nguyên: lượt 4.2 cần đúng 5 (3 lần server tự chạy,
+  `compute_cost`, `validate_plan`).
 - **Lượt 4.1 không còn phần nào.** Lượt 4.1 bắt đầu mà phần của lượt 4.1 (ở trên) còn lại không còn
   lần gọi tool nào, hoặc dưới 5 giây (1/18 thời gian kế hoạch), chẳng hạn sau nhiều lượt hỏi lại trong
   cùng kế hoạch: server không gọi model và không trả `agent-failed`, mà trả một tin `question` cố định có
@@ -665,8 +677,10 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 
 **Bước lập kế hoạch** (chỉ `/agent/suggest`, có thể tắt ở server; câu trả lời và lỗi không đổi):
 
-- Trước vòng tool, server gọi model 1 lần không có tool, dùng tối đa 1/3 thời gian của lượt; trả sai
-  định dạng thì nhắc lại 1 lần. Kế hoạch là một câu hỏi (trả `question` ngay, có `questions` như mục 4.1)
+- Trước vòng tool, server gọi model 1 lần không có tool, dùng tối đa 3/5 thời gian còn lại của lượt (39
+  giây khi lượt có trọn 65 giây, hơn lần gọi model chậm nhất đo được, 33,3 giây), để một câu trả lời chậm
+  không làm bỏ bước này; vòng tool có phần còn lại. Trả sai định dạng thì nhắc lại 1 lần trong cùng thời
+  gian đó. Kế hoạch là một câu hỏi (trả `question` ngay, có `questions` như mục 4.1)
   hoặc tối đa 4 lượt tìm.
 - Server tự chạy các lượt tìm đó; lượt nào được dưới 3 điểm thì tìm rộng lại 1 lần, bỏ quận và sở thích.
   Mỗi lần server chạy là một lần gọi `search_places` và **tính** vào 12 lần gọi tool của lượt (lượt
@@ -916,3 +930,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | 4.9 nói rõ chữ nào không phải kết quả tool tới model (prompt, chữ người dùng gõ, yêu cầu chuyến đi với số người, tổng và cap chỉ là con số, câu nhắc và danh sách vi phạm của vòng sửa) và rằng dữ liệu điểm chỉ tới qua kết quả tool, ngoài lời vi phạm của vòng sửa. Không đổi hành vi. |
 | 14 Dec 2026 | Ranh giới kế hoạch (4.4): một kế hoạch mới cũng bắt đầu ở lượt 4.1 sau một tin `candidates` (đề xuất mới thay đề xuất cũ) và sau tin `question` kết thúc kế hoạch; lượt 4.2 thuộc kế hoạch của tin `candidates` mới nhất. Lượt 4.1 bắt đầu khi phần của lượt 4.1 đã hết thì không gọi model mà trả tin `question` cố định với `limitReached` `true` (mới, tuỳ chọn trong `payload` của `question`). Trước đây phần của lượt 4.1 cộng mọi tin `question` và `candidates` từ tin `schedule` cuối, nên vài lượt hỏi lại hay một lần "gợi ý khác" làm mọi tin sau đó của cuộc thành `agent-failed` mãi mãi. |
 | 14 Dec 2026 | `limitReached` (mục 3, 4.1, 4.4) chỉ `true` khi một giới hạn thật sự chạm: một lần gọi tool bị từ chối (vượt phần còn lại trong lượt, trả ở lượt không có tool, hay lần server tự chạy khi mở 4.2 không còn phần), hết thời gian, hết vòng sửa, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối rồi trả lời là `false`. Ở lượt không có tool model vẫn được sửa lịch theo vòng sửa. Trước đây `limitReached` bật ngay khi số lần gọi bằng mức trần, nên một lượt 4.1 bình thường dùng đủ 7 lần và lượt 4.2 bình thường dùng đủ 5 lần đều bị cảnh báo đỏ. |
+| 14 Dec 2026 | Phần thời gian (4.4): lượt 4.1 của kế hoạch có 65 giây, lượt 4.2 giữ 25 giây (trước đây 50 và 40); lần gọi lập kế hoạch dùng tối đa 3/5 thời gian còn lại của lượt (trước đây 1/3, tức khoảng 17 giây, ít hơn một lần gọi model đo được nên bước lập kế hoạch hay bị bỏ). Hết 65 giây ở 4.1 khi chưa biết `request` mà đã tìm được điểm thì trả tin `question` với `limitReached` kết thúc kế hoạch, thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 65 giây. Chia 7 và 5 lần gọi tool không đổi. |
