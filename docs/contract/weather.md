@@ -83,7 +83,7 @@ Client rẽ nhánh theo `type`. Gặp `type` lạ thì xử theo `status` (4xx: 
 | `days[].rainProbabilityMax`| số nguyên 0–100: xác suất mưa cao nhất trong ngày (%). Nguồn không có số thì `0`                                                                        |
 | `days[].precipitationMm`   | tổng lượng mưa trong ngày (mm), ≥ 0. Nguồn không có số thì `0`                                                                                         |
 | `days[].tempMaxC`, `tempMinC` | nhiệt độ cao nhất, thấp nhất trong ngày (°C), hoặc `null` khi nguồn không có                                                                        |
-| `days[].rainy`             | `true` khi `rainProbabilityMax` ≥ **60**. Cùng ngưỡng với luật mưa dự kiến của `save-plan.md`                                                          |
+| `days[].rainy`             | `true` khi `rainProbabilityMax` ≥ **60**. Cùng mốc 60% với luật `rain-outdoor` của `agent.md` mục 4.5 (luật đó xét giờ trên 60%)                                                          |
 | `days[].holiday`           | ngày lễ toàn quốc rơi vào ngày đó (`name`: tên tiếng Việt, là `localName` của Nager.Date; `nameEn`: tên tiếng Anh, là `name` của Nager.Date), hoặc `null`. Nhiều ngày lễ trùng một ngày: lấy cái đầu |
 
 ## 4. Endpoint

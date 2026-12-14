@@ -712,6 +712,45 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
   Agent tới nhanh có thể lỡ event, và lần gọi sau `SUBSCRIBED` có thể sớm hơn tin đó.
 - Event chỉ là tín hiệu; database (4.7) là nguồn đúng.
 
+### 4.9 Những gì rời server tới model
+
+Mỗi request tới gateway (`POST {LLM_GATEWAY_BASE_URL}/chat/completions`) chỉ mang:
+
+- prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4);
+- các dòng `messages` của request 4.1 đúng như người dùng gõ, hoặc bản tóm tắt 4.2: `request`, mã và
+  dữ liệu các điểm đã chọn (tên điểm, giờ mở, món, giá, phút đi đường), điểm nào được ghim;
+- kết quả các tool của 4.4: dữ liệu điểm, `interests` và `visitedPlaceIds` của hồ sơ, dự báo;
+- câu nhắc của server (tiến độ, sai định dạng, danh sách vi phạm của vòng sửa).
+
+Không bao giờ có: tên hiển thị, email, số điện thoại, id người dùng (`sub` của token), claim nào khác của
+token, id cuộc chat, tên hay email thành viên nhóm. Server không đọc tên hay email để gửi; chỉ chữ người
+dùng tự gõ vào 4.1 mới tới model nguyên văn. Test: `s4_9_*` trong `apps/api/tests/agent_contract.rs`
+ghi lại mọi request mà model giả nhận được qua cả hai lượt (kể cả bước lập kế hoạch và một vòng sửa) và
+kiểm không có tên, email hay id nào của người gọi.
+
+**Nhật ký prompt (tuỳ chọn, mặc định tắt)**: biến môi trường `AGENT_PROMPT_LOG` của api là đường dẫn
+một file. Khi đặt, mỗi request gửi tới model được **nối thêm** vào file đó thành **một dòng JSON**, để người
+kiểm tra tự đọc những gì đã rời server:
+
+```json
+{
+  "at": "2026-12-14T03:15:00.123Z",
+  "turn": "suggest",
+  "conversationId": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77",
+  "toolChoice": "auto",
+  "tools": ["get_profile", "search_places", "get_menu", "get_travel_time", "get_weather"],
+  "messages": [{ "role": "system", "content": "..." }, { "role": "user", "content": "Mai đi bảo tàng" }]
+}
+```
+
+- `turn`: `suggest` (4.1, cả bước lập kế hoạch), `schedule` (4.2), `eval` (Agent CLI; `conversationId` khi
+  đó là `id` của request trong file eval). `conversationId` là cuộc của 4.1/4.2, để đối chiếu với 4.7; nó
+  chỉ nằm trong file này, không có trong request tới model.
+- `messages` là đúng mảng `messages` gateway nhận (cùng hàm dựng body); `tools` là tên các tool được khai.
+- Không bao giờ ghi API key, header, URL hay tên model của gateway.
+- Không đặt (hoặc để trống) thì không ghi gì: đó là mặc định ở mọi nơi (local, CI, Render). Ghi file thất
+  bại chỉ được log cảnh báo, lượt vẫn chạy. File lớn dần, không tự xoay vòng: chỉ bật khi cần kiểm tra.
+
 ## 5. Thay đổi
 
 - Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
@@ -740,3 +779,4 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | Lượt tìm server tự chạy ở bước lập kế hoạch **tính** vào 12 lần gọi tool của lượt (trước đây không tính, nên một lượt 4.1 có thể chạy quá 12 lần gọi tool). Mọi lần gọi tool trong lượt đều tính, dù ai khởi động; số lần gọi tool lượt ghi lại gồm cả chúng (4.4). Response không đổi. |
 | 13 Dec 2026 | Lượt có nhóm: `tripId` tuỳ chọn trong request 4.1 và 4.2, `tripId` trong `payload` của tin `candidates`; bước 6d; lỗi `trip-not-found`. Có nhóm thì `people`, `groupBudgetVnd`, `memberCapsVnd` là của nhóm, không lấy từ body hay model (không breaking: trường và problem type mới). |
 | 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |
+| 14 Dec 2026 | Thêm 4.9: những gì rời server tới model (không tên, email hay id người dùng) và nhật ký prompt tuỳ chọn `AGENT_PROMPT_LOG` (mặc định tắt). Response không đổi. |

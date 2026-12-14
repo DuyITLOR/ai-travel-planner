@@ -166,9 +166,11 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
 
 ## Contract và contract test
 
-- `POST /plans/{planId}/save` (bước Save chia sẻ lịch trình cho nhóm) và `GET /plans/{planId}` (đọc plan và `version` trước khi save): [`docs/contract/save-plan.md`](docs/contract/save-plan.md).
-- Test: `apps/api/tests/save_plan_contract.rs` (mỗi problem `type`, quyền sở hữu, idempotency, validator)
-  và `packages/shared/test/plan.test.ts` (schema Zod khớp contract). Cả hai chạy trong `pnpm test`.
+- Lưu lịch và chia sẻ cho nhóm: `POST /itineraries` có `tripId` ([`docs/contract/itineraries.md`](docs/contract/itineraries.md) mục 3.2),
+  luật tiền `over-budget` và `over-group-budget`. Test: `apps/api/tests/itineraries_contract.rs`, `itineraries_in_trips_contract.rs`.
+- `POST /plans/{planId}/save` của PA#2 đã **ngừng từ PA#3**: sau bước kiểm token luôn trả `410 endpoint-retired`
+  ([`docs/contract/save-plan.md`](docs/contract/save-plan.md) mục 0; phần còn lại của file là lịch sử). `GET /plans/{planId}` giữ nguyên.
+  Test: `apps/api/tests/save_plan_contract.rs` và `packages/shared/test/plan.test.ts`. Tất cả chạy trong `pnpm test`.
 - Bảng lỗi trong contract được test đọc trực tiếp: sửa code mà không sửa contract (hoặc ngược lại) thì CI đỏ.
 
 ## Model và spending cap
@@ -178,6 +180,10 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   (`https://generativelanguage.googleapis.com/v1beta/openai`). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
   được với cùng code.
 - Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
+- `AGENT_PROMPT_LOG` (tuỳ chọn, mặc định tắt): đường dẫn một file; khi đặt, api và Agent CLI nối mỗi request gửi tới
+  model thành một dòng JSON (`at`, `turn`, `conversationId`, `toolChoice`, tên `tools`, mảng `messages`), không bao
+  giờ có API key hay header. Dùng để tự kiểm tra prompt không chứa tên, email hay id người dùng: xem mục 4.9 của
+  [`docs/contract/agent.md`](docs/contract/agent.md). Không đặt thì không ghi gì.
 - Spending cap: key thuộc một Google Cloud project **không gắn billing account** (free tier). Không có billing thì
   Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
   cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget

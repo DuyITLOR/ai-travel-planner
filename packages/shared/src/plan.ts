@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 /**
- * Response shapes of `POST /plans/{planId}/save` — docs/contract/save-plan.md.
+ * Response shapes of `GET /plans/{planId}` and the problems of docs/contract/save-plan.md. The
+ * PA#2 save, `POST /plans/{planId}/save`, is retired (section 0: `410 endpoint-retired`); saving
+ * into a group is `POST /itineraries` (`./itinerary`). `Violation` below is the PA#2 save's,
+ * kept because section 2 still documents it.
  * Matches `PlanView` in apps/api/src/plans/model.rs and `Problem` in apps/api/src/problem.rs.
  * `packages/shared/test/plan.test.ts` checks this file against the contract.
  */
@@ -89,6 +92,7 @@ export const SAVE_PLAN_PROBLEMS = {
     extra: 'violations',
   },
   'idempotency-key-reused': { status: 422, title: 'Idempotency-Key reused' },
+  'endpoint-retired': { status: 410, title: 'Endpoint retired' },
   internal: { status: 500, title: 'Internal error' },
 } as const satisfies Record<string, ProblemSpec>;
 export type SavePlanProblemSlug = keyof typeof SAVE_PLAN_PROBLEMS;

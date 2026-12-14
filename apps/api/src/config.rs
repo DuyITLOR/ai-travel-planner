@@ -117,6 +117,16 @@ pub fn agent_context_tokens_from_env() -> u64 {
     }
 }
 
+/// `AGENT_PROMPT_LOG`: a file every model request is appended to as one JSON line
+/// (docs/contract/agent.md section 4.9). Unset or empty is `None`, the default: nothing is written.
+pub fn agent_prompt_log_from_env() -> Option<std::path::PathBuf> {
+    env::var("AGENT_PROMPT_LOG")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// `OSRM_URL`: the OSRM server behind `GET /directions` (docs/contract/directions.md). Unset
 /// or empty is the public server. Kept out of `Config` so a missing value never stops the api.
 pub fn osrm_url_from_env() -> String {

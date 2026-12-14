@@ -6,6 +6,7 @@ pub mod conversations_pg;
 pub mod llm;
 pub mod model;
 pub mod planner;
+pub mod prompt_log;
 pub mod run;
 pub mod store;
 pub mod tools;
