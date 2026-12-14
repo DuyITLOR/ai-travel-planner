@@ -595,7 +595,7 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   hay `candidates`) rồi các lượt 4.2 xếp lịch từ tin `candidates` đó. Kế hoạch đầu tiên bắt đầu ở đầu
   cuộc. Một kế hoạch **mới**, với trọn 12 lần và 90 giây, bắt đầu ở lượt 4.1 đầu tiên sau một trong ba tin:
   `schedule`; `candidates` (một đề xuất mới thay đề xuất cũ, nên yêu cầu mới của người dùng mở kế hoạch
-  mới); hoặc `question` có `limitReached` `true` (kế hoạch đã hết phần của lượt 4.1, bên dưới). Lượt 4.1
+  mới); hoặc `question` có `limitReached` `true` (kế hoạch đã hết phần của lượt 4.1, "Lượt 4.1 không còn phần nào" bên dưới). Lượt 4.1
   sau một tin `question` khác vẫn thuộc kế hoạch đó, không có giới hạn mới. Lượt 4.2 luôn thuộc kế hoạch
   của tin `candidates` mới nhất, kể cả khi đã có lượt 4.1 của một kế hoạch mới sau tin đó mà chưa ra tin
   `candidates` nào; lượt 4.2 thứ hai (thứ ba, ...) từ cùng tin `candidates` tiếp tục kế hoạch đó, không
@@ -607,13 +607,6 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   các tin của kế hoạch nó thuộc về (kế hoạch mới thì chưa có tin nào); lượt 4.2 cộng các tin của kế hoạch
   của tin `candidates` mới nhất. Lượt chạy với 12 trừ tổng `toolCalls` lần gọi tool và 90 trừ tổng
   `seconds` giây. Phần còn lại đã hết thì lượt đã chạm giới hạn ngay khi bắt đầu.
-- **Lượt 4.1 không còn phần nào.** Lượt 4.1 bắt đầu mà phần của lượt 4.1 (bên dưới) còn lại không còn
-  lần gọi tool nào, hoặc dưới 5 giây (1/18 thời gian kế hoạch), chẳng hạn sau nhiều lượt hỏi lại trong
-  cùng kế hoạch: server không gọi model và không trả `agent-failed`, mà trả một tin `question` cố định có
-  `questions` rỗng, `toolCalls` `0`, `limitReached` `true` và `text` đúng câu
-  `Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.`
-  Tin đó kết thúc kế hoạch: tin tiếp theo của người dùng mở một kế hoạch mới, nên cuộc chat không bao
-  giờ kẹt ở một kế hoạch đã hết.
 - **Phần của lượt 4.1.** Các lượt 4.1 của một kế hoạch dùng chung tối đa **7 lần gọi tool của lượt 4.1**
   và **50 giây**; kế hoạch luôn giữ lại ít nhất 5 lần gọi tool và 40 giây cho lượt 4.2 (3 lần server tự
   chạy khi mở lượt 4.2 và 2 lần cho `compute_cost`, `validate_plan`). Lượt 4.1 vì vậy chạy với 7 trừ phần
@@ -621,6 +614,13 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   không có tool, tin `candidates` có `limitReached` `true` và `warnings` có câu
   `Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.`
   Server cấu hình thời gian kế hoạch khác 90 giây thì 50 và 40 giây đổi theo cùng tỉ lệ (5/9 và 4/9).
+- **Lượt 4.1 không còn phần nào.** Lượt 4.1 bắt đầu mà phần của lượt 4.1 (ở trên) còn lại không còn
+  lần gọi tool nào, hoặc dưới 5 giây (1/18 thời gian kế hoạch), chẳng hạn sau nhiều lượt hỏi lại trong
+  cùng kế hoạch: server không gọi model và không trả `agent-failed`, mà trả một tin `question` cố định có
+  `questions` rỗng, `toolCalls` `0`, `limitReached` `true` và `text` đúng câu
+  `Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.`
+  Tin đó kết thúc kế hoạch: tin tiếp theo của người dùng mở một kế hoạch mới, nên cuộc chat không bao
+  giờ kẹt ở một kế hoạch đã hết.
 - **Mọi** lần gọi tool trong lượt đều tính vào 12, dù model gọi hay server tự chạy (các lượt tìm của
   bước lập kế hoạch bên dưới). Số lần gọi tool lượt ghi lại (`tool_calls` trong dòng log của lượt, số
   lượt còn lại báo cho model) gồm cả các lần server tự chạy. Đủ 12 lần thì model trả lời ở một lượt
