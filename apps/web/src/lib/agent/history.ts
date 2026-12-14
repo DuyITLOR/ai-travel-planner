@@ -39,6 +39,8 @@ export type Offer = {
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
+  /** Section 4.1: the turn hit 12 tool calls or 90 s; the cards carry a red warning. */
+  limitReached: boolean;
   /** The pins and drops of the latest selection made on these cards, to show them again. */
   choices?: Choices;
 };
@@ -151,6 +153,7 @@ export function restore(messages: StoredMessage[], newId: () => string): Restore
           request: m.payload.request,
           candidates: m.payload.candidates,
           warnings: m.payload.warnings,
+          limitReached: m.payload.limitReached,
         };
         choices = undefined;
         plan = null;

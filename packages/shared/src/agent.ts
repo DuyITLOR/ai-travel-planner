@@ -168,6 +168,8 @@ export const RuleWarning = z
   .passthrough();
 export type RuleWarning = z.infer<typeof RuleWarning>;
 
+/** Section 4.4: tool calls of one plan. Same as `MAX_TOOL_CALLS` in apps/api/src/agent/run.rs. */
+export const AGENT_TOOL_CALLS_MAX = 12;
 export const ScheduleReply = z
   .object({
     text: z.string(),
@@ -183,8 +185,12 @@ export const ScheduleReply = z
       .passthrough(),
     violations: z.array(AgentViolation),
     complete: z.boolean(),
-    /** Section 3 ScheduleReply: a limit was hit, so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
+    /** Section 3 ScheduleReply: a limit was hit (a refused call, the time, the repairs, or a server-built schedule), so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
     limitReached: z.boolean().default(false),
+    /** Section 3 ScheduleReply: tool calls of this schedule turn, the server's seeded ones included. Messages stored before 14 Dec 2026 lack it. */
+    toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+    /** Section 3 ScheduleReply: agent seconds of this schedule turn. Messages stored before 14 Dec 2026 lack it. */
+    seconds: z.number().min(0).default(0),
     warnings: z.array(z.string()),
     /** Section 3 ScheduleReply: the rules' warnings. Messages stored before 13 Dec 2026 lack it. */
     ruleWarnings: z.array(RuleWarning).default([]),
@@ -292,7 +298,17 @@ export const StoredMessage = z.discriminatedUnion('kind', [
   storedMessage(
     'assistant',
     'question',
-    z.object({ questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX) }).passthrough(),
+    z
+      .object({
+        questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX),
+        /** Section 4.1: tool calls of the turn; they count toward the plan (4.4). Messages stored before 14 Dec 2026 lack it. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the turn; they count toward the plan (4.4). */
+        seconds: z.number().min(0).default(0),
+        /** Section 4.1, 4.4: true only on the question that ends a spent plan; absent is false. */
+        limitReached: z.boolean().default(false),
+      })
+      .passthrough(),
   ),
   storedMessage(
     'assistant',
@@ -302,6 +318,12 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         request: TripRequest,
         candidates: z.array(Candidate).min(1).max(12),
         warnings: z.array(z.string()),
+        /** Section 4.1: a tool call was refused or the time ran out; the web shows a red warning. Messages stored before 14 Dec 2026 lack it. */
+        limitReached: z.boolean().default(false),
+        /** Section 4.1: tool calls of the turn, the server's own included; 4.2 has 12 minus this. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the turn, rounded up to the millisecond; 4.2 has 90 minus this. */
+        seconds: z.number().min(0).default(0),
         /** Nhóm của lượt (mục 3 "Lượt có nhóm"); vắng khi lượt không có nhóm. */
         tripId: z.string().uuid().optional(),
       })
@@ -317,6 +339,10 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         /** Open set, like problem types: a slug of section 2. */
         type: z.string().min(1),
         status: z.number().int().min(100).max(599),
+        /** Section 4.1: tool calls of the failed turn; they count toward the plan (4.4). Messages stored before 14 Dec 2026 lack it. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the failed turn; they count toward the plan (4.4). */
+        seconds: z.number().min(0).default(0),
       })
       .passthrough(),
   ),
@@ -399,5 +425,6 @@ export const AGENT_PROBLEMS = {
   'database-unavailable': { status: 503, title: 'Database unavailable' },
   'conversation-not-found': { status: 404, title: 'Conversation not found' },
   'trip-not-found': { status: 404, title: 'Trip not found' },
+  'turn-in-progress': { status: 409, title: 'A turn of this conversation is still running' },
 } as const satisfies Record<string, { status: number; title: string; extra?: string }>;
 export type AgentProblemSlug = keyof typeof AGENT_PROBLEMS;

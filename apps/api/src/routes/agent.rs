@@ -35,9 +35,10 @@ use crate::{
             parse_schedule_body, parse_suggest_body, selection_text,
         },
         prompt_log::{Logged, TurnKind},
-        run::{self, AgentError},
+        run::{self, AgentError, TurnFailure},
         store::StoreError,
         tools::Briefing,
+        turns::TurnSlot,
     },
     auth::AuthUser,
     itineraries::model::tighten_to_trip,
@@ -171,15 +172,47 @@ fn not_configured() -> Problem {
 }
 
 /// 6b. A `conversationId` must be one of the caller's conversations, checked before the model
-/// runs so a turn the caller may not save never costs a model call.
-async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> Result<(), Problem> {
+/// runs so a turn the caller may not save never costs a model call. Returns its messages (none
+/// for a new conversation), from which the turn's share of its plan is worked out (section 4.4).
+async fn earlier_messages(
+    state: &AppState,
+    user: Uuid,
+    id: Option<Uuid>,
+) -> Result<Vec<StoredMessage>, Problem> {
     match id {
         Some(id) => state
             .conversations
-            .check(user, id)
+            .get(user, id)
             .await
+            .map(|c| c.messages)
             .map_err(conversation_problem),
-        None => Ok(()),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// 6a. A turn of this conversation is still running.
+fn turn_in_progress() -> Problem {
+    Problem::new(
+        ProblemType::TurnInProgress,
+        "A turn of this conversation is still running; send again once its reply has arrived.",
+    )
+}
+
+/// 6a. Holds the conversation's slot for this turn, before anything of it is read, so two
+/// posts into one conversation never both get its remaining budget (section 4.4). `None` for a
+/// new conversation, which gets its slot once created.
+fn claim_turn(
+    state: &AppState,
+    user: Uuid,
+    conversation: Option<Uuid>,
+) -> Result<Option<TurnSlot>, Problem> {
+    match conversation {
+        Some(id) => state
+            .agent_turns
+            .claim(user, id)
+            .map(Some)
+            .ok_or_else(turn_in_progress),
+        None => Ok(None),
     }
 }
 
@@ -218,6 +251,92 @@ fn latest_candidates(messages: &[StoredMessage]) -> Option<&Value> {
         .rev()
         .find(|m| m.kind == MessageKind::Candidates)
         .and_then(|m| m.payload.as_ref())
+}
+
+/// Section 4.4: the `toolCalls` and `seconds` an agent message stored; a message stored before
+/// they existed, or of a kind that stores none, used nothing.
+fn usage_of(m: &StoredMessage) -> (u64, f64) {
+    let payload = m.payload.as_ref();
+    let tool_calls = payload
+        .and_then(|p| p.get("toolCalls"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let seconds = payload
+        .and_then(|p| p.get("seconds"))
+        .and_then(Value::as_f64)
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .unwrap_or(0.0);
+    (tool_calls, seconds)
+}
+
+/// Section 4.4: an agent message after which the next suggest turn starts a new plan: a
+/// `schedule`, a `candidates` (a new offer replaces the old one) or a `question` with
+/// `limitReached` (the plan's suggest share was spent).
+fn ends_plan(m: &StoredMessage) -> bool {
+    match m.kind {
+        MessageKind::Schedule | MessageKind::Candidates => true,
+        MessageKind::Question => m
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("limitReached"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Section 4.4: what the plan of a suggest turn sent now and the plan of a schedule turn sent
+/// now (the plan of the latest offer) have used, as `(tool calls, seconds)`. An agent message
+/// that answers a `selection` belongs to the plan of the latest offer before it; any other
+/// belongs to the plan of the suggest turn that made it, and a suggest turn after a message
+/// that ends a plan starts a new one.
+fn plan_usage(messages: &[StoredMessage]) -> ((u64, f64), (u64, f64)) {
+    let mut used: Vec<(u64, f64)> = vec![(0, 0.0)];
+    let mut current = 0;
+    let mut offer = None;
+    let mut ended = false;
+    let mut after_selection = false;
+    for m in messages {
+        match m.role {
+            Role::User => {
+                after_selection = m.kind == MessageKind::Selection;
+                if !after_selection && ended {
+                    used.push((0, 0.0));
+                    current = used.len() - 1;
+                    ended = false;
+                }
+            }
+            Role::Assistant => {
+                let plan = if after_selection {
+                    offer.unwrap_or(current)
+                } else {
+                    current
+                };
+                let (calls, seconds) = usage_of(m);
+                let entry = &mut used[plan];
+                *entry = (entry.0.saturating_add(calls), entry.1 + seconds);
+                if m.kind == MessageKind::Candidates {
+                    offer = Some(plan);
+                }
+                ended |= ends_plan(m);
+            }
+        }
+    }
+    let suggest = if ended { (0, 0.0) } else { used[current] };
+    (suggest, used[offer.unwrap_or(current)])
+}
+
+/// Section 4.4: what a `/agent/suggest` turn has of its plan.
+fn suggest_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
+    let ((calls, seconds), _) = plan_usage(messages);
+    run::Budget::left_after(time, calls, seconds)
+}
+
+/// Section 4.4: what a `/agent/schedule` turn has of the plan of the latest offer; a second
+/// schedule turn from the same offer continues that plan.
+fn schedule_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
+    let (_, (calls, seconds)) = plan_usage(messages);
+    run::Budget::left_after(time, calls, seconds)
 }
 
 /// The trip the latest offer was made for (section 4.7 `payload.tripId`); `None` without one.
@@ -266,16 +385,29 @@ fn payload<T: Serialize>(value: &T) -> Option<Value> {
 
 /// Section 4.7 `payload` of a `question` message.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct QuestionPayload<'a> {
     questions: &'a [QuestionView],
+    /// Section 4.1: present, and `true`, only on the question that ends a spent plan (4.4).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    limit_reached: bool,
+    /// Section 4.1: what the turn used of the plan's limits; the next turns have the rest.
+    tool_calls: usize,
+    seconds: f64,
 }
 
 /// Section 4.7 `payload` of a `candidates` message.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CandidatesPayload<'a> {
     request: &'a TripRequest,
     candidates: &'a [CandidateView],
     warnings: &'a [String],
+    /// Section 4.1: a tool call was refused past the suggest share, or the deadline hit.
+    limit_reached: bool,
+    /// Section 4.1: what the turn used of the plan's limits; 4.2 starts from what is left.
+    tool_calls: usize,
+    seconds: f64,
     /// The group of the turn; absent without one.
     #[serde(rename = "tripId", skip_serializing_if = "Option::is_none")]
     trip_id: Option<Uuid>,
@@ -301,23 +433,30 @@ fn user_message(text: &str, answers: Option<&[AnswerPair]>) -> Option<NewMessage
     })
 }
 
-/// The agent's reply, as section 4.7 stores it, with the context the turn used and its trip.
-fn reply_message(
-    reply: &SuggestReply,
-    context: Option<u64>,
-    trip_id: Option<Uuid>,
-) -> Option<NewMessage> {
-    let message = match reply {
-        SuggestReply::Question { text, questions } => NewMessage::assistant(
+/// The agent's reply, as section 4.7 stores it, with the context and the part of the plan's
+/// limits the turn used, and its trip.
+fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option<NewMessage> {
+    let message = match &outcome.reply {
+        SuggestReply::Question {
+            text,
+            questions,
+            limit_reached,
+        } => NewMessage::assistant(
             MessageKind::Question,
             text,
-            payload(&QuestionPayload { questions })?,
+            payload(&QuestionPayload {
+                questions,
+                limit_reached: *limit_reached,
+                tool_calls: outcome.tool_calls,
+                seconds: outcome.seconds,
+            })?,
         ),
         SuggestReply::Candidates {
             text,
             request,
             candidates,
             warnings,
+            limit_reached,
         } => NewMessage::assistant(
             MessageKind::Candidates,
             text,
@@ -325,38 +464,71 @@ fn reply_message(
                 request,
                 candidates,
                 warnings,
+                limit_reached: *limit_reached,
+                tool_calls: outcome.tool_calls,
+                seconds: outcome.seconds,
                 trip_id,
             })?,
         ),
     };
-    Some(message.with_context_tokens(context))
+    Some(message.with_context_tokens(outcome.context))
 }
 
 /// Sections 4.1 and 4.2: the `error` message that ends a background turn without an answer;
-/// its `payload` is the section 4.7 `{ type, status }`.
-fn error_message(kind: ProblemType) -> NewMessage {
+/// its `payload` is the section 4.7 `{ type, status, toolCalls, seconds }`, the last two what
+/// the turn used of the plan, which count toward it (section 4.4).
+fn error_message(kind: ProblemType, tool_calls: usize, seconds: f64) -> NewMessage {
     let text = match kind {
         ProblemType::AgentFailed => "Agent chưa trả lời được, bạn thử lại nhé.",
         ProblemType::AgentUnavailable => "Agent đang tạm nghỉ, bạn thử lại sau ít phút nhé.",
         ProblemType::DatabaseUnavailable => "Chưa đọc được dữ liệu, bạn thử lại sau nhé.",
         _ => "Máy chủ gặp lỗi, bạn thử lại sau nhé.",
     };
-    let body = json!({ "type": kind.slug(), "status": kind.status().as_u16() });
+    let body = json!({
+        "type": kind.slug(),
+        "status": kind.status().as_u16(),
+        "toolCalls": tool_calls,
+        "seconds": seconds,
+    });
     NewMessage::assistant(MessageKind::Error, text, body)
+}
+
+/// What a turn used when it is known only as a whole: past `agent_turn_timeout` it is every tool
+/// call the turn could still make and the time it ran (section 4.1 `error`).
+#[derive(Clone, Copy)]
+struct TimedOut {
+    tool_calls: usize,
+    started: tokio::time::Instant,
 }
 
 /// The one assistant message that ends a background turn: the reply, or an `error` for a failed
 /// run, a reply that cannot be encoded, or a turn past `agent_turn_timeout` (`agent-failed`).
+/// An `error` stores what the turn used (section 4.1).
 fn turn_message<T>(
-    outcome: Result<Result<T, AgentError>, tokio::time::error::Elapsed>,
+    outcome: Result<Result<T, TurnFailure>, tokio::time::error::Elapsed>,
     reply: impl FnOnce(T) -> Option<NewMessage>,
+    timed_out: TimedOut,
 ) -> NewMessage {
     match outcome {
-        Ok(Ok(done)) => reply(done).unwrap_or_else(|| error_message(ProblemType::Internal)),
-        Ok(Err(err)) => error_message(agent_error_kind(&err)),
+        Ok(Ok(done)) => reply(done).unwrap_or_else(|| {
+            error_message(
+                ProblemType::Internal,
+                0,
+                run::seconds_used(timed_out.started.elapsed()),
+            )
+        }),
+        Ok(Err(failure)) => error_message(
+            agent_error_kind(&failure.error),
+            failure.tool_calls,
+            failure.seconds,
+        ),
         Err(_) => {
             tracing::warn!("the background agent turn reached its time limit");
-            error_message(ProblemType::AgentFailed)
+            error_message(
+                ProblemType::AgentFailed,
+                timed_out.tool_calls,
+                run::seconds_used(timed_out.started.elapsed()),
+            )
         }
     }
 }
@@ -391,8 +563,11 @@ async fn handle_suggest(
         answers,
         trip_id,
     } = parse_suggest_body(&obj).map_err(validation)?;
-    // 6b. The conversation is the caller's
-    check_conversation(&state, user, conversation_id).await?;
+    // 6a. One turn at a time per conversation, held before its messages are read.
+    let mut slot = claim_turn(&state, user, conversation_id)?;
+    // 6b. The conversation is the caller's; its messages tell what the plan has left (4.4).
+    let earlier = earlier_messages(&state, user, conversation_id).await?;
+    let budget = suggest_budget(&earlier, state.agent_deadline);
     // 6d. The trip is one of the caller's: its size, total and caps replace the model's.
     let trip = member_trip(&state, user, trip_id).await?;
     // 7. Model configured
@@ -416,6 +591,10 @@ async fn handle_suggest(
         tracing::error!("saving the user's message returned no message id");
         return Err(Problem::internal());
     };
+    // 6a. A new conversation holds its slot from before the `202` that names it.
+    if slot.is_none() {
+        slot = state.agent_turns.claim(user, appended.conversation_id);
+    }
     // Saved: `202`; the agent runs in the background and ends with one assistant message.
     let accepted = SuggestAcceptedView::new(
         appended.conversation_id,
@@ -427,8 +606,12 @@ async fn handle_suggest(
         model,
         user,
         appended.conversation_id,
-        lines,
-        trip,
+        SuggestJob {
+            lines,
+            trip,
+            budget,
+            slot,
+        },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
@@ -447,6 +630,16 @@ async fn briefing(state: &AppState, user: Uuid) -> Briefing {
     Briefing { interests, weather }
 }
 
+/// What the background suggest turn works on, all read before the `202`.
+struct SuggestJob {
+    lines: Vec<ChatLine>,
+    trip: Option<Trip>,
+    /// What the plan's earlier turns left of its limits (section 4.4).
+    budget: run::Budget,
+    /// The conversation's slot (section 2 step 6a), freed once the reply is saved.
+    slot: Option<TurnSlot>,
+}
+
 /// Section 4.1: runs the agent within `agent_turn_timeout` and appends exactly one assistant
 /// message, the reply or an `error`. Nobody waits on this task, so a failed write is only logged.
 async fn run_turn(
@@ -454,9 +647,17 @@ async fn run_turn(
     model: Arc<dyn ChatModel>,
     user: Uuid,
     conversation: Uuid,
-    lines: Vec<ChatLine>,
-    trip: Option<Trip>,
+    SuggestJob {
+        lines,
+        trip,
+        budget,
+        slot,
+    }: SuggestJob,
 ) {
+    let timed_out = TimedOut {
+        tool_calls: budget.for_suggest().tool_calls.min(run::SUGGEST_TOOL_CALLS),
+        started: tokio::time::Instant::now(),
+    };
     let briefing = briefing(&state, user).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
@@ -475,13 +676,15 @@ async fn run_turn(
         sources,
         &lines,
         today_in_vietnam(),
-        state.agent_deadline,
+        budget,
         state.agent_planner,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let trip_id = trip.map(|t| t.id);
-    let message = turn_message(outcome, |o| reply_message(&o.reply, o.context, trip_id));
+    let message = turn_message(outcome, |o| reply_message(&o, trip_id), timed_out);
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    // Saved: the conversation takes its next turn (section 2 step 6a).
+    drop(slot);
 }
 
 /// 4.2 `POST /agent/schedule`
@@ -528,6 +731,8 @@ async fn handle_schedule(
     if !missing.is_empty() {
         return Err(validation(missing));
     }
+    // 6a. One turn at a time per conversation, held before its messages are read.
+    let slot = claim_turn(&state, user, Some(conversation_id))?;
     // 6b. The conversation is the caller's
     let conversation = state
         .conversations
@@ -550,6 +755,8 @@ async fn handle_schedule(
         .collect();
     // The offer's trip binds the turn: a body cannot move it to another group.
     let offer_trip = offer_trip(&conversation.messages);
+    // Section 4.4: the plan's limits are shared with its earlier turns.
+    let budget = schedule_budget(&conversation.messages, state.agent_deadline);
     if let (Some(offer), Some(sent)) = (offer_trip, trip_id)
         && offer != sent
     {
@@ -614,6 +821,8 @@ async fn handle_schedule(
             ids,
             pinned: pinned_ids,
             data,
+            budget,
+            slot,
         },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
@@ -625,6 +834,10 @@ struct ScheduleJob {
     ids: Vec<String>,
     pinned: Vec<String>,
     data: PlaceData,
+    /// What the plan's earlier turns left of its limits (section 4.4).
+    budget: run::Budget,
+    /// The conversation's slot (section 2 step 6a), freed once the reply is saved.
+    slot: Option<TurnSlot>,
 }
 
 /// Section 4.2: runs the schedule agent within `agent_turn_timeout` and appends exactly one
@@ -636,6 +849,10 @@ async fn run_schedule_turn(
     conversation: Uuid,
     job: ScheduleJob,
 ) {
+    let timed_out = TimedOut {
+        tool_calls: job.budget.tool_calls.min(run::MAX_TOOL_CALLS),
+        started: tokio::time::Instant::now(),
+    };
     let briefing = briefing(&state, user).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
@@ -650,12 +867,14 @@ async fn run_schedule_turn(
         &job.ids,
         &job.pinned,
         &job.data,
-        state.agent_deadline,
+        job.budget,
         &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
-    let message = turn_message(outcome, |reply| schedule_message(&reply));
+    let message = turn_message(outcome, |reply| schedule_message(&reply), timed_out);
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    // Saved: the conversation takes its next turn (section 2 step 6a).
+    drop(job.slot);
 }
 
 fn schedule_message(reply: &ScheduleReply) -> Option<NewMessage> {

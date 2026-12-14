@@ -188,9 +188,21 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
   cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget
   US$5/tháng có cảnh báo ở 50/90/100% và hạ quota requests/ngày của Generative Language API trong Cloud Console.
-- Token đo được (CLI eval, 13/12/2026): khoảng **5.000 token vào + 250 ra cho một lịch trình**, tức khoảng
-  **US$0.01** theo giá `gemini-3.5-flash`. Chi tiết và nguồn giá: mục "Data, tokens and price" của
-  [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
+- Giới hạn của Agent (`apps/api/src/agent/run.rs`, mục 4.4 của [`docs/contract/agent.md`](docs/contract/agent.md)):
+  một kế hoạch trên web dùng tối đa **12 lần gọi tool** và **90 giây**, tính chung cho mọi lượt của nó: các lượt
+  đề xuất điểm (`/agent/suggest`, kể cả các lượt hỏi lại, và cả lượt lỗi) dùng chung tối đa **7 lần và 65 giây**,
+  luôn giữ **5 lần và 25 giây** cho lượt xếp lịch (`/agent/schedule`; 3 lần server tự chạy, `compute_cost`,
+  `validate_plan`). Lần gọi tool server tự chạy cũng tính. Tự sửa lịch tối đa 2 vòng. Một kế hoạch mới (trọn 12
+  lần, 90 giây) bắt đầu ở tin nhắn đầu tiên sau một lịch, sau một danh sách điểm (đề xuất mới thay đề xuất cũ) hay
+  sau câu trả lời cố định báo kế hoạch đã hết phần đề xuất, nên cuộc chat không bao giờ kẹt. Mỗi cuộc chỉ chạy
+  một lượt một lúc (gửi tiếp khi lượt trước chưa xong là `409 turn-in-progress`). Chỉ khi thật sự chạm giới hạn
+  (một lần gọi tool bị từ chối, hết giờ, hết vòng sửa, hay lịch do server tự xếp) web mới hiện cảnh báo đỏ
+  (`limitReached`) trên danh sách điểm hoặc trên lịch; dùng vừa đủ số lần rồi trả lời thì không.
+- Token đo được (CLI eval, 13/12/2026): trung bình **5.078 token vào + 239 token ra cho một lịch trình** của
+  `gemini-3.5-flash`. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ
+  ba liệt kê ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
+  (5.078 × 1.50 + 239 × 9) / 10⁶ = (7.617 + 2.151) / 10⁶ ≈ **US$0.0098**, khoảng US$0.01. Chi tiết: mục
+  "Data, tokens and price" của [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
 - Key chỉ nằm ở môi trường của api (`apps/api/.env`, dashboard Render). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
 - Test không bao giờ gọi model thật.
 

@@ -1,5 +1,7 @@
 //! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
-//! final JSON answer, within 12 tool calls and 90 seconds per request; `/agent/schedule`
+//! final JSON answer, within 12 tool calls and 90 seconds per plan, shared by its
+//! `/agent/suggest` turns (at most 7 calls and 65 s in all) and its `/agent/schedule` turns
+//! (the rest; with too little left the server builds the schedule by code); `/agent/schedule`
 //! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
 //! model says, the server builds the reply: names, prices and amounts come from the data, and
 //! the rules run a last time on the schedule returned.
@@ -14,8 +16,8 @@ use super::{
     llm::{ChatModel, Message, ModelError, Reply, ToolCall, ToolChoice},
     model::{
         CANDIDATES_MAX, CANDIDATES_MIN, CandidateView, ChatLine, Place, PlaceData, REASON_LEN_MAX,
-        ScheduleReply, Speaker, SuggestReply, TripRequest, format_hhmm, is_place_id,
-        parse_trip_request, truncate_utf16, vnd, weekday_key,
+        ScheduleReply, Speaker, SuggestReply, TripRequest, is_place_id, parse_trip_request,
+        truncate_utf16, vnd, weekday_key,
     },
     planner::{
         Plan, PlanError, Progress, StepStatus, build_questions, missing_info_question, parse_plan,
@@ -23,22 +25,107 @@ use super::{
     },
     store::{LOOKUP_IDS_MAX, PlaceQuery, PlaceStore, StoreError},
     tools::{
-        Briefing, ScheduleContext, parse_draft, run_suggest_tool_with, schedule_specs,
-        suggest_specs,
+        Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
+        schedule_specs, suggest_specs,
     },
-    validator::Checked,
+    validator::{Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, within_opening_hours},
 };
 use crate::{
     itineraries::model::{TripLimits, tighten_to_trip},
     trips::model::Trip,
 };
 
-/// Section 4.4: tool calls per request, whoever starts them: the planner's own searches count.
+/// Section 4.4: tool calls of one plan, whoever starts them (the planner's searches and the
+/// schedule's seeded calls count), shared by its `/agent/suggest` and `/agent/schedule` turns.
 pub const MAX_TOOL_CALLS: usize = 12;
-/// Section 4.4: time per request.
+/// Section 4.4: agent time of one plan, shared by its two turns.
 pub const DEADLINE: Duration = Duration::from_secs(90);
 /// Section 4.4: repair rounds of `/agent/schedule`.
 pub const REPAIR_ROUNDS: usize = 2;
+/// Section 4.4 "Phần của lượt 4.1": tool calls the `/agent/suggest` turns of one plan share.
+pub const SUGGEST_TOOL_CALLS: usize = 7;
+/// What every plan keeps for its `/agent/schedule` turn: 3 seeded calls, then `compute_cost` and
+/// `validate_plan`.
+pub const SCHEDULE_RESERVED_CALLS: usize = MAX_TOOL_CALLS - SUGGEST_TOOL_CALLS;
+/// The suggest turns share 13/18 of the plan's time (65 of 90 s); 5/18 (25 s) are kept for the
+/// schedule turn, which opens with seeded calls that take next to no time (section 4.4).
+const SUGGEST_TIME_EIGHTEENTHS: u32 = 13;
+/// A schedule turn with less than 1/18 of the plan's time (5 of 90 s) does not ask the model.
+const MODEL_TIME_SHARE: u32 = 18;
+/// What a turn may still use of its plan's limits (section 4.4): 12 tool calls and 90 s minus
+/// what the plan's earlier turns stored on their messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub tool_calls: usize,
+    pub time: Duration,
+    /// The plan's whole time (90 s outside tests), which the shares are fractions of.
+    pub plan: Duration,
+}
+
+impl Budget {
+    /// The whole plan: 12 tool calls and `time` (90 s outside tests).
+    pub fn full(time: Duration) -> Self {
+        Self {
+            tool_calls: MAX_TOOL_CALLS,
+            time,
+            plan: time,
+        }
+    }
+
+    /// What a `/agent/suggest` turn may use (section 4.4 "Phần của lượt 4.1"): what is left
+    /// minus the 5 calls and 5/18 of the time every plan keeps for its schedule turn.
+    pub fn for_suggest(self) -> Self {
+        let kept = self.plan - self.plan * SUGGEST_TIME_EIGHTEENTHS / 18;
+        Self {
+            tool_calls: self.tool_calls.saturating_sub(SCHEDULE_RESERVED_CALLS),
+            time: self.time.saturating_sub(kept),
+            plan: self.plan,
+        }
+    }
+
+    /// Section 4.4 "Lượt 4.1 không còn phần nào": a suggest share (`for_suggest`) without a tool
+    /// call or with less than 1/18 of the plan's time left; the model is not asked.
+    pub fn suggest_share_spent(self) -> bool {
+        self.too_little_for_the_model()
+    }
+
+    /// Section 4.4 "Lịch server tự xếp": too little is left to ask the model for a schedule.
+    pub fn too_little_for_the_model(self) -> bool {
+        self.tool_calls == 0 || self.time < self.plan / MODEL_TIME_SHARE
+    }
+
+    /// What is left of a plan with `time` in all after its turns used `tool_calls` and
+    /// `seconds` together.
+    pub fn left_after(time: Duration, tool_calls: u64, seconds: f64) -> Self {
+        let used = usize::try_from(tool_calls).unwrap_or(usize::MAX);
+        let spent = Duration::try_from_secs_f64(seconds).unwrap_or(if seconds > 0.0 {
+            Duration::MAX
+        } else {
+            Duration::ZERO
+        });
+        Self {
+            tool_calls: MAX_TOOL_CALLS.saturating_sub(used),
+            time: time.saturating_sub(spent),
+            plan: time,
+        }
+    }
+}
+
+/// Seconds of agent time as section 4.1 `seconds` stores them: rounded up to the millisecond.
+pub fn seconds_used(elapsed: Duration) -> f64 {
+    (elapsed.as_secs_f64() * 1000.0).ceil() / 1000.0
+}
+
+/// Section 4.4: the warning of a suggest turn that used the suggest share of 7 tool calls.
+const SUGGEST_CALLS_WARNING: &str = "Agent đã dùng hết 7 lượt gọi tool của bước đề xuất (5 lượt còn lại để xếp lịch) nên phải trả lời ngay; đây là các điểm đã có.";
+/// Section 4.1: the warning of a suggest turn its share of the time ended (the contract's text).
+const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 65 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+/// Section 4.4 "Lượt 4.1 không còn phần nào": the fixed reply of a suggest turn whose share is
+/// spent at its start; it ends the plan.
+const PLAN_SPENT_TEXT: &str = "Agent đã dùng hết lượt gọi tool và thời gian dành cho kế hoạch này nên chưa trả lời tiếp được. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu một kế hoạch mới nhé.";
+/// Section 4.4 "Lịch server tự xếp": the warning of a schedule the server built by code.
+const SERVER_SCHEDULE_WARNING: &str = "Kế hoạch không còn đủ lượt gọi tool hay thời gian (12 lần, 90 giây) cho Agent; đây là lịch server tự xếp từ các điểm bạn chọn.";
+
 /// Section 2 `agent-failed`: one reminder after an answer that is not the JSON asked for.
 const REPROMPTS: usize = 1;
 /// The gateway's own timeout is a little longer than the deadline, so the deadline decides.
@@ -55,6 +142,15 @@ pub enum AgentError {
     Failed(String),
     /// The data store failed while a tool ran.
     Store(StoreError),
+}
+
+/// A turn that ended without an answer, with what it used of the plan's limits: the `error`
+/// message stores both, and they count toward the plan (section 4.1, 4.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnFailure {
+    pub error: AgentError,
+    pub tool_calls: usize,
+    pub seconds: f64,
 }
 
 impl From<StoreError> for AgentError {
@@ -165,12 +261,12 @@ fn bad_args() -> Value {
     json!({ "error": "arguments phải là một JSON object" })
 }
 
-/// The answer to a call made past the limit: not run, but answered, because a gateway refuses
-/// a history where a tool call has no result.
-fn over_limit(call: &ToolCall) -> Message {
+/// The answer to a call made past the limit of `limit` calls: not run, but answered, because a
+/// gateway refuses a history where a tool call has no result.
+fn over_limit(call: &ToolCall, limit: usize) -> Message {
     Message::Tool {
         call_id: call.id.clone(),
-        content: json!({ "error": format!("đã hết {MAX_TOOL_CALLS} lượt gọi tool, tool này không chạy") })
+        content: json!({ "error": format!("đã hết {limit} lượt gọi tool, tool này không chạy") })
             .to_string(),
     }
 }
@@ -238,7 +334,9 @@ mưa trên 60%: ngày mưa thì ưu tiên điểm trong nhà.\n\
 từ dữ liệu. Không tự tính tiền.\n\
 - Viết `text` bằng chữ thường, không dùng markdown (không `**`, `#`, gạch đầu dòng `-`/`*`, bảng hay \
 code block); xuống dòng bình thường nếu cần.\n\
-- Dùng ít tool nhất có thể (tối đa {max_tools} lần cho cả lượt).\n\
+- Dùng ít tool nhất có thể: bước đề xuất có tối đa {max_tools} lần gọi tool cho cả kế hoạch, tính cả các \
+lượt tìm server tự chạy và các lượt hỏi lại trước; kế hoạch giữ {kept} lần còn lại cho bước xếp lịch. Ghi \
+chú tiến độ (nếu có) cho biết còn bao nhiêu lần.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác, theo một trong hai dạng:\n\
 {{\"kind\":\"question\",\"text\":\"<câu hỏi tiếng Việt>\"}}\n\
 {{\"kind\":\"candidates\",\"text\":\"<một câu tiếng Việt>\",\
@@ -246,7 +344,8 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 \"budgetPerPersonVnd\":500000,\"interests\":[\"bảo tàng\"]}},\
 \"candidates\":[{{\"placeId\":\"p001\",\"score\":9,\"reason\":\"<một câu>\"}}]}}",
         weekday = weekday_vi(today),
-        max_tools = MAX_TOOL_CALLS,
+        max_tools = SUGGEST_TOOL_CALLS,
+        kept = SCHEDULE_RESERVED_CALLS,
     )
 }
 
@@ -481,19 +580,20 @@ async fn top_up(
 enum PlanStep {
     /// The answer is known already: a question about missing information.
     Reply(SuggestReply),
-    /// The searched places, written as tool turns for the loop to read, and the record of
-    /// what was searched.
-    Seed(Vec<Message>, Progress),
+    /// The searched places, written as tool turns for the loop to read, the record of what
+    /// was searched, and the checked request of the plan.
+    Seed(Vec<Message>, Progress, TripRequest),
     /// The plan was unusable or too slow: the loop runs as without a planner.
     Skip,
 }
 
-/// The planning call gets at most this share of the time left, so the loop keeps the rest:
-/// 30 of the contract's 90 s.
-const PLAN_SHARE: u32 = 3;
+/// The planning call gets at most 3/5 of the turn's time left, so the loop keeps the rest: 39
+/// of the suggest turns' 65 s, more than the slowest model call measured (33.3 s), so one slow
+/// answer does not skip the plan (section 4.4).
+const PLAN_SHARE: (u32, u32) = (3, 5);
 
-/// One model call without tools that plans the searches (`agent::planner`), bounded by a third
-/// of the request's time; a plan in the wrong format is reminded once within that time
+/// One model call without tools that plans the searches (`agent::planner`), bounded by 3/5 of
+/// the turn's time left; a plan in the wrong format is reminded once within that time
 /// (section 4.4). Only an unreachable gateway or a store failure ends the request; anything
 /// else falls back to the loop.
 async fn plan_step(
@@ -501,7 +601,10 @@ async fn plan_step(
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    deadline: Instant,
+    Limits {
+        tool_calls: max_calls,
+        deadline,
+    }: Limits,
     stats: &mut Stats,
 ) -> Result<PlanStep, AgentError> {
     let SuggestSources { store, trip, .. } = sources;
@@ -510,7 +613,7 @@ async fn plan_step(
         messages.insert(1, group_note(trip));
     }
     let now = Instant::now();
-    let plan_deadline = now + deadline.saturating_duration_since(now) / PLAN_SHARE;
+    let plan_deadline = now + deadline.saturating_duration_since(now) * PLAN_SHARE.0 / PLAN_SHARE.1;
     let mut reprompts = 0;
     let (content, plan) = loop {
         stats.model_calls += 1;
@@ -566,6 +669,7 @@ async fn plan_step(
             PlanStep::Reply(SuggestReply::Question {
                 text,
                 questions: build_questions(&missing, extra, today),
+                limit_reached: false,
             })
         }
         Plan::Search {
@@ -576,9 +680,10 @@ async fn plan_step(
                 tighten_to_trip(&mut request, trip);
             }
             let mut progress = Progress::new(&request);
-            let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
-                .await
-                .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
+            let ran =
+                tokio::time::timeout_at(deadline, progress.run_plan(store, &searches, max_calls))
+                    .await
+                    .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
             // Section 4.4: every tool call of the turn counts toward the 12, the server's
             // searches too, so the model's loop gets what is left of them.
             stats.plan_searches = progress
@@ -591,34 +696,59 @@ async fn plan_step(
                 .sum::<usize>();
             stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
-            PlanStep::Seed(seed_messages(&request, &ran), progress)
+            PlanStep::Seed(seed_messages(&request, &ran), progress, request)
         }
     };
     stats.plan_reprompts = reprompts;
     Ok(step)
 }
 
-/// What `/agent/suggest` answers: the reply, and the largest context a model call of the
-/// request used (section 4.1 `context`), `None` when no call reported usage.
+/// What `/agent/suggest` answers: the reply, the largest context a model call of the request
+/// used (section 4.1 `context`, `None` when no call reported usage), and what the turn used of
+/// the plan's limits (section 4.1 `toolCalls`, `seconds`).
 #[derive(Debug)]
 pub struct SuggestOutcome {
     pub reply: SuggestReply,
     pub context: Option<u64>,
+    pub tool_calls: usize,
+    pub seconds: f64,
 }
 
-/// `POST /agent/suggest` after its checks (section 4.1).
+/// `POST /agent/suggest` after its checks (section 4.1). `budget` is what the plan's earlier
+/// turns left of its limits (section 4.4).
 pub async fn suggest(
     model: &dyn ChatModel,
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    limit: Duration,
+    budget: Budget,
     planner: bool,
-) -> Result<SuggestOutcome, AgentError> {
+) -> Result<SuggestOutcome, TurnFailure> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let deadline = started + limit;
-    let result = suggest_inner(model, sources, lines, today, deadline, planner, &mut stats).await;
+    // Section 4.4: the suggest turns keep 5 calls and 25 s of the plan for its schedule turn.
+    let share = budget.for_suggest();
+    if share.suggest_share_spent() {
+        // Section 4.4 "Lượt 4.1 không còn phần nào": no model call, no failure; the fixed
+        // question ends the plan, so the next message starts a new one.
+        log_run("suggest", &stats, started, "plan-spent");
+        return Ok(SuggestOutcome {
+            reply: SuggestReply::Question {
+                text: PLAN_SPENT_TEXT.to_string(),
+                questions: Vec::new(),
+                limit_reached: true,
+            },
+            context: None,
+            tool_calls: 0,
+            seconds: seconds_used(started.elapsed()),
+        });
+    }
+    let limits = Limits {
+        tool_calls: share.tool_calls.min(SUGGEST_TOOL_CALLS),
+        deadline: started + share.time,
+    };
+    let max_calls = limits.tool_calls;
+    let result = suggest_inner(model, sources, lines, today, limits, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
         Ok(SuggestReply::Candidates { .. }) => "candidates",
@@ -627,10 +757,20 @@ pub async fn suggest(
         Err(AgentError::Store(_)) => "store-error",
     };
     log_run("suggest", &stats, started, outcome);
-    result.map(|reply| SuggestOutcome {
-        reply,
-        context: stats.max_context,
-    })
+    let seconds = seconds_used(started.elapsed());
+    let tool_calls = stats.tool_calls.min(max_calls);
+    result
+        .map(|reply| SuggestOutcome {
+            reply,
+            context: stats.max_context,
+            tool_calls,
+            seconds,
+        })
+        .map_err(|error| TurnFailure {
+            error,
+            tool_calls,
+            seconds,
+        })
 }
 
 /// Where the tools of `/agent/suggest` read from, and the group the turn plans for.
@@ -647,10 +787,14 @@ async fn suggest_inner(
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    deadline: Instant,
+    limits: Limits,
     planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
+    let Limits {
+        tool_calls: max_calls,
+        deadline,
+    } = limits;
     let SuggestSources {
         store,
         briefing,
@@ -668,16 +812,22 @@ async fn suggest_inner(
         },
     }));
     let mut progress = None;
+    // The plan's checked request: what the deadline's top-up offers places for (section 4.1).
+    let mut known_request = None;
     if planner {
-        match plan_step(model, sources, lines, today, deadline, stats).await? {
+        match plan_step(model, sources, lines, today, limits, stats).await? {
             PlanStep::Reply(reply) => return Ok(reply),
-            PlanStep::Seed(seed, p) => {
+            PlanStep::Seed(seed, p, request) => {
                 messages.extend(seed);
                 progress = Some(p);
+                known_request = Some(request);
             }
             PlanStep::Skip => {}
         }
     }
+    // Section 4.1 `limitReached`: a tool call refused past the suggest share, or the deadline.
+    // Reaching the share is not a limit by itself (section 4.4 "Chạm giới hạn lần gọi tool").
+    let mut limit_reached = false;
     let mut reprompts = 0;
     // Where the progress note sits: it is moved to the end before each call, so the history
     // holds one note, always the latest.
@@ -692,17 +842,18 @@ async fn suggest_inner(
             }
             note_at = Some(messages.len());
             messages.push(Message::User(p.note(
-                MAX_TOOL_CALLS.saturating_sub(stats.tool_calls),
+                max_calls.saturating_sub(stats.tool_calls),
                 deadline.saturating_duration_since(Instant::now()).as_secs(),
             )));
         }
-        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
+        let last_turn = stats.tool_calls >= max_calls;
         if last_turn && !limit_said {
             limit_said = true;
             messages.push(Message::User(format!(
-                "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
-                 một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng placeId đã thấy \
-                 trong kết quả tool."
+                "Đã hết {SUGGEST_TOOL_CALLS} lượt gọi tool của bước đề xuất (kế hoạch giữ \
+                 {SCHEDULE_RESERVED_CALLS} lượt cho bước xếp lịch). Không gọi tool nữa: trả lời \
+                 NGAY CHỈ bằng một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng \
+                 placeId đã thấy trong kết quả tool."
             )));
         }
         stats.model_calls += 1;
@@ -716,33 +867,51 @@ async fn suggest_inner(
         )
         .await?
         else {
-            return Err(AgentError::Failed(
-                "deadline reached without an answer".into(),
-            ));
+            return deadline_offer(store, briefing, known_request.as_ref(), &messages).await;
         };
 
-        // On the last turn tool calls are not run: only the text can still be an answer.
+        // On the last turn tool calls are not run: they are refused, which is the limit, and
+        // only the text can still be an answer.
+        if last_turn && !reply.tool_calls.is_empty() {
+            limit_reached = true;
+        }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
                 content: reply.content.clone(),
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                if stats.tool_calls >= MAX_TOOL_CALLS {
-                    messages.push(over_limit(call));
+                if stats.tool_calls >= max_calls {
+                    limit_reached = true;
+                    messages.push(over_limit(call, SUGGEST_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
+                // Section 4.4: the arguments are checked first, before the planner fills in a
+                // day or answers from its cache, so neither can hide a bad argument.
+                let args = match tool_args(&call.arguments)
+                    .ok_or_else(bad_args)
+                    .and_then(|a| check_suggest_args(&call.name, &a).map(|()| a))
+                {
+                    Ok(a) => a,
+                    Err(e) => {
+                        messages.push(Message::Tool {
+                            call_id: call.id.clone(),
+                            content: e.to_string(),
+                        });
+                        continue;
+                    }
+                };
                 // A search without `day` is run on the trip's day, so it is the search its
                 // cache key says it is (a store search without a day skips the day filter).
-                let args = tool_args(&call.arguments).map(|a| match &progress {
-                    Some(p) => p.on_trip_day(&call.name, a),
-                    None => a,
-                });
+                let args = match &progress {
+                    Some(p) => p.on_trip_day(&call.name, args),
+                    None => args,
+                };
                 // Section 4.4: a call already made is answered with its result, not run again,
                 // but it counts, so repeating it cannot keep the loop going.
-                if let (Some(p), Some(a)) = (&progress, &args)
-                    && let Some(hit) = p.cached(&call.name, a)
+                if let Some(p) = &progress
+                    && let Some(hit) = p.cached(&call.name, &args)
                 {
                     stats.cached_calls += 1;
                     messages.push(Message::Tool {
@@ -751,33 +920,27 @@ async fn suggest_inner(
                     });
                     continue;
                 }
-                let result = match args {
-                    Some(args) => {
-                        let result = match tokio::time::timeout_at(
-                            deadline,
-                            run_suggest_tool_with(
-                                store,
-                                briefing,
-                                progress.as_ref().map(Progress::day),
-                                &call.name,
-                                &args,
-                            ),
-                        )
-                        .await
-                        {
-                            Ok(r) => r?,
-                            Err(_) => {
-                                return Err(AgentError::Failed(
-                                    "deadline reached during a tool".into(),
-                                ));
-                            }
-                        };
-                        match progress.as_mut() {
-                            Some(p) => p.record(&call.name, &args, result),
-                            None => result,
-                        }
+                let result = match tokio::time::timeout_at(
+                    deadline,
+                    run_suggest_tool_with(
+                        store,
+                        briefing,
+                        progress.as_ref().map(Progress::day),
+                        &call.name,
+                        &args,
+                    ),
+                )
+                .await
+                {
+                    Ok(r) => r?,
+                    Err(_) => {
+                        return deadline_offer(store, briefing, known_request.as_ref(), &messages)
+                            .await;
                     }
-                    None => bad_args(),
+                };
+                let result = match progress.as_mut() {
+                    Some(p) => p.record(&call.name, &args, result),
+                    None => result,
                 };
                 messages.push(Message::Tool {
                     call_id: call.id.clone(),
@@ -794,6 +957,7 @@ async fn suggest_inner(
                 return Ok(SuggestReply::Question {
                     text,
                     questions: Vec::new(),
+                    limit_reached: false,
                 });
             }
             Ok(SuggestAnswer::Candidates {
@@ -812,6 +976,7 @@ async fn suggest_inner(
                         return Ok(SuggestReply::Question {
                             text: missing_info_question(&errors),
                             questions: Vec::new(),
+                            limit_reached: false,
                         });
                     }
                 };
@@ -830,11 +995,15 @@ async fn suggest_inner(
                     &mut warnings,
                 )
                 .await?;
+                if limit_reached {
+                    warnings.insert(0, SUGGEST_CALLS_WARNING.to_string());
+                }
                 return Ok(SuggestReply::Candidates {
                     text,
                     request,
                     candidates,
                     warnings,
+                    limit_reached,
                 });
             }
             // Section 4.4: the last turn gets its reminder too, still without tools.
@@ -854,12 +1023,121 @@ async fn suggest_inner(
     }
 }
 
+/// Section 4.1 "Hết 65 giây trước khi model chọn xong": the code's top-up of the places the
+/// turn's searches found, with `limitReached`. Without a known request, a question with
+/// `limitReached` that names the searched places and ends the plan; `agent-failed` only when
+/// nothing was found.
+async fn deadline_offer(
+    store: &dyn PlaceStore,
+    briefing: &Briefing,
+    request: Option<&TripRequest>,
+    messages: &[Message],
+) -> Result<SuggestReply, AgentError> {
+    let Some(request) = request else {
+        return deadline_question(store, &searched_ids(messages)).await;
+    };
+    let mut candidates = Vec::new();
+    let mut warnings = vec![SUGGEST_DEADLINE_WARNING.to_string()];
+    top_up(
+        store,
+        request,
+        briefing,
+        &searched_ids(messages),
+        &mut candidates,
+        &mut warnings,
+    )
+    .await?;
+    if candidates.is_empty() {
+        return Err(AgentError::Failed(
+            "deadline reached and no place to offer".into(),
+        ));
+    }
+    Ok(SuggestReply::Candidates {
+        text:
+            "Agent hết thời gian trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm \
+               đã chạy, bạn bỏ hoặc ghim rồi bấm Xếp lịch nhé."
+                .to_string(),
+        request: request.clone(),
+        candidates,
+        warnings,
+        limit_reached: true,
+    })
+}
+
+/// How many searched places the deadline question of section 4.1 names.
+const DEADLINE_NAMES_MAX: usize = 5;
+
+/// Section 4.1: at the suggest deadline without a known request, the first places the turn's
+/// searches found, by their names in the data, in a question with `limitReached` (it ends the
+/// plan, section 4.4); with none found, `agent-failed`.
+async fn deadline_question(
+    store: &dyn PlaceStore,
+    searched: &[String],
+) -> Result<SuggestReply, AgentError> {
+    let first: Vec<String> = searched.iter().take(DEADLINE_NAMES_MAX).cloned().collect();
+    let places = if first.is_empty() {
+        Vec::new()
+    } else {
+        store.places(&first).await?
+    };
+    let names: Vec<&str> = first
+        .iter()
+        .filter_map(|id| places.iter().find(|p| &p.id == id))
+        .map(|p| p.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return Err(AgentError::Failed(
+            "deadline reached without an answer or a searched place".into(),
+        ));
+    }
+    Ok(SuggestReply::Question {
+        text: format!(
+            "Agent đã hết 65 giây của bước đề xuất trước khi hiểu đủ yêu cầu. Các điểm đã tìm thấy: \
+             {}. Bạn gửi lại yêu cầu chuyến đi (ngày, giờ, số người, mức chi mỗi người) để bắt đầu \
+             một kế hoạch mới nhé.",
+            names.join(", ")
+        ),
+        questions: Vec::new(),
+        limit_reached: true,
+    })
+}
+
 // ---------- /agent/schedule ----------
 
-fn schedule_prompt() -> String {
+/// What each seeded tool brings, for the prompt.
+fn seeded_content(name: &str) -> &'static str {
+    match name {
+        "get_menu" => "giờ mở cửa ngày đi và thực đơn",
+        "get_travel_time" => "thời gian đi xe máy giữa các điểm",
+        _ => "giờ mưa",
+    }
+}
+
+/// The schedule turn's system prompt: it names the tools the server seeded, in order, and the
+/// tool calls the model has left after them (section 4.4 "Mở lượt 4.2").
+fn schedule_prompt(seeded: &[&str], calls_left: usize) -> String {
+    let seeded_line = if seeded.is_empty() {
+        "Server chưa gọi sẵn tool nào cho các điểm đó.".to_string()
+    } else {
+        let what: Vec<&str> = seeded.iter().map(|n| seeded_content(n)).collect();
+        format!(
+            "Server đã gọi sẵn {} cho các điểm đó: kết quả nằm ở các lượt tool ngay sau, gồm {}. {} \
+             lần gọi đó đã tính vào số lần gọi tool của kế hoạch.",
+            seeded.join(", "),
+            what.join("; "),
+            seeded.len()
+        )
+    };
+    let calls_line = if calls_left == 0 {
+        "Lượt này còn 0 lần gọi tool: không gọi tool nữa, trả lời ngay.".to_string()
+    } else {
+        format!(
+            "Gọi validate_plan để kiểm tra trước khi trả lời. Lượt này còn {calls_left} lần gọi tool."
+        )
+    };
     format!(
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
-dùng đã chọn, kèm giờ mở cửa ngày đó, thực đơn và thời gian đi xe máy giữa các điểm.\n\
+dùng đã chọn. {seeded_line}\n\
 Luật:\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
 BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
@@ -868,75 +1146,84 @@ BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đ
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
 - Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
 không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
-- Gọi validate_plan để kiểm tra trước khi trả lời. Tối đa {max_tools} lần gọi tool cho cả lượt.\n\
+- {calls_line}\n\
 - quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
 {{\"stops\":[{{\"placeId\":\"p001\",\"start\":\"09:00\",\"end\":\"10:30\",\
 \"items\":[{{\"itemId\":\"p001-m1\",\"quantity\":1}}]}}]}}",
-        max_tools = MAX_TOOL_CALLS,
     )
 }
 
-/// The request and the chosen places, written out so the model needs few tool calls.
+/// The opening message of a schedule turn: the request, the chosen places' ids and names and
+/// which are pinned. Nothing else of the data: hours, menus, prices, travel times and rain reach
+/// the model only through tools (section 4.4 "Mở lượt 4.2", 4.9).
 fn schedule_brief(
     request: &TripRequest,
     ids: &[String],
     pinned: &[String],
     data: &PlaceData,
-    briefing: &Briefing,
 ) -> String {
-    let (today, _) = request.weekday_keys().unwrap_or(("", ""));
     let places: Vec<Value> = ids
         .iter()
         .filter_map(|id| data.places.get(id))
-        .map(|p| {
-            let hours: Vec<String> = p
-                .ranges(today)
-                .into_iter()
-                .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
-                .collect();
-            let menu: Vec<Value> = data
-                .menus
-                .get(&p.id)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|m| json!({ "itemId": m.item_id, "name": m.name, "priceVnd": m.price_vnd }))
-                        .collect()
-                })
-                .unwrap_or_default();
-            json!({
-                "placeId": p.id,
-                "name": p.name,
-                "category": p.category,
-                "indoorOutdoor": p.indoor_outdoor,
-                "hoursThatDay": hours,
-                "typicalDurationMin": p.typical_duration_min,
-                "pinned": pinned.contains(&p.id),
-                "menu": menu,
-            })
+        .map(|p| json!({ "placeId": p.id, "name": p.name, "pinned": pinned.contains(&p.id) }))
+        .collect();
+    format!(
+        "Yêu cầu: {}\nCác điểm đã chọn: {}",
+        json!(request),
+        Value::Array(places)
+    )
+}
+
+/// The tool calls the server runs before the model's first turn of `/agent/schedule`, in this
+/// order (section 4.4 "Mở lượt 4.2"): the menus and place facts, the travel times, the weather.
+/// One place has no travel time: `get_travel_time` needs 2 to 12 places, so it is left out.
+fn seed_calls(ids: &[String]) -> Vec<(&'static str, Value)> {
+    let mut calls = vec![("get_menu", json!({ "placeIds": ids }))];
+    if ids.len() >= 2 {
+        calls.push(("get_travel_time", json!({ "placeIds": ids })));
+    }
+    calls.push(("get_weather", json!({})));
+    calls
+}
+
+/// Runs at most `budget` of the seeded calls through the schedule tools, as real calls, and
+/// writes them as one assistant turn with its tool results, the shape the model already reads.
+/// Returns the messages and the names of the calls run (they count toward the limit).
+fn seed_schedule(
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
+    budget: usize,
+) -> (Vec<Message>, Vec<&'static str>) {
+    let seeds: Vec<(&'static str, Value)> = seed_calls(ids).into_iter().take(budget).collect();
+    let names: Vec<&'static str> = seeds.iter().map(|(name, _)| *name).collect();
+    let calls: Vec<ToolCall> = seeds
+        .into_iter()
+        .map(|(name, args)| ToolCall {
+            id: format!("seed_{name}"),
+            name: name.into(),
+            arguments: args.to_string(),
         })
         .collect();
-    let mut travel = Vec::new();
-    for a in ids {
-        for b in ids {
-            if a != b
-                && let Some(m) = data.minutes(a, b)
-            {
-                travel.push(format!("{a}->{b}: {m}"));
-            }
-        }
+    if calls.is_empty() {
+        return (Vec::new(), names);
     }
-    let rain = briefing
-        .rain_line(&request.day)
-        .map(|line| format!("\nMưa ngày đi: {line}"))
-        .unwrap_or_default();
-    format!(
-        "Yêu cầu: {}\nCác điểm đã chọn: {}\nPhút đi xe máy: {}{rain}",
-        json!(request),
-        Value::Array(places),
-        travel.join(", ")
-    )
+    let what: Vec<&str> = names.iter().map(|n| seeded_content(n)).collect();
+    let mut out = vec![Message::Assistant {
+        content: Some(format!(
+            "Server gọi sẵn {} của các điểm đã chọn.",
+            what.join("; ")
+        )),
+        tool_calls: calls.clone(),
+    }];
+    for call in &calls {
+        let args = tool_args(&call.arguments).unwrap_or_else(|| json!({}));
+        out.push(Message::Tool {
+            call_id: call.id.clone(),
+            content: ctx.run(&call.name, &args).result.to_string(),
+        });
+    }
+    (out, names)
 }
 
 fn repair_message(checked: &Checked) -> String {
@@ -1007,28 +1294,43 @@ fn schedule_text(checked: &Checked) -> String {
 }
 
 /// `POST /agent/schedule` after its checks (section 4.2). `ids` are the request's `placeIds`
-/// in order, `data` their places, menus and travel times.
+/// in order, `data` their places, menus and travel times, `budget` what the plan's earlier
+/// turns left of its limits (section 4.4).
 pub async fn schedule(
     model: &dyn ChatModel,
     request: &TripRequest,
     ids: &[String],
     pinned: &[String],
     data: &PlaceData,
-    limit: Duration,
+    budget: Budget,
     briefing: &Briefing,
-) -> Result<ScheduleReply, AgentError> {
+) -> Result<ScheduleReply, TurnFailure> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let result = schedule_inner(
-        model,
+    let allowed: HashSet<String> = ids.iter().cloned().collect();
+    let ctx = ScheduleContext {
         request,
-        Chosen { ids, pinned },
+        allowed: &allowed,
+        pinned,
         data,
-        started + limit,
         briefing,
-        &mut stats,
-    )
-    .await;
+    };
+    let result = if budget.too_little_for_the_model() {
+        // Section 4.4 "Lịch server tự xếp": no model call could still give a schedule.
+        Ok(server_schedule(&ctx, ids, Vec::new()))
+    } else {
+        schedule_inner(
+            model,
+            &ctx,
+            ids,
+            Limits {
+                tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
+                deadline: started + budget.time,
+            },
+            &mut stats,
+        )
+        .await
+    };
     let outcome = match &result {
         Ok(r) if r.complete => "complete",
         Ok(_) => "draft",
@@ -1040,53 +1342,84 @@ pub async fn schedule(
         stats.violations = r.violations.iter().map(|v| v.rule).collect();
     }
     log_run("schedule", &stats, started, outcome);
+    let seconds = seconds_used(started.elapsed());
     result
+        .map(|reply| ScheduleReply {
+            tool_calls: stats.tool_calls,
+            seconds,
+            ..reply
+        })
+        .map_err(|error| TurnFailure {
+            error,
+            tool_calls: stats.tool_calls,
+            seconds,
+        })
 }
 
-/// The places of a `/agent/schedule` request: those kept after confirmation 1, and the pinned
-/// ones among them.
-struct Chosen<'a> {
-    ids: &'a [String],
-    pinned: &'a [String],
+/// What a turn may use: the tool calls and the moment the plan's limits leave it.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    tool_calls: usize,
+    deadline: Instant,
 }
 
+/// `ids` are the chosen places in the request's order (`ctx.allowed` holds the same).
 async fn schedule_inner(
     model: &dyn ChatModel,
-    request: &TripRequest,
-    Chosen { ids, pinned }: Chosen<'_>,
-    data: &PlaceData,
-    deadline: Instant,
-    briefing: &Briefing,
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
+    Limits {
+        tool_calls: max_calls,
+        deadline,
+    }: Limits,
     stats: &mut Stats,
 ) -> Result<ScheduleReply, AgentError> {
-    let allowed: HashSet<String> = ids.iter().cloned().collect();
-    let ctx = ScheduleContext {
+    let ScheduleContext {
         request,
-        allowed: &allowed,
         pinned,
         data,
-        briefing,
-    };
+        ..
+    } = *ctx;
     let tools = schedule_specs();
+    // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
+    let (seed, seeded) = seed_schedule(ctx, ids, max_calls.saturating_sub(stats.tool_calls));
+    stats.tool_calls += seeded.len();
+    // A seeded call with no call left to run it is refused like a call of the model.
+    let seeds_refused = seeded.len() < seed_calls(ids).len();
     let mut messages = vec![
-        Message::System(schedule_prompt()),
-        Message::User(schedule_brief(request, ids, pinned, data, briefing)),
+        Message::System(schedule_prompt(
+            &seeded,
+            max_calls.saturating_sub(stats.tool_calls),
+        )),
+        Message::User(schedule_brief(request, ids, pinned, data)),
     ];
+    messages.extend(seed);
     let mut best: Option<Draft> = None;
     let mut warnings = Vec::new();
     let mut reprompts = 0;
     let mut repairs_spent = false;
-    // Any of the three limits of section 4.4; repairs count only if the plan still breaks a rule.
+    // Any of the three limits of section 4.4: a refused tool call (reaching the 12 is not a
+    // limit by itself), the deadline, or repairs while the plan still breaks a rule.
     let mut limit_reached = false;
+    let mut calls_refused = false;
+    let refuse = |calls_refused: &mut bool, warnings: &mut Vec<String>| {
+        if !*calls_refused {
+            *calls_refused = true;
+            warnings.push(format!(
+                "Kế hoạch đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool (tính cả bước đề xuất điểm) \
+                 nên Agent phải trả lời ngay; đây là bản lịch tốt nhất đã có."
+            ));
+        }
+    };
+    if seeds_refused {
+        refuse(&mut calls_refused, &mut warnings);
+    }
+    let mut limit_said = false;
 
     loop {
-        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
-        if last_turn {
-            limit_reached = true;
-            warnings.push(format!(
-                "Agent đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool nên phải trả lời ngay; \
-                 đây là bản lịch tốt nhất đã có."
-            ));
+        let last_turn = stats.tool_calls >= max_calls;
+        if last_turn && !limit_said {
+            limit_said = true;
             messages.push(Message::User(format!(
                 "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
                  một JSON object {{\"stops\":[...]}} như đã nêu."
@@ -1104,21 +1437,28 @@ async fn schedule_inner(
         .await?
         else {
             limit_reached = true;
-            warnings.push(
-                "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),
-            );
+            warnings.push(format!(
+                "Kế hoạch đã hết {} giây (tính cả bước đề xuất điểm); đây là bản lịch tốt nhất \
+                 đã có.",
+                DEADLINE.as_secs()
+            ));
             break;
         };
 
-        // On the last turn tool calls are not run: only the text can still be an answer.
+        // On the last turn tool calls are not run: they are refused, and only the text can still
+        // be an answer.
+        if last_turn && !reply.tool_calls.is_empty() {
+            refuse(&mut calls_refused, &mut warnings);
+        }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
                 content: reply.content.clone(),
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                if stats.tool_calls >= MAX_TOOL_CALLS {
-                    messages.push(over_limit(call));
+                if stats.tool_calls >= max_calls {
+                    refuse(&mut calls_refused, &mut warnings);
+                    messages.push(over_limit(call, MAX_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
@@ -1153,9 +1493,7 @@ async fn schedule_inner(
                 let Some(feedback) = feedback else {
                     break;
                 };
-                if last_turn {
-                    break;
-                }
+                // A repair needs no tool, so the turn without tools is repaired too.
                 if stats.repair_rounds >= REPAIR_ROUNDS {
                     repairs_spent = true;
                     break;
@@ -1179,8 +1517,8 @@ async fn schedule_inner(
                 )));
             }
             Err(_) => {
-                // The last turn already carries the tool-limit warning.
-                if !last_turn {
+                // A refused call already carries the tool-limit warning.
+                if !calls_refused {
                     warnings.push(
                         "Agent trả lời sai định dạng; đây là bản lịch tốt nhất đã có.".into(),
                     );
@@ -1190,8 +1528,16 @@ async fn schedule_inner(
         }
     }
 
+    limit_reached |= calls_refused;
     let Some(Draft { checked: best, .. }) = best else {
-        return Err(AgentError::Failed("no schedule before the limits".into()));
+        // Section 4.4 "Lịch server tự xếp": a limit, or the calls used up, without any draft
+        // is not a dead end.
+        if limit_reached || stats.tool_calls >= max_calls {
+            return Ok(server_schedule(ctx, ids, warnings));
+        }
+        return Err(AgentError::Failed(
+            "no usable schedule from the model".into(),
+        ));
     };
     if repairs_spent && !best.violations.is_empty() {
         limit_reached = true;
@@ -1203,12 +1549,112 @@ async fn schedule_inner(
         text: schedule_text(&best),
         complete: best.violations.is_empty(),
         limit_reached,
+        // Set by `schedule` once the turn is over.
+        tool_calls: 0,
+        seconds: 0.0,
         stops: best.stops,
         cost: best.cost,
         violations: best.violations,
         warnings,
         rule_warnings: best.warnings,
     })
+}
+
+/// Section 4.4 "Lịch server tự xếp": a schedule built by code from the chosen places, without
+/// the model. Pinned places first, then the others, each in `ids` order; each at the earliest
+/// 5-minute start after the previous stop and its travel time that lies inside the trip's
+/// window and one opening range of the day, clear of rain over 60% when outdoors, for its
+/// typical duration, with one of its cheapest item per person. A place that fits nowhere, or
+/// whose stop the rules refuse (the budgets), is left out. The rules run on the result as on
+/// any schedule.
+fn server_schedule(
+    ctx: &ScheduleContext<'_>,
+    ids: &[String],
+    mut warnings: Vec<String>,
+) -> ScheduleReply {
+    const STEP: u32 = 5;
+    let request = ctx.request;
+    let (trip_start, trip_end) = request.window();
+    let (today, yesterday) = request.weekday_keys().unwrap_or(("", ""));
+    let rain = ctx.briefing.rain(&request.day);
+    let wet = |start: u32, end: u32| {
+        rain.as_ref().is_some_and(|r| {
+            (start / 60..=end.saturating_sub(1).max(start) / 60).any(|h| {
+                usize::try_from(h)
+                    .ok()
+                    .and_then(|h| r.by_hour.get(h))
+                    .is_some_and(|p| *p > RAIN_LIMIT_PERCENT)
+            })
+        })
+    };
+    let pinned_first = ids
+        .iter()
+        .filter(|id| ctx.pinned.contains(id))
+        .chain(ids.iter().filter(|id| !ctx.pinned.contains(id)));
+    let mut draft: Vec<DraftStop> = Vec::new();
+    for id in pinned_first {
+        let Some(place) = ctx.data.places.get(id) else {
+            continue;
+        };
+        let duration = u32::try_from(place.typical_duration_min.clamp(15, 600)).unwrap_or(60);
+        let earliest = draft.last().map_or(trip_start, |prev| {
+            let travel = ctx.data.minutes(&prev.place_id, id).unwrap_or(0);
+            prev.end + u32::try_from(travel.max(0)).unwrap_or(0)
+        });
+        let (open_today, open_before) = (place.ranges(today), place.ranges(yesterday));
+        let outdoor = place.indoor_outdoor == "outdoor";
+        let Some(start) = (earliest.div_ceil(STEP)..)
+            .map(|n| n * STEP)
+            .take_while(|s| s + duration <= trip_end)
+            .find(|&s| {
+                within_opening_hours(&open_today, &open_before, s, s + duration)
+                    && !(outdoor && wet(s, s + duration))
+            })
+        else {
+            continue;
+        };
+        let items = ctx
+            .data
+            .menus
+            .get(id)
+            .and_then(|menu| menu.iter().min_by_key(|m| (m.price_vnd, m.item_id.clone())))
+            .map(|m| DraftItem {
+                item_id: m.item_id.clone(),
+                quantity: 1,
+            })
+            .into_iter()
+            .collect();
+        draft.push(DraftStop {
+            place_id: id.clone(),
+            start,
+            end: start + duration,
+            items,
+        });
+        // A pinned place not placed yet is the only violation a partial schedule may show.
+        if ctx
+            .check(&draft)
+            .violations
+            .iter()
+            .any(|v| v.rule != "pinned-missing")
+        {
+            draft.pop();
+        }
+    }
+    let checked = ctx.check(&draft);
+    warnings.push(SERVER_SCHEDULE_WARNING.to_string());
+    ScheduleReply {
+        text: schedule_text(&checked),
+        complete: checked.violations.is_empty(),
+        limit_reached: true,
+        // Set by `schedule` once the turn is over.
+        tool_calls: 0,
+        seconds: 0.0,
+        stops: checked.stops,
+        cost: checked.cost,
+        violations: checked.violations,
+        warnings,
+        rule_warnings: checked.warnings,
+    }
 }
 
 #[cfg(test)]
@@ -1302,7 +1748,10 @@ mod tests {
             sources,
             &lines,
             today,
-            Instant::now() + DEADLINE,
+            Limits {
+                tool_calls: MAX_TOOL_CALLS,
+                deadline: Instant::now() + DEADLINE,
+            },
             true,
             &mut stats,
         )

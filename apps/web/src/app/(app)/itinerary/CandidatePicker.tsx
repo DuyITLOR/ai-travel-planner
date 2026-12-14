@@ -36,6 +36,7 @@ export function CandidatePicker({
   request,
   candidates,
   warnings,
+  limitReached,
   initialChoices,
   onConfirm,
   onEdit,
@@ -45,6 +46,8 @@ export function CandidatePicker({
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
+  /** Lượt chấm điểm đã chạm giới hạn (12 lần gọi tool hoặc 90 giây, agent.md 4.1): cảnh báo đỏ. */
+  limitReached: boolean;
   initialChoices: Choices;
   onConfirm: (chosen: Chosen, choices: Choices) => void;
   /** Về form; nhận các lựa chọn hiện tại để quay lại đúng như lúc rời đi. */
@@ -82,6 +85,14 @@ export function CandidatePicker({
             Giữ {kept} · đã ghim {chosen.pinnedIds.length} · đã bỏ {chosen.droppedIds.length}
           </span>
         </div>
+        {limitReached && (
+          <div role="alert" className={styles.alert}>
+            <strong>
+              Agent đã chạm giới hạn khi chấm điểm: hãy xem kỹ danh sách. Bước dựng lịch chỉ còn
+              phần giới hạn chưa dùng.
+            </strong>
+          </div>
+        )}
         <ul className={styles.cards}>
           {candidates.map((c) => {
             const choice = choices[c.placeId];

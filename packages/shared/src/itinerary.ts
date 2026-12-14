@@ -219,6 +219,8 @@ export const WizardResume = z.object({
     request: TripRequest,
     candidates: z.array(Candidate),
     warnings: z.array(z.string()),
+    /** Agent.md 4.1: the scoring turn hit a limit. Absent in a resume kept before 14 Dec 2026. */
+    limitReached: z.boolean().optional(),
   }),
   choices: z.record(z.string(), z.enum(['pinned', 'dropped'])),
   review: z

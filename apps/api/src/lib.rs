@@ -36,6 +36,7 @@ use crate::{
         llm::ChatModel,
         prompt_log::PromptLog,
         store::{PgPlaceStore, PlaceStore},
+        turns::RunningTurns,
     },
     auth::JwtVerifier,
     config::Config,
@@ -84,6 +85,8 @@ pub struct AppState {
     /// Time one background turn of `/agent/suggest` may take in all: 120 s (contract
     /// section 4.1). Tests shorten it.
     pub agent_turn_timeout: Duration,
+    /// The conversations with a turn running (contract section 2 step 6a): one at a time.
+    pub agent_turns: Arc<RunningTurns>,
     /// Whether `/agent/suggest` plans before its tool loop (`agent::planner`). Off here, so a
     /// scripted test model sees the loop's calls only; `main` turns it on from `AGENT_PLANNER`.
     pub agent_planner: bool,
@@ -127,6 +130,7 @@ impl AppState {
             agent_deadline: agent::run::DEADLINE,
             agent_turn_timeout: routes::TURN_TIMEOUT,
             agent_planner: false,
+            agent_turns: Arc::new(RunningTurns::default()),
             forecast_rules: false,
             agent_context_tokens: config::DEFAULT_AGENT_CONTEXT_TOKENS,
             prompt_log: None,

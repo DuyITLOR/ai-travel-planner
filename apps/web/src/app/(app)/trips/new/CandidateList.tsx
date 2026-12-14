@@ -20,6 +20,7 @@ export function CandidateList({
   request,
   candidates,
   warnings,
+  limitReached,
   disabled,
   initialChoices,
   onSchedule,
@@ -27,6 +28,8 @@ export function CandidateList({
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
+  /** Lượt đã chạm giới hạn (12 lần gọi tool hoặc 90 giây, agent.md 4.1): cảnh báo đỏ. */
+  limitReached: boolean;
   disabled: boolean;
   initialChoices?: Choices;
   onSchedule: (chosen: Chosen) => void;
@@ -68,6 +71,31 @@ export function CandidateList({
           <li className={styles.metaChip}>{request.interests.join(', ')}</li>
         )}
       </ul>
+      {limitReached && (
+        <div role="alert" className={styles.danger}>
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={styles.dangerIcon}
+          >
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            <path d="M12 9v4M12 17h.01" />
+          </svg>
+          <div className={styles.dangerBody}>
+            <strong>
+              Agent đã chạm giới hạn khi chọn điểm: hãy xem kỹ danh sách. Bước xếp lịch chỉ còn phần
+              giới hạn chưa dùng.
+            </strong>
+          </div>
+        </div>
+      )}
       {warnings.length > 0 && (
         <ul className={styles.notes}>
           {warnings.map((w) => (

@@ -19,6 +19,13 @@ export function describeFailure(e: unknown): Failure {
   }
   if (e.slug === 'agent-failed')
     return { text: 'Agent chưa trả lời được. Thử lại nhé.', signIn: false };
+  if (e.slug === 'turn-in-progress') {
+    // Mục 2 bước 6a: lượt trước của cuộc chưa xong; tin này chưa được lưu.
+    return {
+      text: 'Agent vẫn đang trả lời tin trước của cuộc này. Đợi tin đó tới rồi thử lại nhé.',
+      signIn: false,
+    };
+  }
   if (e.slug === 'plan-rejected') {
     return { text: 'Lịch còn vi phạm luật nên chưa lưu được. Xem các dòng đỏ.', signIn: false };
   }

@@ -62,7 +62,12 @@ describe('agent contract (docs/contract/agent.md)', () => {
     for (const r of replies) {
       const parsed = StoredMessage.safeParse(r);
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
-      expect(parsed.data).toEqual(r);
+      // A question without `limitReached` reads it as false (4.1, changed on 14 Dec 2026).
+      const read =
+        r.kind === 'question'
+          ? { ...r, payload: { ...(r.payload as object), limitReached: false } }
+          : r;
+      expect(parsed.data).toEqual(read);
     }
   });
 
@@ -321,6 +326,98 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     }
   });
 
+  it('a candidates payload says what the turn used of the plan, read as false, 0, 0 when older', () => {
+    const candidates = find((e) => e.kind === 'candidates').payload as Record<string, unknown>;
+    const offer = (payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({
+        role: 'assistant',
+        kind: 'candidates',
+        text: 'x',
+        payload,
+        createdAt: at,
+      });
+    const example = offer(candidates);
+    expect(example.success, JSON.stringify(example.error?.issues)).toBe(true);
+    if (example.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(example.data.payload.limitReached).toBe(false);
+    expect(example.data.payload.toolCalls).toBe(4);
+    expect(example.data.payload.seconds).toBe(11.274);
+
+    const hit = offer({ ...candidates, limitReached: true, toolCalls: 12, seconds: 90 });
+    if (hit.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(hit.data.payload.limitReached).toBe(true);
+
+    const older = Object.fromEntries(
+      Object.entries(candidates).filter(
+        ([k]) => !['limitReached', 'toolCalls', 'seconds'].includes(k),
+      ),
+    );
+    const read = offer(older);
+    if (read.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(read.data.payload.limitReached).toBe(false);
+    expect(read.data.payload.toolCalls).toBe(0);
+    expect(read.data.payload.seconds).toBe(0);
+
+    for (const bad of [
+      { limitReached: 'yes' },
+      { toolCalls: 13 },
+      { toolCalls: 1.5 },
+      { toolCalls: -1 },
+      { seconds: -1 },
+      { seconds: '12' },
+    ]) {
+      expect(offer({ ...candidates, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('question and schedule payloads say what the turn used of the plan, read as 0, 0 when older', () => {
+    const question = find((e) => e.kind === 'question').payload as Record<string, unknown>;
+    const schedule = scheduleExample();
+    const message = (kind: 'question' | 'schedule', payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({ role: 'assistant', kind, text: 'x', payload, createdAt: at });
+    const usage = (parsed: ReturnType<typeof message>) => {
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      const d = parsed.data;
+      if (d?.kind !== 'question' && d?.kind !== 'schedule') throw new Error('an agent reply');
+      return [d.payload.toolCalls, d.payload.seconds];
+    };
+    expect(usage(message('question', question))).toEqual([0, 2.481]);
+    expect(usage(message('schedule', schedule))).toEqual([3, 4.218]);
+
+    const without = (p: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(p).filter(([k]) => !['toolCalls', 'seconds'].includes(k)));
+    expect(usage(message('question', without(question)))).toEqual([0, 0]);
+    expect(usage(message('schedule', without(schedule)))).toEqual([0, 0]);
+    expect(ScheduleReply.parse(without(schedule)).toolCalls).toBe(0);
+
+    for (const bad of [{ toolCalls: 13 }, { toolCalls: 1.5 }, { seconds: -1 }, { seconds: '2' }]) {
+      expect(message('question', { ...question, ...bad }).success, JSON.stringify(bad)).toBe(false);
+      expect(message('schedule', { ...schedule, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('a question that ends its plan says limitReached; any other reads as false (4.1, 4.4)', () => {
+    const question = find((e) => e.kind === 'question').payload as Record<string, unknown>;
+    const message = (payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({
+        role: 'assistant',
+        kind: 'question',
+        text: 'x',
+        payload,
+        createdAt: at,
+      });
+    const limit = (parsed: ReturnType<typeof message>) => {
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      if (parsed.data?.kind !== 'question') throw new Error('a question message');
+      return parsed.data.payload.limitReached;
+    };
+    expect(limit(message(question))).toBe(false);
+    expect(limit(message({ ...question, limitReached: true }))).toBe(true);
+    for (const bad of [{ limitReached: 'yes' }, { limitReached: 1 }]) {
+      expect(message({ ...question, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('leaves out a message of a kind it does not know, but not a known kind with a bad payload', () => {
     const base = conversationExample() as { messages: unknown[] };
     const withNew = {
@@ -401,12 +498,28 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       contextTokens: null,
       createdAt: at,
     });
-    expect(error.kind === 'error' && error.payload).toEqual({ type: 'agent-failed', status: 502 });
+    // An error stored before 14 Dec 2026 has no usage: read as 0, 0 (4.1, 4.7).
+    expect(error.kind === 'error' && error.payload).toEqual({
+      type: 'agent-failed',
+      status: 502,
+      toolCalls: 0,
+      seconds: 0,
+    });
+    const used = StoredMessage.parse({
+      ...error,
+      payload: { type: 'agent-failed', status: 502, toolCalls: 3, seconds: 41.2 },
+    });
+    expect(used.kind === 'error' && [used.payload.toolCalls, used.payload.seconds]).toEqual([
+      3, 41.2,
+    ]);
     for (const bad of [
       { ...error, role: 'user' },
       { ...error, payload: null },
       { ...error, payload: { type: 'agent-failed' } },
       { ...error, payload: { type: '', status: 502 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, toolCalls: 13 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, toolCalls: 1.5 } },
+      { ...error, payload: { type: 'agent-failed', status: 502, seconds: -1 } },
       { ...error, id: 0 },
       { ...error, id: 2.5 },
       { ...reply, contextTokens: -1 },
@@ -425,7 +538,9 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       role: 'assistant',
       kind: 'question',
       text: 'Bạn đi mấy giờ?',
-      payload: { questions: [] },
+      // The 4.8 row holds no toolCalls, seconds or limitReached: read as 0, 0 and false (4.1,
+      // changed on 14 Dec 2026).
+      payload: { questions: [], toolCalls: 0, seconds: 0, limitReached: false },
       contextTokens: 3120,
       createdAt: '2026-12-07T07:45:00.123456+00:00',
     });
