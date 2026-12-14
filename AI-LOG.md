@@ -391,23 +391,38 @@ By hand: the decision to stop the review loop here and submit.
 
 ## 2026-11-27 — harness: skills and hooks (Duy)
 
-Work: Duy.
-
-Designed and implemented project-specific development skills following the team's Rust and Next.js conventions.
-
-Implemented: skills under `.claude/skills/` and hooks to prevent edits on `main` and automatically format modified files.
-
-Changed: removed the deny list; reading `.env`, force-push and `reset --hard` now go through the permission prompt instead of being refused. Pushing to `main` is still refused by branch protection.
+Tool: Claude Code.
+Asked for: project skills for planning, implementing and reviewing a change with our Rust and
+Next.js conventions, and hooks that keep the assistant inside the team's rules.
+Kept: the plan, implement and review skills under `.claude/skills/` (`3f8a60e`); a `PreToolUse` hook
+(`guard-main.mjs`) that refuses an edit while the checkout is on `main`, and a `PostToolUse` hook
+(`format-file.mjs`) that runs rustfmt or Prettier on every edited file (`67db9e0`).
+Changed: the deny list in `.claude/settings.json`. Reading `.env` files, force-push,
+`reset --hard`, `commit --no-verify`, `rm -rf` and `supabase db reset --linked` were refused
+outright; they now go through the normal permission prompt (`83cdfbb`). This is weaker than
+before: nothing on the machine refuses them any more. Pushing to `main` is still refused by
+branch protection, and `CLAUDE.md` now says which rules the settings enforce and which are only
+rules to follow (`67db9e0`).
+Rejected: nothing.
+By hand: the conventions the skills follow.
 
 ## 2026-12-01 — explore map (Duy)
 
-Work: Duy.
-
-Implemented an interactive map for the Explore and place-detail pages using MapLibre and OpenFreeMap tiles.
-
-Refined: map markers through four iterations, improving clustering, visibility and place identification at street-level zoom.
-
-Fixed: updated the development command to start both the web application and API.
+Tool: Claude Code.
+Asked for: a real map on the Explore and place pages, with the places of the shared data on it.
+Kept: MapLibre with OpenFreeMap tiles (`6d46bfd`); styles and tiles need no key, so the browser
+fetches them directly, and the next-web rules now allow that (`60da8d7`). A pin opens a summary
+popup (`d15fc01`); the list and the map filter as you type (`af08109`).
+Changed: the markers, four times. Clusters hid places at street zoom, so clusters stopped at zoom
+14 and places sharing a coordinate (a cinema inside a mall) were laid out in a ring so each pin
+could be clicked (`0fb6b5a`). The base map and pins were then made calmer (`5bf8674`).
+Rejected: clustering. In the end every place is a dot that grows with zoom and shows its name from
+zoom 14, MapLibre hides names that would overlap, and the cluster layers and popups were removed
+(`153dcb6`).
+Changed: `pnpm dev` started only one app. The root script's `./apps/*` was unquoted, so the shell
+expanded it and pnpm took `./apps/web` as the script name; and `cargo run` had become ambiguous
+once `seed_places` added a second binary. Both fixed (`5483814`).
+By hand: judging each version of the markers on the screen.
 
 ## 2026-12-04 — the planning agent (Đạt)
 
@@ -451,13 +466,18 @@ By hand: reproducing the lost reply and deciding to drop the `/v2` path.
 
 ## 2026-12-09 — weather and interface redesign (Duy)
 
-Work: Duy.
-
-Implemented the 14-day weather forecast feature (F6), including public holidays for Ho Chi Minh City.
-
-Implemented: the weather API contract, date-range handling and fallback behavior. Added one-hour caching to preserve the last successful forecast and handle incomplete Open-Meteo data.
-
-Redesigned: the application sidebar and overall interface using a forest-green color palette and a simplified visual layout.
+Tool: Claude Code; ChatGPT for the two illustrations (sidebar and Explore banner).
+Asked for: the 14-day forecast and public holidays for Ho Chi Minh City on Explore (F6), and a
+redesign of the sidebar and Explore page.
+Kept: contract first (`da1016f`), then `GET /weather` and the Explore view (`b925331`); the sidebar
+layout and illustrated Explore page (`d38d9ec`).
+Changed: the contract's first version had two holes. A copy fetched before midnight started on
+yesterday after midnight, and the fallback during an Open-Meteo outage could be days old. The api
+now fetches 16 days, always answers the 14 from today, serves a stale copy only while it still
+covers them, and a failed holiday refresh reuses the last good holidays (contract `acb2155`, before
+the code).
+Rejected: nothing.
+By hand: choosing the illustrations and the colours of the redesign.
 
 ## 2026-12-10 — reading the eval zip
 
@@ -537,13 +557,19 @@ By hand: running the dev set and re-scoring it with `eval.mjs`.
 
 ## 2026-12-10 — deployment and continuous delivery (Duy)
 
-Work: Duy.
-
-Configured deployment to the shared VPS using Docker and Docker Compose, with Caddy as the reverse proxy.
-
-Implemented: CI/CD workflows using a self-hosted runner with resource limits. Added production deployment records for each successful deployment.
-
-Fixed: Google OAuth callback URL handling to ensure users are redirected to the correct host after authentication.
+Tool: Claude Code.
+Asked for: deploy the web and the api to the shared VPS, and run CI and CD there.
+Kept: Docker images and a compose project for the shared VPS behind Caddy (`0e21e5e`). CI keeps its
+five checks and job names on a self-hosted runner capped by systemd at 1.8 GB and 1.5 CPU with
+`CARGO_BUILD_JOBS=1`; pull requests from forks stay on GitHub-hosted runners. CD runs only after CI
+passes on `main`, moves the VPS clone to the tested commit and runs `deploy.sh`; `/health` reports
+the deployed commit (`94330bd`). Each CD run is recorded as a production deployment (`377f831`).
+Changed: after Google login or email confirmation on the deployed site, users landed on
+`0.0.0.0:3000`. Behind the reverse proxy, `request.nextUrl` in the standalone build carries the
+container's bind address. `publicUrl` now builds URLs from `x-forwarded-host` / `host`, and the
+auth callback and sign-out use it (`e7f0271`, `a61b328`, `22add15`).
+Rejected: nothing.
+By hand: the VPS itself. Its facts stay in a local file outside git, since the repo is public.
 
 ## 2026-12-11 — review of the groups feature
 
@@ -610,13 +636,22 @@ By hand: the claimed scores, which the team checks before the tag.
 
 ## 2026-12-11 — place notebook (Duy)
 
-Work: Duy.
-
-Implemented the place notebook feature (F3), supporting place bookmarking, check-ins and user reviews.
-
-Implemented: the database tables, API endpoints, shared schemas and web interface following the feature contract.
-
-Verified and fixed: database permission issues, input validation for notes and reviews, and accessibility improvements for error messages, rating selection and place-specific buttons.
+Tool: Claude Code.
+Asked for: the place notebook (F3): save a place, check in, and review a place you visited.
+Kept: contract first (`934a818`), then the tables (`1924f10`), the api with its problem types,
+store and routes (`c71a53f`, `ecf9699`, `6b41c72`, `fb9e50b`), the shared schemas (`cac4045`), the
+web, and contract tests for the api and the web (`4a611d4`, `69250e4`).
+Changed: a pass over the finished feature found six problems, each fixed in its own commit: the
+notebook tables granted more columns than the api writes (`df12943`); a note or review accepted
+control characters other than newline and tab, so the contract, the api and the form now refuse
+them and turn CRLF into a newline (`baea6f1`, `e02e5b1`, `f1419a0`); a failed save showed no reason
+(`06a93ec`); reopening a dialog kept the previous error (`d6c32d8`); the star picker was not a
+native radio group, so a keyboard or screen reader could not use it (`e409351`); and the card
+buttons did not name the place they act on (`1b0f5c8`).
+Changed: nothing in history, but we note it: the tests (`4a611d4`, `69250e4`) were committed in the
+same minute as the code, after it, not before.
+Rejected: nothing.
+By hand: nothing in the code.
 
 ## 2026-12-13 — a trial grading and six fixes (Dâng)
 
