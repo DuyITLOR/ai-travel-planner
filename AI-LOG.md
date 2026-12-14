@@ -705,3 +705,37 @@ Changed: before writing "Save works" we saved a one-stop plan on production as `
 `Idempotency-Key`, sent it twice (`201`, then the same id with `Idempotent-Replayed: true`) and deleted it.
 Rejected: writing Đạt's and Duy's entries for them; each rewrites their own in this form.
 By hand: the claimed scores.
+
+## 2026-12-14 — the second round of fixes and the video (Dâng)
+
+Tool: Claude Code (Opus 5.5), with one background agent per fix, each in its own worktree.
+Asked for: every code item still open in the trial grading, each in its own PR as contract, then a
+test commit that fails without the code, then the code; then a video of the deployment.
+Kept: PRs #52 to #58, #60 and #61: a `rain-unchecked` warning when a day has no forecast; at least 8
+offered places, topped up by code; agent turns for a group take the people from the trip; the
+planner's own searches count toward the 12 tool calls; the price filter keeps places up to a level;
+a save into a group needs an `Idempotency-Key`; the CLI stops waiting for the model at 90 s, tested
+with a fake model; tests that no name, email or user id reaches the model, with an opt-in
+`AGENT_PROMPT_LOG`; the PA#2 `POST /plans/{planId}/save` retired with `410`.
+Changed: the agent committed the rain fix as contract, code, tests. Before pushing we reordered the
+commits so the tests come before the code, and checked that the test commit alone fails (5 agent and
+4 itinerary tests).
+Changed: the first rule for a group turn replaced the request's total and caps with the trip's on
+every call. On a trip of several days the wizard sends each day its share, so day 1 could have spent
+the whole trip's budget and the save of the full trip would then be refused. The rule now is that a
+request can only tighten the trip's limits; `people` is always the trip's.
+Changed: merging #54 after #55 did not compile: #55's new unit test built `Sources`, which #54 had
+renamed `SuggestSources` with a `trip` field. Fixed in the merge commit with `trip: None`, and every
+check rerun before pushing. In another merge, two blocks of tests appended at the end of
+`agent_contract.rs` were aligned on a closing brace; we rebuilt the file from `main` plus the
+branch's own changes rather than hand-edit the markers.
+Changed: what the PRs claim. The privacy tests of #60 pin behaviour that was already right, so they
+were not red; in #58 four of the five new tests cover behaviour that already worked, and its test
+commit did not compile without the code. Both PRs say so.
+Rejected: our own brief to drop the caps of users who are not members: `memberCapsVnd` holds amounts
+without ids, so there is nothing to match. The rule works from the lowest cap instead.
+Rejected: a self-score of 100. Criterion 6 stays in its lowest band because of `ca377c0`, and the
+score we claim is the one we expect an examiner to give.
+Rejected: installing ffmpeg for the video (the assistant's permission check refused the package
+install). The frames come from Chrome's screencast and are joined by Chrome's own `MediaRecorder`.
+By hand: the model key of the deployment, uploading the video, and the claimed score.
