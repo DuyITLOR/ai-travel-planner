@@ -619,7 +619,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   lượt tool, như các lượt tìm của bước lập kế hoạch bên dưới. Ba lần đó **tính** vào 12 lần gọi tool của
   kế hoạch, nên khi các lượt 4.1 đã dùng hết phần 7 lần của chúng, model còn 2 lần cho `compute_cost`,
   `validate_plan` (khi chúng chưa gọi tool nào: 9 lần, cho cả gọi thêm và các vòng sửa). Phần còn lại ít hơn 3 lần thì server chỉ chạy các lần đầu theo thứ tự trên cho tới
-  khi hết; không còn lần nào thì model trả lời ngay ở lượt cuối không có tool.
+  khi hết; không còn lần nào thì model trả lời ngay ở lượt cuối không có tool. Chỉ chọn một điểm thì
+  server không chạy `get_travel_time` (nó cần 2–12 điểm và sẽ chỉ trả lỗi), nên chỉ có `get_menu` và
+  `get_weather`. Prompt hệ thống của lượt nêu đúng các tool server đã chạy, theo thứ tự (dạng
+  `Server đã gọi sẵn get_menu, get_weather`), và đúng số lần gọi tool model còn lại sau chúng (dạng
+  `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy.
 - Chạm giới hạn ở 4.2 mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
   là `true` và `warnings` ghi giới hạn đã chạm. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached`
   `true` (mục 4.1).
@@ -873,3 +877,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Tham số được kiểm trước khi bước lập kế hoạch điền `day` hay trả kết quả đã có (4.4): trước đây khi bước này bật, `day` sai kiểu bị thay bằng ngày đi và `limit` ngoài 1–30 của một lượt tìm đã có kết quả được trả kết quả thay vì lỗi. Response của api không đổi. |
 | 14 Dec 2026 | Định nghĩa một kế hoạch (4.4): từ yêu cầu tới một lịch; kế hoạch mới chỉ bắt đầu ở lượt 4.1 đầu tiên sau một tin `schedule`. Thêm `toolCalls`, `seconds` trong `payload` của tin `question` (4.1) và trong ScheduleReply (mục 3), tin cũ đọc là `0`, `0`. Lượt 4.1 trừ phần mọi tin `question`, `candidates` của kế hoạch đã dùng; lượt 4.2 trừ thêm phần các tin `schedule` trước đó từ cùng tin `candidates`. Trước đây một lượt hỏi lại không ghi gì nên lượt 4.1 sau nó có lại trọn 12 lần và 90 giây, và mỗi lượt 4.2 từ cùng tin `candidates` lại có trọn phần tin đó để lại. |
 | 14 Dec 2026 | Phần của lượt 4.1 (4.4): các lượt 4.1 của kế hoạch dùng tối đa 7 lần gọi tool và 50 giây, giữ lại 5 lần và 40 giây cho lượt 4.2 (trước đây lượt 4.1 dùng được cả 12 lần và 90 giây, nên tin `candidates` hết giờ để lại lượt 4.2 không còn giây nào và lượt đó luôn `agent-failed`). Lượt 4.2 quá ít phần còn lại để gọi model, hoặc chạm giới hạn mà chưa có bản lịch, trả lịch server tự xếp với `limitReached` thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 50 giây. |
+| 14 Dec 2026 | Mở lượt 4.2 (4.4): một điểm thì server không chạy `get_travel_time` (trước đây chạy, nhận lỗi và mất một lần gọi tool); prompt hệ thống nêu đúng các tool đã chạy và số lần gọi tool còn lại (trước đây luôn nói ba lần đã chạy). Response không đổi. |
