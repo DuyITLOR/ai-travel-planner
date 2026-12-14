@@ -14,6 +14,9 @@
 //!
 //! `usage.jsonl`: mỗi request một dòng, số lần gọi model và token gateway báo trong `usage`
 //! (`promptTokens`, `completionTokens`); `callsWithoutUsage` đếm câu trả lời không kèm `usage`.
+//!
+//! `AGENT_PROMPT_LOG=<file>`: mỗi request gửi tới model được nối vào file đó thành một dòng JSON
+//! (`turn` là `eval`, `conversationId` là id của request), như api: docs/contract/agent.md mục 4.9.
 
 use std::{
     fs,
@@ -25,8 +28,11 @@ use std::{
 
 use anyhow::{Context, bail};
 use atp_api::{
-    agent::llm::{ChatModel, GatewayModel, Message, ModelFuture, ToolChoice},
-    config::LlmGatewayConfig,
+    agent::{
+        llm::{ChatModel, GatewayModel, Message, ModelFuture, ToolChoice},
+        prompt_log::{Logged, PromptLog, TurnKind},
+    },
+    config::{LlmGatewayConfig, agent_prompt_log_from_env},
     trip_eval::{self, data::Dataset, request::Request},
 };
 
@@ -168,6 +174,15 @@ async fn main() -> anyhow::Result<()> {
         (true, _) => None,
     };
 
+    // docs/contract/agent.md section 4.9: what the model gets, one JSON line per request.
+    let prompt_log = agent_prompt_log_from_env().map(|path| {
+        eprintln!(
+            "AGENT_PROMPT_LOG: model requests are appended to {}",
+            path.display()
+        );
+        PromptLog::new(path)
+    });
+
     fs::create_dir_all(&args.out).with_context(|| format!("creating {}", args.out.display()))?;
     let mut plans = fs::File::create(args.out.join("plans.jsonl"))?;
     let mut log = fs::File::create(args.out.join("tool-log.jsonl"))?;
@@ -178,7 +193,11 @@ async fn main() -> anyhow::Result<()> {
     for req in &requests {
         let clock = Instant::now();
         let before = model.as_ref().map(Counting::spent).unwrap_or_default();
-        let mut run = trip_eval::run(&data, req, model.as_ref().map(|m| m as &dyn ChatModel)).await;
+        let logged = model
+            .as_ref()
+            .map(|m| Logged::new(m, prompt_log.as_ref(), TurnKind::Eval, req.id.clone()));
+        let mut run =
+            trip_eval::run(&data, req, logged.as_ref().map(|m| m as &dyn ChatModel)).await;
         let spent = model
             .as_ref()
             .map(|m| m.spent().since(before))

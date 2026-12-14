@@ -7,7 +7,7 @@ use atp_api::{
     build_app,
     config::{
         Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env,
-        osrm_url_from_env,
+        agent_prompt_log_from_env, osrm_url_from_env,
     },
     db::Db,
     directions::{source::OsrmSource, store::PgPlaceCoords},
@@ -60,6 +60,13 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::warn!(
             "LLM_GATEWAY_BASE_URL, LLM_GATEWAY_API_KEY or LLM_GATEWAY_MODEL is not set: /agent/* answers 503"
         ),
+    }
+    if let Some(path) = agent_prompt_log_from_env() {
+        tracing::warn!(
+            path = %path.display(),
+            "AGENT_PROMPT_LOG is set: every model request is appended to this file"
+        );
+        state = state.with_prompt_log(path);
     }
     let app = build_app(&config, state);
 
