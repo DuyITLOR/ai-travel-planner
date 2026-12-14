@@ -20,22 +20,29 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 - From PA#3 (the agent): the model is called by the api only, through `LLM_GATEWAY_*`; the browser
   never holds a model key. What reaches it: the text the user types in the planning chat, place
   ids and place data, interest codes of the travel profile, and the forecast. Never a name, an
-  email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run used
-  `gemini-3.5-flash` on the dev set only.
+  email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run (December
+  14, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
+  `runs/dev/prompt-log.jsonl`.
 - Prompts to Claude Code in PA#3 held our repository, the course documents and the published eval
   zip. Test accounts for local checks were created on the local Supabase with random passwords and
   deleted afterwards.
 
 ## Model and cost of one plan
 
-- Model: `gemini-3.5-flash` through Google's OpenAI-compatible endpoint (`LLM_GATEWAY_*` in the api's
-  environment), for the web agent and for the committed CLI run.
-- Tokens of one CLI plan, measured with `agent_eval`'s `usage.jsonl` on the dev set (13/12/2026,
-  [`runs/tokens/`](runs/tokens/)): 5,078 input and 239 output on Gemini (3 plans answered; Google refused
-  the rest with 503/429), 4,994 and 257 on a self-hosted `qwen3.6-27b` (12 plans).
-- Cost: 5,078 × US$1.50 + 239 × US$9, divided by 10⁶ = US$0.0098, about **US$0.01 per plan**, at the
-  rates third-party trackers list for `gemini-3.5-flash` (Google's own page no longer lists it). Our key
-  is on the free tier, so we pay nothing; Google allows it 20 requests a day.
+- Model: the web agent calls the model its server environment names (`LLM_GATEWAY_*`; the docs say
+  `gemini-3.5-flash`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
+  December 14, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
+  `gemini-3.5-flash` answered `503` on every try that evening.
+- Tokens of one CLI plan, from `agent_eval`'s `usage.jsonl` of the committed run
+  ([`runs/dev/usage.jsonl`](runs/dev/usage.jsonl)): 12 of 12 plans ranked by the model, one call each,
+  a mean of 5,222 input (4,806 to 5,507) and 155 output (63 to 243). Earlier, on 13/12/2026
+  ([`runs/tokens/`](runs/tokens/)): 5,078 input and 239 output on `gemini-3.5-flash` (3 plans answered;
+  Google refused the rest with 503/429), 4,994 and 257 on a self-hosted `qwen3.6-27b` (12 plans).
+- Cost: (5,222 × US$0.30 + 155 × US$2.50) / 10⁶ = (1,566.6 + 387.5) / 10⁶ ≈ **US$0.0020 per plan** on
+  `gemini-3.5-flash-lite` at Google's listed price, about US$0.023 for the 12-request dev set. The
+  December 13 measurement on `gemini-3.5-flash`: 5,078 × US$1.50 + 239 × US$9, divided by 10⁶ =
+  US$0.0098 per plan, at the rates third-party trackers list (Google's own page no longer lists it). Our
+  keys are on the free tier, so we pay nothing; Google allows `gemini-3.5-flash` 20 requests a day.
 - The web agent makes more model calls per plan (suggest and schedule turns that share 12 tool calls
   and 90 s in all), so a web plan costs more than a CLI plan. We did not measure it.
 
@@ -788,10 +795,15 @@ repair rounds or a code-built schedule (`7e6f1fd`, `7f5f6db`, `254154e`); 65 s f
 request names the searched places instead of failing (`35ef50d`, `87cb6f4`, `bc2e488`); error turns store
 their usage, and a second post while a turn runs is `409 turn-in-progress` (`52f59e5`, `3a717c8`,
 `3c220aa`).
-Not done: a prompt log from a real model run. The CLI was run on the dev set with `AGENT_PROMPT_LOG` on
-December 14; Google answered `429` to all 24 model calls (the free tier's daily quota was spent), every plan
-fell back to ranking by interests, and that run was not committed: `runs/dev` stays the run of December 10.
+Prompt log from a real model run: the CLI was run on the dev set with `AGENT_PROMPT_LOG` on December 14.
+The first attempt, with the team's first key, got `429` on all 24 model calls (its Google project shows
+"Free tier unavailable"); every plan fell back to ranking by interests and that run was not committed. The
+second attempt, with a second key, got `503` (high demand) from `gemini-3.5-flash` on every try, while
+`gemini-3.5-flash-lite` answered: 12 of 12 plans ranked by the model, `eval.mjs` PASS (0 violations, 75/75
+tool calls, p90 3.8 s). It is committed as the run in `runs/dev`, replacing the run of December 10, with its
+prompt log `runs/dev/prompt-log.jsonl` (12 lines, no key, no header, no name or email) and `usage.jsonl`.
 By hand (Duy): the decision to have the tag graded once more against the rubric before the deadline and to
 fix what it found; reading each round's result before the next one started; the decision to leave the
 history as it is (`ca377c0` and the late Save tests stay, nothing rebased) and to keep the claimed total at
-94; and the decision to merge PR #67 and move the tag `pa3` to it.
+94; and the decision to merge PR #67 and move the tag `pa3` to it, and the choice to commit the
+`gemini-3.5-flash-lite` run rather than wait for `gemini-3.5-flash`.

@@ -73,7 +73,7 @@ phút đi xe máy và mét). Schema ở `supabase/migrations/*_create_places.sql
 
 **Phiên bản dữ liệu:** bộ 150 điểm kiểm tra ngày **24/11/2026** (`data/README.md`), đưa vào repo ở commit
 `5c59c1d` (27/11/2026). Từ đó tới 09/12/2026 chỉ trường `images` của `places.json` thay đổi; eval không đọc
-trường này. Bản eval đang commit (`runs/dev/`, commit `cf4aeab`) chạy trên dữ liệu hiện tại, cộng
+trường này. Bản eval đang commit (`runs/dev/`, lần chạy ngày 14/12/2026) chạy trên dữ liệu hiện tại, cộng
 `eval/dev-set/weather.json`.
 
 Nạp hoặc cập nhật sau khi sửa file JSON (cần `DATABASE_URL` trong `apps/api/.env`; chạy lại được):
@@ -176,14 +176,16 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
 ## Model và spending cap
 
 - api gọi model qua một gateway kiểu OpenAI (`LLM_GATEWAY_BASE_URL`, `LLM_GATEWAY_API_KEY`, `LLM_GATEWAY_MODEL`
-  trong `apps/api/.env`). Model của bản eval PA#3: **`gemini-3.5-flash`** qua endpoint OpenAI-compatible của Google
-  (`https://generativelanguage.googleapis.com/v1beta/openai`). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
+  trong `apps/api/.env`). Model của bản eval PA#3 đang commit (`runs/dev/`, 14/12/2026): **`gemini-3.5-flash-lite`** qua endpoint
+  OpenAI-compatible của Google (`https://generativelanguage.googleapis.com/v1beta/openai`), free tier; tối đó
+  `gemini-3.5-flash` trả `503` (quá tải) ở mọi lần thử. Bản deploy gọi model mà env của server chỉ định. Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
   được với cùng code.
 - Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
 - `AGENT_PROMPT_LOG` (tuỳ chọn, mặc định tắt): đường dẫn một file; khi đặt, api và Agent CLI nối mỗi request gửi tới
   model thành một dòng JSON (`at`, `turn`, `conversationId`, `toolChoice`, tên `tools`, mảng `messages`), không bao
   giờ có API key hay header. Dùng để tự kiểm tra prompt không chứa tên, email hay id người dùng: xem mục 4.9 của
-  [`docs/contract/agent.md`](docs/contract/agent.md). Không đặt thì không ghi gì.
+  [`docs/contract/agent.md`](docs/contract/agent.md). Không đặt thì không ghi gì. Ví dụ đã commit:
+  [`runs/dev/prompt-log.jsonl`](runs/dev/prompt-log.jsonl) (12 dòng, một dòng cho mỗi request của bản eval).
 - Spending cap: key thuộc một Google Cloud project **không gắn billing account** (free tier). Không có billing thì
   Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
   cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget
@@ -198,11 +200,16 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   một lượt một lúc (gửi tiếp khi lượt trước chưa xong là `409 turn-in-progress`). Chỉ khi thật sự chạm giới hạn
   (một lần gọi tool bị từ chối, hết giờ, hết vòng sửa, hay lịch do server tự xếp) web mới hiện cảnh báo đỏ
   (`limitReached`) trên danh sách điểm hoặc trên lịch; dùng vừa đủ số lần rồi trả lời thì không.
-- Token đo được (CLI eval, 13/12/2026): trung bình **5.078 token vào + 239 token ra cho một lịch trình** của
-  `gemini-3.5-flash`. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ
-  ba liệt kê ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
-  (5.078 × 1.50 + 239 × 9) / 10⁶ = (7.617 + 2.151) / 10⁶ ≈ **US$0.0098**, khoảng US$0.01. Chi tiết: mục
-  "Data, tokens and price" của [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
+- Token đo được của bản eval đang commit (CLI, 14/12/2026, [`runs/dev/usage.jsonl`](runs/dev/usage.jsonl)):
+  12/12 lịch trình do model xếp hạng, trung bình **5.222 token vào + 155 token ra cho một lịch trình** của
+  `gemini-3.5-flash-lite`. Giá của Google: US$0.30 cho 1M token vào và US$2.50 cho 1M token ra, nên một lịch
+  trình tốn (5.222 × 0.30 + 155 × 2.50) / 10⁶ = (1.566,6 + 387,5) / 10⁶ ≈ **US$0.0020**; cả 12 request của dev
+  set khoảng US$0.023.
+- Lần đo ngày 13/12/2026 với `gemini-3.5-flash` (3/12 request có trả lời): trung bình 5.078 token vào + 239
+  token ra. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ ba liệt kê
+  ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
+  (5.078 × 1.50 + 239 × 9) / 10⁶ = (7.617 + 2.151) / 10⁶ ≈ US$0.0098. Chi tiết: mục "Data, tokens and price"
+  của [`PA3.md`](PA3.md), số liệu trong [`runs/dev/`](runs/dev/) và [`runs/tokens/`](runs/tokens/).
 - Key chỉ nằm ở môi trường của api (`apps/api/.env`, dashboard Render). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
 - Test không bao giờ gọi model thật.
 
