@@ -193,9 +193,11 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   (`/agent/suggest`) và lượt xếp lịch (`/agent/schedule`) sau nó; lượt xếp lịch chỉ còn phần lượt đề xuất chưa dùng.
   Lần gọi tool server tự chạy cũng tính. Tự sửa lịch tối đa 2 vòng. Chạm giới hạn thì web hiện cảnh báo đỏ
   (`limitReached`) trên danh sách điểm hoặc trên lịch.
-- Token đo được (CLI eval, 13/12/2026): khoảng **5.000 token vào + 250 ra cho một lịch trình**, tức khoảng
-  **US$0.01** theo giá `gemini-3.5-flash`. Chi tiết và nguồn giá: mục "Data, tokens and price" của
-  [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
+- Token đo được (CLI eval, 13/12/2026): trung bình **5.078 token vào + 239 token ra cho một lịch trình** của
+  `gemini-3.5-flash`. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ
+  ba liệt kê ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
+  (5.078 × 1.50 + 239 × 9) / 10⁶ = (7.617 + 2.151) / 10⁶ ≈ **US$0.0098**, khoảng US$0.01. Chi tiết: mục
+  "Data, tokens and price" của [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
 - Key chỉ nằm ở môi trường của api (`apps/api/.env`, dashboard Render). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
 - Test không bao giờ gọi model thật.
 
