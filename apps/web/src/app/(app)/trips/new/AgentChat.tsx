@@ -376,6 +376,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
             request: m.payload.request,
             candidates: m.payload.candidates,
             warnings: m.payload.warnings,
+            limitReached: m.payload.limitReached,
           });
           setPlan(null);
         }
@@ -644,6 +645,7 @@ export function AgentChat({ initialConversationId }: { initialConversationId: st
         request={offer.request}
         candidates={offer.candidates}
         warnings={offer.warnings}
+        limitReached={offer.limitReached}
         disabled={busy !== null}
         initialChoices={offer.choices}
         onSchedule={(chosen) => onSchedule(offer, chosen)}

@@ -873,6 +873,9 @@ pub enum SuggestReply {
         request: TripRequest,
         candidates: Vec<CandidateView>,
         warnings: Vec<String>,
+        /// The turn hit 12 tool calls or the deadline (section 4.1 `limitReached`): the web
+        /// shows a red warning on the candidates.
+        limit_reached: bool,
     },
 }
 

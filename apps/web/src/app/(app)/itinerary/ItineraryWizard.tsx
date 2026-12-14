@@ -56,6 +56,8 @@ type Offer = {
   request: TripRequest;
   candidates: Candidate[];
   warnings: string[];
+  /** Agent.md 4.1: lượt chấm điểm đã chạm giới hạn; màn chọn điểm hiện cảnh báo đỏ. Vắng ở bản giữ cũ. */
+  limitReached?: boolean;
 };
 
 type Stage =
@@ -574,6 +576,7 @@ export function ItineraryWizard({
           request={stage.offer.request}
           candidates={stage.offer.candidates.filter((c) => !used.has(c.placeId))}
           warnings={stage.offer.warnings}
+          limitReached={stage.offer.limitReached ?? false}
           initialChoices={stage.choices}
           onConfirm={(chosen, choices) => void build(stage.offer, chosen, choices)}
           onEdit={(choices) => {

@@ -220,6 +220,22 @@ fn latest_candidates(messages: &[StoredMessage]) -> Option<&Value> {
         .and_then(|m| m.payload.as_ref())
 }
 
+/// Section 4.4: what the latest offer's turn left of the plan's 12 tool calls and `time`. An
+/// offer stored before `toolCalls` and `seconds` existed used nothing (section 4.1).
+fn offer_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
+    let offer = latest_candidates(messages);
+    let tool_calls = offer
+        .and_then(|p| p.get("toolCalls"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let seconds = offer
+        .and_then(|p| p.get("seconds"))
+        .and_then(Value::as_f64)
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .unwrap_or(0.0);
+    run::Budget::left_after(time, tool_calls, seconds)
+}
+
 /// The trip the latest offer was made for (section 4.7 `payload.tripId`); `None` without one.
 fn offer_trip(messages: &[StoredMessage]) -> Option<Uuid> {
     latest_candidates(messages)
@@ -272,10 +288,16 @@ struct QuestionPayload<'a> {
 
 /// Section 4.7 `payload` of a `candidates` message.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CandidatesPayload<'a> {
     request: &'a TripRequest,
     candidates: &'a [CandidateView],
     warnings: &'a [String],
+    /// Section 4.1: the turn hit 12 tool calls or the deadline.
+    limit_reached: bool,
+    /// Section 4.1: what the turn used of the plan's limits; 4.2 starts from what is left.
+    tool_calls: usize,
+    seconds: f64,
     /// The group of the turn; absent without one.
     #[serde(rename = "tripId", skip_serializing_if = "Option::is_none")]
     trip_id: Option<Uuid>,
@@ -301,13 +323,10 @@ fn user_message(text: &str, answers: Option<&[AnswerPair]>) -> Option<NewMessage
     })
 }
 
-/// The agent's reply, as section 4.7 stores it, with the context the turn used and its trip.
-fn reply_message(
-    reply: &SuggestReply,
-    context: Option<u64>,
-    trip_id: Option<Uuid>,
-) -> Option<NewMessage> {
-    let message = match reply {
+/// The agent's reply, as section 4.7 stores it, with the context and the part of the plan's
+/// limits the turn used, and its trip.
+fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option<NewMessage> {
+    let message = match &outcome.reply {
         SuggestReply::Question { text, questions } => NewMessage::assistant(
             MessageKind::Question,
             text,
@@ -318,6 +337,7 @@ fn reply_message(
             request,
             candidates,
             warnings,
+            limit_reached,
         } => NewMessage::assistant(
             MessageKind::Candidates,
             text,
@@ -325,11 +345,14 @@ fn reply_message(
                 request,
                 candidates,
                 warnings,
+                limit_reached: *limit_reached,
+                tool_calls: outcome.tool_calls,
+                seconds: outcome.seconds,
                 trip_id,
             })?,
         ),
     };
-    Some(message.with_context_tokens(context))
+    Some(message.with_context_tokens(outcome.context))
 }
 
 /// Sections 4.1 and 4.2: the `error` message that ends a background turn without an answer;
@@ -480,7 +503,7 @@ async fn run_turn(
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let trip_id = trip.map(|t| t.id);
-    let message = turn_message(outcome, |o| reply_message(&o.reply, o.context, trip_id));
+    let message = turn_message(outcome, |o| reply_message(&o, trip_id));
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
 }
 
@@ -550,6 +573,8 @@ async fn handle_schedule(
         .collect();
     // The offer's trip binds the turn: a body cannot move it to another group.
     let offer_trip = offer_trip(&conversation.messages);
+    // Section 4.4: the plan's limits are shared with the turn that made the offer.
+    let budget = offer_budget(&conversation.messages, state.agent_deadline);
     if let (Some(offer), Some(sent)) = (offer_trip, trip_id)
         && offer != sent
     {
@@ -614,6 +639,7 @@ async fn handle_schedule(
             ids,
             pinned: pinned_ids,
             data,
+            budget,
         },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
@@ -625,6 +651,8 @@ struct ScheduleJob {
     ids: Vec<String>,
     pinned: Vec<String>,
     data: PlaceData,
+    /// What the offer's turn left of the plan's limits (section 4.4).
+    budget: run::Budget,
 }
 
 /// Section 4.2: runs the schedule agent within `agent_turn_timeout` and appends exactly one
@@ -650,7 +678,7 @@ async fn run_schedule_turn(
         &job.ids,
         &job.pinned,
         &job.data,
-        state.agent_deadline,
+        job.budget,
         &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;

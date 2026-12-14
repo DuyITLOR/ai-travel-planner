@@ -196,6 +196,9 @@ export const ScheduleReply = z
   });
 export type ScheduleReply = z.infer<typeof ScheduleReply>;
 
+/** Section 4.4: tool calls of one plan. Same as `MAX_TOOL_CALLS` in apps/api/src/agent/run.rs. */
+export const AGENT_TOOL_CALLS_MAX = 12;
+
 /** Section 4.1 `answers`. Same limit as `ANSWERS_MAX` in apps/api/src/agent/model.rs. */
 export const AGENT_ANSWERS_MAX = 4;
 
@@ -302,6 +305,12 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         request: TripRequest,
         candidates: z.array(Candidate).min(1).max(12),
         warnings: z.array(z.string()),
+        /** Section 4.1: the turn hit 12 tool calls or 90 s; the web shows a red warning. Messages stored before 14 Dec 2026 lack it. */
+        limitReached: z.boolean().default(false),
+        /** Section 4.1: tool calls of the turn, the server's own included; 4.2 has 12 minus this. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the turn, rounded up to the millisecond; 4.2 has 90 minus this. */
+        seconds: z.number().min(0).default(0),
         /** Nhóm của lượt (mục 3 "Lượt có nhóm"); vắng khi lượt không có nhóm. */
         tripId: z.string().uuid().optional(),
       })

@@ -33,12 +33,56 @@ use crate::{
     trips::model::Trip,
 };
 
-/// Section 4.4: tool calls per request, whoever starts them: the planner's own searches count.
+/// Section 4.4: tool calls of one plan, whoever starts them (the planner's searches and the
+/// schedule's seeded calls count), shared by its `/agent/suggest` and `/agent/schedule` turns.
 pub const MAX_TOOL_CALLS: usize = 12;
-/// Section 4.4: time per request.
+/// Section 4.4: agent time of one plan, shared by its two turns.
 pub const DEADLINE: Duration = Duration::from_secs(90);
 /// Section 4.4: repair rounds of `/agent/schedule`.
 pub const REPAIR_ROUNDS: usize = 2;
+/// What a turn may still use of its plan's limits (section 4.4): all of them for
+/// `/agent/suggest`, what the offer left for `/agent/schedule`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub tool_calls: usize,
+    pub time: Duration,
+}
+
+impl Budget {
+    /// The whole plan: 12 tool calls and `time` (90 s outside tests).
+    pub fn full(time: Duration) -> Self {
+        Self {
+            tool_calls: MAX_TOOL_CALLS,
+            time,
+        }
+    }
+
+    /// What is left of a plan with `time` in all after a turn used `tool_calls` and `seconds`.
+    pub fn left_after(time: Duration, tool_calls: u64, seconds: f64) -> Self {
+        let used = usize::try_from(tool_calls).unwrap_or(usize::MAX);
+        let spent = Duration::try_from_secs_f64(seconds).unwrap_or(if seconds > 0.0 {
+            Duration::MAX
+        } else {
+            Duration::ZERO
+        });
+        Self {
+            tool_calls: MAX_TOOL_CALLS.saturating_sub(used),
+            time: time.saturating_sub(spent),
+        }
+    }
+}
+
+/// Seconds of agent time as section 4.1 `seconds` stores them: rounded up to the millisecond.
+pub fn seconds_used(elapsed: Duration) -> f64 {
+    (elapsed.as_secs_f64() * 1000.0).ceil() / 1000.0
+}
+
+/// Section 4.1: the warning of a suggest turn that hit the 12 tool calls.
+const SUGGEST_CALLS_WARNING: &str =
+    "Agent đã dùng hết 12 lượt gọi tool nên phải trả lời ngay; đây là các điểm đã có.";
+/// Section 4.1: the warning of a suggest turn the deadline ended (its exact text is the contract's).
+const SUGGEST_DEADLINE_WARNING: &str = "Agent đã hết 90 giây trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.";
+
 /// Section 2 `agent-failed`: one reminder after an answer that is not the JSON asked for.
 const REPROMPTS: usize = 1;
 /// The gateway's own timeout is a little longer than the deadline, so the deadline decides.
@@ -481,9 +525,9 @@ async fn top_up(
 enum PlanStep {
     /// The answer is known already: a question about missing information.
     Reply(SuggestReply),
-    /// The searched places, written as tool turns for the loop to read, and the record of
-    /// what was searched.
-    Seed(Vec<Message>, Progress),
+    /// The searched places, written as tool turns for the loop to read, the record of what
+    /// was searched, and the checked request of the plan.
+    Seed(Vec<Message>, Progress, TripRequest),
     /// The plan was unusable or too slow: the loop runs as without a planner.
     Skip,
 }
@@ -591,19 +635,22 @@ async fn plan_step(
                 .sum::<usize>();
             stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
-            PlanStep::Seed(seed_messages(&request, &ran), progress)
+            PlanStep::Seed(seed_messages(&request, &ran), progress, request)
         }
     };
     stats.plan_reprompts = reprompts;
     Ok(step)
 }
 
-/// What `/agent/suggest` answers: the reply, and the largest context a model call of the
-/// request used (section 4.1 `context`), `None` when no call reported usage.
+/// What `/agent/suggest` answers: the reply, the largest context a model call of the request
+/// used (section 4.1 `context`, `None` when no call reported usage), and what the turn used of
+/// the plan's limits (section 4.1 `toolCalls`, `seconds`).
 #[derive(Debug)]
 pub struct SuggestOutcome {
     pub reply: SuggestReply,
     pub context: Option<u64>,
+    pub tool_calls: usize,
+    pub seconds: f64,
 }
 
 /// `POST /agent/suggest` after its checks (section 4.1).
@@ -627,9 +674,12 @@ pub async fn suggest(
         Err(AgentError::Store(_)) => "store-error",
     };
     log_run("suggest", &stats, started, outcome);
+    let seconds = seconds_used(started.elapsed());
     result.map(|reply| SuggestOutcome {
         reply,
         context: stats.max_context,
+        tool_calls: stats.tool_calls.min(MAX_TOOL_CALLS),
+        seconds,
     })
 }
 
@@ -668,16 +718,21 @@ async fn suggest_inner(
         },
     }));
     let mut progress = None;
+    // The plan's checked request: what the deadline's top-up offers places for (section 4.1).
+    let mut known_request = None;
     if planner {
         match plan_step(model, sources, lines, today, deadline, stats).await? {
             PlanStep::Reply(reply) => return Ok(reply),
-            PlanStep::Seed(seed, p) => {
+            PlanStep::Seed(seed, p, request) => {
                 messages.extend(seed);
                 progress = Some(p);
+                known_request = Some(request);
             }
             PlanStep::Skip => {}
         }
     }
+    // Section 4.1 `limitReached`: the 12 tool calls or the deadline.
+    let mut limit_reached = false;
     let mut reprompts = 0;
     // Where the progress note sits: it is moved to the end before each call, so the history
     // holds one note, always the latest.
@@ -699,6 +754,7 @@ async fn suggest_inner(
         let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
         if last_turn && !limit_said {
             limit_said = true;
+            limit_reached = true;
             messages.push(Message::User(format!(
                 "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
                  một JSON object theo đúng một trong hai dạng đã nêu, chỉ dùng placeId đã thấy \
@@ -716,9 +772,7 @@ async fn suggest_inner(
         )
         .await?
         else {
-            return Err(AgentError::Failed(
-                "deadline reached without an answer".into(),
-            ));
+            return deadline_offer(store, briefing, known_request.as_ref(), &messages).await;
         };
 
         // On the last turn tool calls are not run: only the text can still be an answer.
@@ -767,9 +821,13 @@ async fn suggest_inner(
                         {
                             Ok(r) => r?,
                             Err(_) => {
-                                return Err(AgentError::Failed(
-                                    "deadline reached during a tool".into(),
-                                ));
+                                return deadline_offer(
+                                    store,
+                                    briefing,
+                                    known_request.as_ref(),
+                                    &messages,
+                                )
+                                .await;
                             }
                         };
                         match progress.as_mut() {
@@ -830,11 +888,15 @@ async fn suggest_inner(
                     &mut warnings,
                 )
                 .await?;
+                if limit_reached {
+                    warnings.insert(0, SUGGEST_CALLS_WARNING.to_string());
+                }
                 return Ok(SuggestReply::Candidates {
                     text,
                     request,
                     candidates,
                     warnings,
+                    limit_reached,
                 });
             }
             // Section 4.4: the last turn gets its reminder too, still without tools.
@@ -854,9 +916,50 @@ async fn suggest_inner(
     }
 }
 
+/// Section 4.1 "Hết 90 giây trước khi model chọn xong": the code's top-up of the places the
+/// turn's searches found, with `limitReached`; without a known request, `agent-failed`.
+async fn deadline_offer(
+    store: &dyn PlaceStore,
+    briefing: &Briefing,
+    request: Option<&TripRequest>,
+    messages: &[Message],
+) -> Result<SuggestReply, AgentError> {
+    let Some(request) = request else {
+        return Err(AgentError::Failed(
+            "deadline reached without an answer".into(),
+        ));
+    };
+    let mut candidates = Vec::new();
+    let mut warnings = vec![SUGGEST_DEADLINE_WARNING.to_string()];
+    top_up(
+        store,
+        request,
+        briefing,
+        &searched_ids(messages),
+        &mut candidates,
+        &mut warnings,
+    )
+    .await?;
+    if candidates.is_empty() {
+        return Err(AgentError::Failed(
+            "deadline reached and no place to offer".into(),
+        ));
+    }
+    Ok(SuggestReply::Candidates {
+        text:
+            "Agent hết thời gian trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm \
+               đã chạy, bạn bỏ hoặc ghim rồi bấm Xếp lịch nhé."
+                .to_string(),
+        request: request.clone(),
+        candidates,
+        warnings,
+        limit_reached: true,
+    })
+}
+
 // ---------- /agent/schedule ----------
 
-fn schedule_prompt() -> String {
+fn schedule_prompt(calls_left: usize) -> String {
     format!(
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
 dùng đã chọn. Server đã gọi sẵn get_menu, get_travel_time và get_weather cho các điểm đó: kết quả nằm \
@@ -870,12 +973,11 @@ BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đ
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
 - Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
 không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
-- Gọi validate_plan để kiểm tra trước khi trả lời. Tối đa {max_tools} lần gọi tool cho cả lượt.\n\
+- Gọi validate_plan để kiểm tra trước khi trả lời. Lượt này còn {calls_left} lần gọi tool.\n\
 - quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
 {{\"stops\":[{{\"placeId\":\"p001\",\"start\":\"09:00\",\"end\":\"10:30\",\
 \"items\":[{{\"itemId\":\"p001-m1\",\"quantity\":1}}]}}]}}",
-        max_tools = MAX_TOOL_CALLS,
     )
 }
 
@@ -1015,14 +1117,15 @@ fn schedule_text(checked: &Checked) -> String {
 }
 
 /// `POST /agent/schedule` after its checks (section 4.2). `ids` are the request's `placeIds`
-/// in order, `data` their places, menus and travel times.
+/// in order, `data` their places, menus and travel times, `budget` what the offer's turn left
+/// of the plan's limits (section 4.4).
 pub async fn schedule(
     model: &dyn ChatModel,
     request: &TripRequest,
     ids: &[String],
     pinned: &[String],
     data: &PlaceData,
-    limit: Duration,
+    budget: Budget,
     briefing: &Briefing,
 ) -> Result<ScheduleReply, AgentError> {
     let started = Instant::now();
@@ -1032,7 +1135,10 @@ pub async fn schedule(
         request,
         Chosen { ids, pinned },
         data,
-        started + limit,
+        Limits {
+            tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
+            deadline: started + budget.time,
+        },
         briefing,
         &mut stats,
     )
@@ -1051,6 +1157,12 @@ pub async fn schedule(
     result
 }
 
+/// What a schedule turn may use: the tool calls and the moment the plan's limits leave it.
+struct Limits {
+    tool_calls: usize,
+    deadline: Instant,
+}
+
 /// The places of a `/agent/schedule` request: those kept after confirmation 1, and the pinned
 /// ones among them.
 struct Chosen<'a> {
@@ -1063,7 +1175,10 @@ async fn schedule_inner(
     request: &TripRequest,
     Chosen { ids, pinned }: Chosen<'_>,
     data: &PlaceData,
-    deadline: Instant,
+    Limits {
+        tool_calls: max_calls,
+        deadline,
+    }: Limits,
     briefing: &Briefing,
     stats: &mut Stats,
 ) -> Result<ScheduleReply, AgentError> {
@@ -1076,14 +1191,14 @@ async fn schedule_inner(
         briefing,
     };
     let tools = schedule_specs();
+    // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
+    let (seed, seeded) = seed_schedule(&ctx, ids, max_calls.saturating_sub(stats.tool_calls));
+    stats.tool_calls += seeded;
     let mut messages = vec![
-        Message::System(schedule_prompt()),
+        Message::System(schedule_prompt(max_calls.saturating_sub(stats.tool_calls))),
         Message::User(schedule_brief(request, ids, pinned, data)),
     ];
-    // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
-    let (seed, seeded) = seed_schedule(&ctx, ids, MAX_TOOL_CALLS.saturating_sub(stats.tool_calls));
     messages.extend(seed);
-    stats.tool_calls += seeded;
     let mut best: Option<Draft> = None;
     let mut warnings = Vec::new();
     let mut reprompts = 0;
@@ -1092,12 +1207,12 @@ async fn schedule_inner(
     let mut limit_reached = false;
 
     loop {
-        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
+        let last_turn = stats.tool_calls >= max_calls;
         if last_turn {
             limit_reached = true;
             warnings.push(format!(
-                "Agent đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool nên phải trả lời ngay; \
-                 đây là bản lịch tốt nhất đã có."
+                "Kế hoạch đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool (tính cả bước đề xuất điểm) \
+                 nên Agent phải trả lời ngay; đây là bản lịch tốt nhất đã có."
             ));
             messages.push(Message::User(format!(
                 "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
@@ -1116,9 +1231,11 @@ async fn schedule_inner(
         .await?
         else {
             limit_reached = true;
-            warnings.push(
-                "Agent đã hết thời gian 90 giây; đây là bản lịch tốt nhất đã có.".to_string(),
-            );
+            warnings.push(format!(
+                "Kế hoạch đã hết {} giây (tính cả bước đề xuất điểm); đây là bản lịch tốt nhất \
+                 đã có.",
+                DEADLINE.as_secs()
+            ));
             break;
         };
 
@@ -1129,7 +1246,7 @@ async fn schedule_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                if stats.tool_calls >= MAX_TOOL_CALLS {
+                if stats.tool_calls >= max_calls {
                     messages.push(over_limit(call));
                     continue;
                 }
