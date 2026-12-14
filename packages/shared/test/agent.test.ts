@@ -365,6 +365,32 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     }
   });
 
+  it('question and schedule payloads say what the turn used of the plan, read as 0, 0 when older', () => {
+    const question = find((e) => e.kind === 'question').payload as Record<string, unknown>;
+    const schedule = scheduleExample();
+    const message = (kind: 'question' | 'schedule', payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({ role: 'assistant', kind, text: 'x', payload, createdAt: at });
+    const usage = (parsed: ReturnType<typeof message>) => {
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      const d = parsed.data;
+      if (d?.kind !== 'question' && d?.kind !== 'schedule') throw new Error('an agent reply');
+      return [d.payload.toolCalls, d.payload.seconds];
+    };
+    expect(usage(message('question', question))).toEqual([0, 2.481]);
+    expect(usage(message('schedule', schedule))).toEqual([3, 4.218]);
+
+    const without = (p: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(p).filter(([k]) => !['toolCalls', 'seconds'].includes(k)));
+    expect(usage(message('question', without(question)))).toEqual([0, 0]);
+    expect(usage(message('schedule', without(schedule)))).toEqual([0, 0]);
+    expect(ScheduleReply.parse(without(schedule)).toolCalls).toBe(0);
+
+    for (const bad of [{ toolCalls: 13 }, { toolCalls: 1.5 }, { seconds: -1 }, { seconds: '2' }]) {
+      expect(message('question', { ...question, ...bad }).success, JSON.stringify(bad)).toBe(false);
+      expect(message('schedule', { ...schedule, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('leaves out a message of a kind it does not know, but not a known kind with a bad payload', () => {
     const base = conversationExample() as { messages: unknown[] };
     const withNew = {

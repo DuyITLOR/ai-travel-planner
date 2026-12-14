@@ -441,8 +441,27 @@ fn assert_question(m: &Value, text: &str) {
     assert_eq!(m["role"], "assistant", "{m}");
     assert_eq!(m["kind"], "question", "{m}");
     assert_eq!(m["text"], text, "{m}");
-    assert_eq!(m["payload"], json!({ "questions": [] }), "{m}");
+    assert_question_payload(&m["payload"]);
     assert_eq!(m["contextTokens"], Value::Null, "{m}");
+}
+
+/// The payload of a `question` message without Question: `questions` empty, and what the turn
+/// used of the plan (section 4.1, changed on 14 Dec 2026: it was `{ "questions": [] }` alone).
+fn assert_question_payload(payload: &Value) {
+    let mut keys: Vec<&str> = payload
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["questions", "seconds", "toolCalls"], "{payload}");
+    assert_eq!(payload["questions"], json!([]), "{payload}");
+    assert!(payload["toolCalls"].as_u64().is_some(), "{payload}");
+    assert!(
+        payload["seconds"].as_f64().is_some_and(|s| s >= 0.0),
+        "{payload}"
+    );
 }
 
 /// An `error` message (section 4.1): the problem's slug and its status **from the contract**,
@@ -1254,7 +1273,9 @@ async fn s4_2_valid_plan_is_the_section_3_example_and_complete() {
         .into_iter()
         .find(|e| e.get("stops").is_some() && e.get("complete").is_some())
         .expect("the ScheduleReply example of section 3");
-    assert_eq!(plan, example);
+    // Section 3, changed on 14 Dec 2026: `seconds` is the turn's own time, so it is checked
+    // apart; `toolCalls` is the example's 3, the server's seeded calls.
+    assert_eq!(without_seconds(&plan), without_seconds(&example));
     assert_eq!(model.calls(), 1);
 }
 
@@ -3342,7 +3363,21 @@ async fn s4_2_schedule_saved_into_the_conversation() {
         .into_iter()
         .find(|e| e.get("stops").is_some() && e.get("complete").is_some())
         .expect("the ScheduleReply example of section 3");
-    assert_eq!(last["payload"], example);
+    // Section 3, changed on 14 Dec 2026: `seconds` is the turn's own time.
+    assert_eq!(without_seconds(&last["payload"]), without_seconds(&example));
+}
+
+/// A ScheduleReply without its `seconds`, which differs from run to run; checks it is there.
+fn without_seconds(reply: &Value) -> Value {
+    let mut reply = reply.clone();
+    let seconds = reply.as_object_mut().unwrap().remove("seconds");
+    assert!(
+        seconds
+            .and_then(|s| s.as_f64())
+            .is_some_and(|s| (0.0..90.0).contains(&s)),
+        "{reply}"
+    );
+    reply
 }
 
 #[tokio::test]
@@ -3617,7 +3652,7 @@ async fn s4_1_202_then_the_reply_arrives() {
     let reply = reply_after(&app, LINH, &id, message_id).await;
     assert_eq!(reply["kind"], "question");
     assert_eq!(reply["text"], "Bạn đi mấy người?");
-    assert_eq!(reply["payload"], json!({ "questions": [] }));
+    assert_question_payload(&reply["payload"]);
     assert_eq!(reply["contextTokens"], 3120);
     assert_eq!(messages_of(&app, LINH, &id).await.len(), 2);
     assert_eq!(model.calls(), 1);
@@ -5231,4 +5266,184 @@ async fn s4_4_one_plan_uses_at_most_12_tool_calls_across_suggest_and_schedule() 
     assert_eq!(schedule_results, 7, "12 in all with the suggest turn's 5");
     assert_eq!(plan["complete"], true);
     assert_eq!(plan["limitReached"], true);
+}
+
+// ---------- 4.4 one plan: from the request to one schedule ----------
+
+/// LINH's conversation that already holds `messages` (section 4.7 shapes).
+const PLAN: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e14);
+
+fn app_with_messages(model: &Arc<Scripted>, messages: Vec<NewMessage>) -> Router {
+    let mut history = seeded_store(Mode::Working).with_conversation(LINH, PLAN, "Một kế hoạch");
+    for m in messages {
+        history = history.with_message(LINH, PLAN, m);
+    }
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_conversations(Arc::new(history)),
+    )
+}
+
+/// An agent message of `kind` whose turn used `tool_calls` and `seconds` (section 4.4).
+fn used(kind: MessageKind, tool_calls: u64, seconds: f64) -> NewMessage {
+    let mut payload = match kind {
+        MessageKind::Candidates => offer(&FIXTURE_IDS).payload.unwrap(),
+        MessageKind::Schedule => examples()
+            .into_iter()
+            .find(|e| e.get("stops").is_some() && e.get("complete").is_some())
+            .expect("the ScheduleReply example of section 3"),
+        _ => json!({ "questions": [] }),
+    };
+    payload["toolCalls"] = json!(tool_calls);
+    payload["seconds"] = json!(seconds);
+    NewMessage {
+        role: Role::Assistant,
+        kind,
+        text: "Agent đã trả lời.".into(),
+        payload: Some(payload),
+        context_tokens: None,
+    }
+}
+
+/// Section 4.4: the tool calls the `/agent/suggest` turns of one plan may make in all.
+fn suggest_turn_calls() -> usize {
+    tool_call_limit()
+}
+
+/// The model calls from call `start` on that offered tools, before the first that did not.
+fn tool_turns_from(model: &Scripted, start: usize) -> usize {
+    (start..model.calls())
+        .take_while(|n| model.choice(*n) == ToolChoice::Auto)
+        .count()
+}
+
+#[tokio::test]
+async fn s4_1_a_question_turn_stores_what_it_used_and_the_next_turn_has_only_the_rest() {
+    // First turn: two tool calls, then a question. Second turn of the same plan: the model
+    // only calls tools, so the turn stops at what the plan has left.
+    let model = Scripted::with_fallback(
+        vec![
+            calls("get_menu", json!({ "placeId": "p001" })),
+            calls("get_menu", json!({ "placeId": "p091" })),
+            question("Bạn đi mấy người?"),
+        ],
+        Some(tool("get_menu", json!({ "placeId": "p001" }))),
+    );
+    let app = app_history(&model, &history(Mode::Working));
+    let first = turn(&app, ask("Mai đi chơi")).await;
+    assert_eq!(first.reply["kind"], "question", "{}", first.reply);
+    assert_eq!(first.reply["payload"]["toolCalls"], 2, "{}", first.reply);
+    let seconds = first.reply["payload"]["seconds"].as_f64().expect("seconds");
+    assert!((0.0..90.0).contains(&seconds), "{}", first.reply);
+
+    let id = first.accepted["conversationId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _second = turn(&app, with_conversation(ask("4 người"), &id)).await;
+    assert_eq!(
+        tool_turns_from(&model, 3),
+        suggest_turn_calls() - 2,
+        "the question's 2 calls count toward the plan"
+    );
+}
+
+#[tokio::test]
+async fn s4_2_the_questions_and_the_offer_of_the_plan_all_count() {
+    // A question turn used 4 calls, the offer 3: the schedule has 5, its 3 seeded calls and
+    // 2 of the model, then a last turn without tools.
+    let model = Scripted::with_fallback(vec![], Some(tool("validate_plan", example_answer())));
+    let app = app_with_messages(
+        &model,
+        vec![
+            used(MessageKind::Question, 4, 1.0),
+            used(MessageKind::Candidates, 3, 1.0),
+        ],
+    );
+    let plan = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    assert_eq!(tool_turns_from(&model, 0), 2, "12 - 4 - 3 - 3 seeded");
+    assert_eq!(plan["toolCalls"], 5, "{plan}");
+    assert_eq!(plan["limitReached"], true, "{plan}");
+
+    // Their seconds count too: 60 + 29.9 of 90 leave 0.1 s.
+    let model = Scripted::new(vec![calls("validate_plan", example_answer()), Step::Hang]);
+    let app = app_with_messages(
+        &model,
+        vec![
+            used(MessageKind::Question, 0, 60.0),
+            used(MessageKind::Candidates, 0, 29.9),
+        ],
+    );
+    let started = std::time::Instant::now();
+    let plan = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(plan["limitReached"], true, "{plan}");
+    assert!(
+        plan["warnings"][0].as_str().unwrap().contains("90"),
+        "{plan}"
+    );
+}
+
+#[tokio::test]
+async fn s4_2_a_second_schedule_from_the_same_offer_continues_the_plan() {
+    // The offer used 2 calls and the first schedule 6: the second schedule has 4, the 3
+    // seeded calls and 1 for the model.
+    let model = Scripted::with_fallback(vec![], Some(tool("validate_plan", example_answer())));
+    let app = app_with_messages(
+        &model,
+        vec![
+            used(MessageKind::Candidates, 2, 1.0),
+            used(MessageKind::Schedule, 6, 1.0),
+        ],
+    );
+    let plan = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    assert_eq!(tool_turns_from(&model, 0), 1, "12 - 2 - 6 - 3 seeded");
+    assert_eq!(plan["toolCalls"], 4, "{plan}");
+    assert_eq!(plan["limitReached"], true, "{plan}");
+
+    // Through the api: a first schedule stores what it used, and a second one from the same
+    // offer gets only the rest.
+    let model = Scripted::with_fallback(
+        vec![
+            calls(
+                "get_travel_time",
+                json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+            ),
+            says(example_answer()),
+        ],
+        Some(tool("validate_plan", example_answer())),
+    );
+    let app = app_with_messages(&model, vec![used(MessageKind::Candidates, 0, 1.0)]);
+    let first = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    assert_eq!(
+        first["toolCalls"], 4,
+        "3 seeded and 1 of the model: {first}"
+    );
+    assert_eq!(first["limitReached"], false, "{first}");
+    let _second = scheduled(&app, body_into(PLAN, &["p001", "p091", "p126"])).await;
+    // The second turn's model calls start after the first turn's 2.
+    assert_eq!(tool_turns_from(&model, 2), 12 - 4 - 3, "{first}");
+}
+
+#[tokio::test]
+async fn s4_1_a_new_plan_starts_with_the_first_suggest_turn_after_a_schedule() {
+    // Offer and schedule used the whole plan; the next suggest turn starts a new one.
+    let model =
+        Scripted::with_fallback(vec![], Some(tool("get_menu", json!({ "placeId": "p001" }))));
+    let app = app_with_messages(
+        &model,
+        vec![
+            used(MessageKind::Question, 3, 10.0),
+            used(MessageKind::Candidates, 4, 40.0),
+            used(MessageKind::Schedule, 5, 40.0),
+        ],
+    );
+    let _t = turn(
+        &app,
+        with_conversation(ask("Lập kế hoạch khác"), &PLAN.to_string()),
+    )
+    .await;
+    assert_eq!(tool_turns_from(&model, 0), suggest_turn_calls());
 }
