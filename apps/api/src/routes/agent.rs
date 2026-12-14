@@ -1,7 +1,8 @@
 //! `POST /agent/suggest`, `POST /agent/schedule`, `GET /agent/conversations` and
 //! `GET /agent/conversations/{id}`: docs/contract/agent.md. The `POST` checks run in the order
 //! of its section 2: method (route fallback), sign-in (`AuthUser`), Content-Type, size, JSON,
-//! fields, place ids (schedule only), the conversation (6b), model configured, then step 8:
+//! fields, place ids (schedule only), the conversation (6b, 6c), the trip (6d), model configured,
+//! then step 8:
 //! each saves the user's message (schedule loads menus and travel times first and saves a
 //! `selection`), answers `202` and runs the agent in the background. The `GET` checks have their
 //! own order: method, sign-in, id, database.
@@ -38,7 +39,9 @@ use crate::{
         tools::Briefing,
     },
     auth::AuthUser,
+    itineraries::model::tighten_to_trip,
     problem::{Problem, ProblemType},
+    trips::{model::Trip, store::StoreError as TripStoreError},
 };
 
 /// Section 1: 20 messages of 2000 Vietnamese characters reach about 120 KB.
@@ -179,13 +182,54 @@ async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> R
     }
 }
 
-/// The place ids of the latest `candidates` message (section 4.2 step 6c); none without one.
-fn latest_offer(messages: &[StoredMessage]) -> HashSet<&str> {
+fn trip_not_found() -> Problem {
+    Problem::new(
+        ProblemType::TripNotFound,
+        "No trip with this id among the caller's trips.",
+    )
+}
+
+/// 6d. The turn's trip, when the caller is one of its members now (section 3 "Lượt có nhóm").
+async fn member_trip(
+    state: &AppState,
+    user: Uuid,
+    id: Option<Uuid>,
+) -> Result<Option<Trip>, Problem> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    match state.trips.get(user, id).await {
+        Ok(trip) => Ok(Some(trip)),
+        Err(TripStoreError::Unavailable) => Err(database_unavailable()),
+        Err(TripStoreError::Internal(msg)) => {
+            tracing::error!(error = %msg, "reading the trip of an agent turn failed");
+            Err(Problem::internal())
+        }
+        // `get` answers only TripNotFound otherwise: no trip of the caller's.
+        Err(_) => Err(trip_not_found()),
+    }
+}
+
+/// The `payload` of the latest `candidates` message; `None` without one.
+fn latest_candidates(messages: &[StoredMessage]) -> Option<&Value> {
     messages
         .iter()
         .rev()
         .find(|m| m.kind == MessageKind::Candidates)
         .and_then(|m| m.payload.as_ref())
+}
+
+/// The trip the latest offer was made for (section 4.7 `payload.tripId`); `None` without one.
+fn offer_trip(messages: &[StoredMessage]) -> Option<Uuid> {
+    latest_candidates(messages)
+        .and_then(|p| p.get("tripId"))
+        .and_then(Value::as_str)
+        .and_then(parse_conversation_id)
+}
+
+/// The place ids of the latest `candidates` message (section 4.2 step 6c); none without one.
+fn latest_offer(messages: &[StoredMessage]) -> HashSet<&str> {
+    latest_candidates(messages)
         .and_then(|p| p.get("candidates"))
         .and_then(Value::as_array)
         .map(|list| {
@@ -231,6 +275,9 @@ struct CandidatesPayload<'a> {
     request: &'a TripRequest,
     candidates: &'a [CandidateView],
     warnings: &'a [String],
+    /// The group of the turn; absent without one.
+    #[serde(rename = "tripId", skip_serializing_if = "Option::is_none")]
+    trip_id: Option<Uuid>,
 }
 
 /// The user's last message (with its `answers`), as section 4.7 stores it.
@@ -253,8 +300,12 @@ fn user_message(text: &str, answers: Option<&[AnswerPair]>) -> Option<NewMessage
     })
 }
 
-/// The agent's reply, as section 4.7 stores it, with the context the turn used.
-fn reply_message(reply: &SuggestReply, context: Option<u64>) -> Option<NewMessage> {
+/// The agent's reply, as section 4.7 stores it, with the context the turn used and its trip.
+fn reply_message(
+    reply: &SuggestReply,
+    context: Option<u64>,
+    trip_id: Option<Uuid>,
+) -> Option<NewMessage> {
     let message = match reply {
         SuggestReply::Question { text, questions } => NewMessage::assistant(
             MessageKind::Question,
@@ -273,6 +324,7 @@ fn reply_message(reply: &SuggestReply, context: Option<u64>) -> Option<NewMessag
                 request,
                 candidates,
                 warnings,
+                trip_id,
             })?,
         ),
     };
@@ -336,9 +388,12 @@ async fn handle_suggest(
         lines,
         conversation_id,
         answers,
+        trip_id,
     } = parse_suggest_body(&obj).map_err(validation)?;
     // 6b. The conversation is the caller's
     check_conversation(&state, user, conversation_id).await?;
+    // 6d. The trip is one of the caller's: its size, total and caps replace the model's.
+    let trip = member_trip(&state, user, trip_id).await?;
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;
     // 8. Save the user's message: the reply reaches the web only through the database, so a
@@ -372,6 +427,7 @@ async fn handle_suggest(
         user,
         appended.conversation_id,
         lines,
+        trip,
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
@@ -398,19 +454,25 @@ async fn run_turn(
     user: Uuid,
     conversation: Uuid,
     lines: Vec<ChatLine>,
+    trip: Option<Trip>,
 ) {
     let briefing = briefing(&state, user).await;
+    let sources = run::SuggestSources {
+        store: state.places.as_ref(),
+        briefing: &briefing,
+        trip: trip.as_ref(),
+    };
     let run = run::suggest(
         model.as_ref(),
-        state.places.as_ref(),
+        sources,
         &lines,
         today_in_vietnam(),
         state.agent_deadline,
         state.agent_planner,
-        &briefing,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
-    let message = turn_message(outcome, |o| reply_message(&o.reply, o.context));
+    let trip_id = trip.map(|t| t.id);
+    let message = turn_message(outcome, |o| reply_message(&o.reply, o.context, trip_id));
     save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
 }
 
@@ -435,11 +497,12 @@ async fn handle_schedule(
     let obj = read_object(&headers, body).await?;
     // 5. Fields
     let ScheduleBody {
-        request,
+        mut request,
         place_ids: ids,
         pinned_ids,
         dropped_ids,
         conversation_id,
+        trip_id,
     } = parse_schedule_body(&obj).map_err(validation)?;
     // 6. Every place id is in the database
     let places = state.places.places(&ids).await.map_err(store_problem)?;
@@ -466,7 +529,7 @@ async fn handle_schedule(
     // 6c. Only places the agent offered in the conversation's latest `candidates` message:
     // confirmation 1 picks among them, and a request sent straight here cannot skip it.
     let offered = latest_offer(&conversation.messages);
-    let not_offered: Vec<_> = ids
+    let mut not_offered: Vec<_> = ids
         .iter()
         .enumerate()
         .filter(|(_, id)| !offered.contains(id.as_str()))
@@ -477,8 +540,23 @@ async fn handle_schedule(
             )
         })
         .collect();
+    // The offer's trip binds the turn: a body cannot move it to another group.
+    let offer_trip = offer_trip(&conversation.messages);
+    if let (Some(offer), Some(sent)) = (offer_trip, trip_id)
+        && offer != sent
+    {
+        not_offered.push(field_error(
+            "/tripId",
+            "must be the trip of the conversation's latest offer",
+        ));
+    }
     if !not_offered.is_empty() {
         return Err(validation(not_offered));
+    }
+    // 6d. The turn's trip is one of the caller's now: its size, total and caps replace the
+    // body's before the agent is briefed, so the tools and the rules use the group's amounts.
+    if let Some(trip) = member_trip(&state, user, offer_trip.or(trip_id)).await? {
+        tighten_to_trip(&mut request, &trip);
     }
     // 7. Model configured
     let model = state.model.clone().ok_or_else(not_configured)?;

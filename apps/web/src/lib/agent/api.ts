@@ -25,12 +25,18 @@ export type SuggestExtra = {
   conversationId?: string | null;
   /** Tin cuối là câu trả lời form câu hỏi: các cặp hỏi/đáp để lưu và hiện lại. */
   answers?: AgentAnswer[];
+  /**
+   * Nhóm của lượt (mục 3 "Lượt có nhóm"): server lấy số người, tổng và các cap từ nhóm, không từ
+   * tin nhắn. Bước xếp lịch (4.2) trong cuộc này dùng lại nhóm đó, không cần gửi lại.
+   */
+  tripId?: string | null;
 };
 
-function suggestBody(messages: AgentMessage[], { conversationId, answers }: SuggestExtra) {
+function suggestBody(messages: AgentMessage[], { conversationId, answers, tripId }: SuggestExtra) {
   return {
     messages,
     ...(conversationId ? { conversationId } : {}),
+    ...(tripId ? { tripId } : {}),
     ...(answers && answers.length > 0
       ? { answers: answers.map(({ question, answer }) => ({ question, answer })) }
       : {}),

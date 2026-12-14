@@ -47,6 +47,7 @@ chỉ những gì bảng ghi.
 | `agent-unavailable`      | 503    | The planning agent is unavailable      | api chưa cấu hình model (`LLM_GATEWAY_*`), không kết nối được gateway, hoặc gateway trả 429/5xx                                       |                                                                                             |
 | `database-unavailable`   | 503    | Database unavailable                   | api chưa cấu hình database, hoặc không kết nối được                                                                                   |                                                                                             |
 | `conversation-not-found` | 404    | Conversation not found                 | `conversationId` (4.1, 4.2) hoặc `{id}` (4.7) không phải cuộc của người gọi: không tồn tại, của người khác, hay `{id}` sai dạng. Cùng một body cho mọi trường hợp |                                                                                             |
+| `trip-not-found`         | 404    | Trip not found                         | nhóm của lượt (`tripId` của 4.1, 4.2, hoặc nhóm mà tin `candidates` mới nhất của cuộc ghi ở 4.2) không phải một nhóm mà người gọi là thành viên: không tồn tại, người gọi chưa vào hoặc đã rời nhóm. Cùng một body cho mọi trường hợp, như `itineraries.md` |                                                                                             |
 
 Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên sai:
 
@@ -63,7 +64,12 @@ Thứ tự kiểm tra của hai endpoint `POST`, dừng ở bước đầu tiên
    lượt model cho một cuộc không được phép.
 6c. Chỉ `/agent/schedule`: mọi `placeIds` phải là ứng viên của tin `candidates` **mới nhất** trong cuộc đó
    (xác nhận 1 chỉ chọn trong những gì Agent đã đề xuất), không thì `400 validation` với pointer
-   `/placeIds/<i>` cho từng id lạ. Cuộc chưa có tin `candidates` nào thì mọi id đều lạ.
+   `/placeIds/<i>` cho từng id lạ. Cuộc chưa có tin `candidates` nào thì mọi id đều lạ. Cùng bước: tin đó
+   có `tripId` (4.7) mà body gửi một `tripId` khác thì thêm lỗi pointer `/tripId`.
+6d. Lượt có nhóm (4.1: `tripId` của body; 4.2: `tripId` của tin `candidates` mới nhất, không có thì của
+   body) thì người gọi phải là thành viên của nhóm đó **lúc này**, không thì `404 trip-not-found`.
+   Database không dùng được thì `503 database-unavailable`. Server đọc nhóm ở bước này và đặt ba trường
+   nhóm của TripRequest theo nhóm (mục 3 "Lượt có nhóm") trước khi model chạy.
 7. Model đã cấu hình, không thì `503 agent-unavailable`.
 8. Chỉ `/agent/schedule`: tải menu và thời gian đi giữa các điểm của `placeIds`, không được thì
    `503 database-unavailable`. Rồi lưu tin `selection` (4.7) vào cuộc; không lưu được thì
@@ -115,6 +121,28 @@ Yêu cầu chuyến đi mà Agent rút ra từ hội thoại (4.1), và client g
 Mức mỗi người **hiệu lực** là số nhỏ nhất trong `budgetPerPersonVnd` và các `memberCapsVnd`: lịch chung
 một giá cho mọi người, nên người có trần thấp nhất quyết định. Server trả lại hai trường mới chỉ khi
 request có chúng.
+
+**Lượt có nhóm** (`tripId`, 4.1 và 4.2; nhóm của `docs/contract/trips.md`). Mức tiền của nhóm, đọc lúc lượt
+bắt đầu (bước 6d), là trần: request (body ở 4.2, `request` model rút ra ở 4.1) chỉ **siết** được, không bao
+giờ **nới**. Nhờ vậy một ngày của chuyến nhiều ngày vẫn gửi được phần của ngày đó. Server đặt:
+
+- `people`: luôn là số thành viên của nhóm, request ghi gì cũng vậy.
+- `groupBudgetVnd`: số nhỏ hơn trong `groupBudgetVnd` của request (nếu có) và `budgetVnd` của nhóm; request
+  không có thì là `budgetVnd` của nhóm.
+- `memberCapsVnd`: request chỉ mang số tiền, không mang id người dùng, nên một số trong đó không gắn với thành
+  viên nào và không thể là cap của người ngoài nhóm. Gọi `b` là số nhỏ nhất trong `memberCapsVnd` của
+  request. Request không có `memberCapsVnd` (hay mảng rỗng), hoặc `b` không thấp hơn cap thấp nhất mà một
+  thành viên đã đặt, thì `memberCapsVnd` là các cap thành viên đã đặt (không ai đặt thì `[]`), các số của
+  request bị bỏ vì chúng không siết gì. `b` thấp hơn mọi cap của nhóm (hoặc chưa ai đặt cap) thì mỗi thành
+  viên có cap `b`: mảng gồm `b` lặp lại bằng số thành viên. Như vậy cap của mỗi thành viên là số nhỏ hơn trong
+  `b` và cap của người đó trên nhóm, và mức mỗi người hiệu lực (mục 3) không bao giờ cao hơn của nhóm.
+
+`budgetPerPersonVnd` của request vẫn là trần riêng của lịch này. Ở 4.1 server đặt ba trường đó trong
+`request` model rút ra (cả của bước lập kế hoạch) và báo cho model biết nhóm có mấy người và mức tiền của
+nhóm; ở 4.2 server đặt trong `request` của body trước khi viết brief cho Agent, nên `compute_cost`,
+`validate_plan` và lần kiểm tra cuối (mục 4.5) đều dùng các số đã đặt. Lưu vào nhóm (`itineraries.md` mục
+3.2) vẫn so cả chuyến với mức tiền của nhóm. Không có nhóm thì không đổi gì: lịch đi một mình hay nhóm
+không lưu trên server, ba trường lấy từ request như cũ.
 
 ### Candidate
 
@@ -270,6 +298,7 @@ ngoài các lựa chọn.
 | `messages[].text` | chuỗi 1–2000 ký tự, không chỉ toàn khoảng trắng                                                    |
 | `conversationId`  | tuỳ chọn. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6). Không có thì server tạo cuộc mới |
 | `answers`         | tuỳ chọn. Mảng 1–4 `{ "question", "answer" }`, mỗi chuỗi 1–2000 ký tự: tin cuối là câu trả lời form câu hỏi (4.3). Chỉ để lưu và hiện lại; model không đọc trường này |
+| `tripId`          | tuỳ chọn; vắng hoặc `null` là không có nhóm. UUID 36 ký tự của một nhóm mà người gọi là thành viên (bước 6d): lập lịch cho nhóm đó, ba trường nhóm của `request` đặt theo nhóm, không bao giờ nới hơn nhóm (mục 3 "Lượt có nhóm"). Sai dạng thì `400 validation` pointer `/tripId` |
 
 Tin `assistant` là những câu Agent đã trả lời trước đó, client gửi lại để giữ ngữ cảnh. Server coi
 chúng là lời nói, không phải kết quả tool hay dữ liệu.
@@ -370,6 +399,8 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 
 - `question`: còn thiếu ngày, khung giờ, số người hoặc mức chi; hoặc tin nhắn không phải chuyện lập lịch
   ở TP.HCM, khi đó `text` từ chối ngắn gọn và hỏi lại về chuyến đi. Agent không trả lời câu hỏi tự do.
+- `tripId` của `payload` dạng `candidates`: nhóm của lượt (bước 6d), không có (không phải `null`) khi lượt
+  không có nhóm. Khi có, `request` đã mang ba trường của nhóm, và 4.2 trong cuộc này dùng nhóm đó.
 - `candidates`: 1–12 điểm, mỗi `placeId` một lần: trước là các điểm Agent chọn, xếp theo `score` giảm
   dần; sau là các điểm server thêm (nếu có). Chỉ gồm điểm có giờ mở và ít nhất một món (data/README.md).
   Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào `warnings`. Bỏ xong không còn điểm nào
@@ -429,6 +460,13 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
 | `pinnedIds`      | tuỳ chọn, mặc định `[]`. Mảng 0–12 id, không trùng, mỗi id phải có trong `placeIds`: các điểm người dùng ghim. **Điểm đã ghim bắt buộc có trong lịch**: Agent được báo điểm nào đã ghim, và lịch thiếu một điểm ghim là vi phạm `pinned-missing` (mục 4.5), được gửi lại cho Agent sửa như mọi vi phạm khác |
 | `droppedIds`     | tuỳ chọn, mặc định `[]`. Mảng 0–12 id dạng `p` + 3 chữ số, không trùng, không id nào có trong `placeIds`: các điểm người dùng bỏ. Chỉ để lưu và hiện lại; không tra database (bước 6 chỉ tra `placeIds`) |
 | `conversationId` | **bắt buộc**. Uuid dạng có gạch (36 ký tự) của một cuộc của người gọi (mục 4.6), có tin `candidates` vừa hiện |
+| `tripId`         | tuỳ chọn; vắng hoặc `null` là không gửi. UUID 36 ký tự. Tin `candidates` mới nhất của cuộc có `tripId` thì **nhóm đó** là nhóm của lượt, body không đổi được: gửi một `tripId` khác là `400 validation` pointer `/tripId` (bước 6c). Tin đó không có `tripId` thì `tripId` của body (nếu có) là nhóm của lượt |
+
+**Nhóm của lượt.** Có nhóm thì server kiểm tra lại người gọi còn là thành viên (bước 6d, mỗi lần gọi, kể cả
+khi 4.1 đã kiểm tra) rồi đặt `people`, `groupBudgetVnd`, `memberCapsVnd` của `request` theo nhóm lúc này
+(mục 3 "Lượt có nhóm"): `people` là của nhóm, body chỉ siết được tổng và cap, như phần của một ngày trong
+chuyến nhiều ngày, không nới được. `cost.people` của ScheduleReply vì vậy là số thành viên, còn
+`cost.budgetPerPersonVnd` và `cost.groupBudgetVnd` không bao giờ cao hơn của nhóm.
 
 **Lưu tin rồi trả `202`.** Server tải menu và thời gian đi, rồi lưu một tin `selection` (4.7) vào
 cuộc **trước** khi chạy Agent, như 4.1. Không lưu được thì trả lỗi như mục 2 (bước 8) và model không
@@ -474,6 +512,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | `503 agent-unavailable`              | sau ít phút                  | "Agent đang tạm nghỉ"                                                 |
 | `503 database-unavailable`, `500`    | có, giãn cách 1 s, 2 s, 4 s  | báo thử lại sau                                                       |
 | `404 conversation-not-found`         | không                        | cuộc đã mất hoặc không phải của người dùng: mở cuộc mới               |
+| `404 trip-not-found`                 | không                        | người dùng không (còn) ở trong nhóm: bỏ chọn nhóm, lập lịch riêng hoặc chọn nhóm khác |
 | `202` của 4.1 hoặc 4.2               | không                        | mở/giữ cuộc `conversationId`, chờ tin Agent theo 4.8; "Dừng" chỉ ngừng chờ, không huỷ lượt ở server |
 | tin Agent `error` (4.1, 4.2)         | theo `payload.type`          | xử như problem cùng `type`/`status` ở các dòng trên (vd `agent-failed`: "Agent chưa trả lời được, thử lại") |
 
@@ -609,7 +648,7 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | `user`      | `answers`    | mảng `{ "question", "answer" }` như `answers` của 4.1          |
 | `user`      | `selection`  | `{ "placeIds", "pinnedIds", "droppedIds" }` của request 4.2 (hai mảng sau là `[]` khi request không gửi) |
 | `assistant` | `question`   | `{ "questions": [...] }`: các Question (mục 3) của câu trả lời |
-| `assistant` | `candidates` | `{ "request", "candidates", "warnings" }` của câu trả lời 4.1  |
+| `assistant` | `candidates` | `{ "request", "candidates", "warnings" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3)                                      |
 | `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp. `text` là một câu tiếng Việt cho người dùng |
 
@@ -699,3 +738,5 @@ chỉ gửi tin của cuộc người đó sở hữu. Không có token thì kê
 | 13 Dec 2026 | Thêm `ruleWarnings` trong ScheduleReply và tài nguyên RuleWarning: ngày không có dự báo thì mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (4.5). Không breaking: cảnh báo không đổi `complete`. Tên `warnings` đã dùng cho câu chữ về giới hạn của lượt nên cảnh báo của bộ luật có trường riêng. |
 | 13 Dec 2026 | Tin `candidates` có ít nhất 8 điểm khi dữ liệu đủ: server thêm điểm đủ điều kiện (`addedByServer`, mới trong Candidate), thiếu thì `warnings` nói vì sao (không breaking: trường mới). |
 | 13 Dec 2026 | Lượt tìm server tự chạy ở bước lập kế hoạch **tính** vào 12 lần gọi tool của lượt (trước đây không tính, nên một lượt 4.1 có thể chạy quá 12 lần gọi tool). Mọi lần gọi tool trong lượt đều tính, dù ai khởi động; số lần gọi tool lượt ghi lại gồm cả chúng (4.4). Response không đổi. |
+| 13 Dec 2026 | Lượt có nhóm: `tripId` tuỳ chọn trong request 4.1 và 4.2, `tripId` trong `payload` của tin `candidates`; bước 6d; lỗi `trip-not-found`. Có nhóm thì `people`, `groupBudgetVnd`, `memberCapsVnd` là của nhóm, không lấy từ body hay model (không breaking: trường và problem type mới). |
+| 13 Dec 2026 | Lượt có nhóm: request chỉ siết được mức tiền của nhóm, không nới. `people` luôn là số thành viên; `groupBudgetVnd` là số nhỏ hơn trong của request và `budgetVnd` của nhóm; `memberCapsVnd` của request (chỉ là số tiền, không id) chỉ được dùng khi số nhỏ nhất của nó thấp hơn mọi cap của nhóm, khi đó là cap của mọi thành viên. Một ngày của chuyến nhiều ngày gửi được phần của ngày đó. |

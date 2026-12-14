@@ -86,6 +86,19 @@ describe('agent api client', () => {
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ messages });
   });
 
+  it('suggest: tripId is sent only when there is one (agent.md mục 3 "Lượt có nhóm")', async () => {
+    const messages = [{ role: 'user' as const, text: 'Mai đi cả nhóm' }];
+    const tripId = '7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d';
+    fetchMock.mockResolvedValue(json(accepted, 202));
+    await suggest(messages, undefined, { tripId });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ messages, tripId });
+
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(json(accepted, 202));
+    await suggest(messages, undefined, { tripId: null });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ messages });
+  });
+
   it('suggest: a 202 that breaks the schema throws; a problem becomes an ApiProblem', async () => {
     fetchMock.mockResolvedValue(
       json({ conversationId: null, messageId: 1042, contextLimit: 65536 }, 202),
