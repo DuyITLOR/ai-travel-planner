@@ -5513,11 +5513,15 @@ async fn s4_4_a_suggest_turn_that_used_its_share_leaves_5_calls_for_the_schedule
 async fn s4_4_a_suggest_turn_ends_at_its_share_of_the_time() {
     // The plan has 900 ms here, so the suggest share is 500 ms: the deadline offer comes then,
     // and the schedule turn still has time to ask the model.
-    let model = Scripted::new(vec![
-        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
-        Step::Hang,
-        says(example_answer()),
-    ]);
+    // The schedule's answer names places that may not be among those offered, so it may be
+    // sent back for repair: the same answer again, until the repair rounds end.
+    let model = Scripted::with_fallback(
+        vec![
+            planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+            Step::Hang,
+        ],
+        Some(say(example_answer())),
+    );
     let state = base_state()
         .with_model(model.clone())
         .with_agent_planner(true)
@@ -5539,7 +5543,7 @@ async fn s4_4_a_suggest_turn_ends_at_its_share_of_the_time() {
     let mut body = plan_body("2026-12-05", &[]);
     body["placeIds"] = json!(offered);
     let plan = scheduled(&app, with_conversation(body, &id)).await;
-    assert_eq!(model.calls(), 3, "the schedule turn asked the model");
+    assert!(model.calls() >= 3, "the schedule turn asked the model");
     assert!(plan["stops"].as_array().is_some(), "{plan}");
 }
 
