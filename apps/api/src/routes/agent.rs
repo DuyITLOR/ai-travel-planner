@@ -33,6 +33,7 @@ use crate::{
             SuggestBody, SuggestReply, TripRequest, field_error, parse_conversation_id,
             parse_schedule_body, parse_suggest_body, selection_text,
         },
+        prompt_log::{Logged, TurnKind},
         run::{self, AgentError},
         store::StoreError,
         tools::Briefing,
@@ -400,8 +401,15 @@ async fn run_turn(
     lines: Vec<ChatLine>,
 ) {
     let briefing = briefing(&state, user).await;
-    let run = run::suggest(
+    // Section 4.9: every request of the turn goes through the prompt log, if one is set.
+    let model = Logged::new(
         model.as_ref(),
+        state.prompt_log.as_deref(),
+        TurnKind::Suggest,
+        conversation.to_string(),
+    );
+    let run = run::suggest(
+        &model,
         state.places.as_ref(),
         &lines,
         today_in_vietnam(),
@@ -551,8 +559,15 @@ async fn run_schedule_turn(
     job: ScheduleJob,
 ) {
     let briefing = briefing(&state, user).await;
-    let run = run::schedule(
+    // Section 4.9: every request of the turn goes through the prompt log, if one is set.
+    let model = Logged::new(
         model.as_ref(),
+        state.prompt_log.as_deref(),
+        TurnKind::Schedule,
+        conversation.to_string(),
+    );
+    let run = run::schedule(
+        &model,
         &job.request,
         &job.ids,
         &job.pinned,

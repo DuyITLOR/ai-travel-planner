@@ -290,7 +290,30 @@ pub fn request_body_with(
     tools: &[Value],
     choice: ToolChoice,
 ) -> Value {
-    let messages: Vec<Value> = messages
+    let mut body = json!({ "model": model, "messages": messages_json(messages) });
+    if !tools.is_empty()
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.insert("tools".into(), Value::Array(tools.to_vec()));
+        obj.insert("tool_choice".into(), json!(choice.as_str()));
+    }
+    body
+}
+
+impl ToolChoice {
+    /// The `tool_choice` member of a request.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolChoice::Auto => "auto",
+            ToolChoice::None => "none",
+        }
+    }
+}
+
+/// The `messages` array of a `/chat/completions` request. The prompt log (`agent::prompt_log`,
+/// contract section 4.9) writes the same array, so what it shows is what the gateway gets.
+pub fn messages_json(messages: &[Message]) -> Vec<Value> {
+    messages
         .iter()
         .map(|m| match m {
             Message::System(text) => json!({ "role": "system", "content": text }),
@@ -324,19 +347,7 @@ pub fn request_body_with(
                 json!({ "role": "tool", "tool_call_id": call_id, "content": content })
             }
         })
-        .collect();
-    let mut body = json!({ "model": model, "messages": messages });
-    if !tools.is_empty()
-        && let Some(obj) = body.as_object_mut()
-    {
-        obj.insert("tools".into(), Value::Array(tools.to_vec()));
-        let choice = match choice {
-            ToolChoice::Auto => "auto",
-            ToolChoice::None => "none",
-        };
-        obj.insert("tool_choice".into(), json!(choice));
-    }
-    body
+        .collect()
 }
 
 /// The top-level `usage` of a chat completion. A gateway that leaves it out, or sends it

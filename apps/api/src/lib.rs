@@ -34,6 +34,7 @@ use crate::{
         conversations::ConversationStore,
         conversations_pg::PgConversationStore,
         llm::ChatModel,
+        prompt_log::PromptLog,
         store::{PgPlaceStore, PlaceStore},
     },
     auth::JwtVerifier,
@@ -93,6 +94,9 @@ pub struct AppState {
     /// The model's context window in tokens, the `limit` of `/agent/suggest`'s `context`
     /// (contract section 4.1); `main` reads it from `LLM_GATEWAY_CONTEXT_TOKENS`.
     pub agent_context_tokens: u64,
+    /// Where each model request is appended as one JSON line (contract section 4.9). `None`
+    /// here and everywhere `AGENT_PROMPT_LOG` is unset: nothing is written.
+    pub prompt_log: Option<Arc<PromptLog>>,
     /// The forecast and holidays behind `GET /weather` (docs/contract/weather.md), cached.
     pub weather: Arc<CachedWeather>,
     /// Road routes between itinerary stops (docs/contract/directions.md), cached.
@@ -125,6 +129,7 @@ impl AppState {
             agent_planner: false,
             forecast_rules: false,
             agent_context_tokens: config::DEFAULT_AGENT_CONTEXT_TOKENS,
+            prompt_log: None,
             db,
             started_at: Arc::new(Instant::now()),
             plans: Arc::new(InMemoryPlanStore::default()),
@@ -238,6 +243,12 @@ impl AppState {
 
     pub fn with_agent_context_tokens(mut self, tokens: u64) -> Self {
         self.agent_context_tokens = tokens;
+        self
+    }
+
+    /// Appends every model request to `path` (contract section 4.9, `AGENT_PROMPT_LOG`).
+    pub fn with_prompt_log(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.prompt_log = Some(Arc::new(PromptLog::new(path)));
         self
     }
 }
