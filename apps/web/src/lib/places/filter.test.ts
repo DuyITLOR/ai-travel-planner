@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { filterPlaces, fold, fullVnd, parseFilters, priceLabel, shortVnd } from './filter';
+import {
+  PRICE_FILTER_LABEL,
+  filterPlaces,
+  fold,
+  fullVnd,
+  parseFilters,
+  priceLabel,
+  shortVnd,
+} from './filter';
 import type { OpeningHours, PlaceSummary } from './types';
 
 const day = (slots: [string, string][]): OpeningHours => ({
@@ -73,6 +81,37 @@ describe('filterPlaces', () => {
     expect(filterPlaces(all, { ...none, category: 'restaurant' }, noon)).toHaveLength(1);
     const night = { day: 'mon' as const, minutes: 20 * 60 };
     expect(filterPlaces(all, { ...none, openNow: true }, night).map((p) => p.id)).toEqual(['p002']);
+  });
+});
+
+describe('lọc theo mức giá tối đa', () => {
+  const at = (id: string, price_level: number) => place({ id, price_level });
+  const levels = [at('p031', 1), at('p032', 2), at('p033', 3), at('p034', 4)];
+  const ids = (priceLevel: number | null, list = levels) =>
+    filterPlaces(list, { ...none, priceLevel }, noon).map((p) => p.id);
+
+  it('mức 2 giữ mức 1 và 2, bỏ mức 3 và 4', () => {
+    expect(ids(2)).toEqual(['p031', 'p032']);
+  });
+
+  it('mức 1 chỉ giữ mức 1, mức 4 giữ mọi điểm, không lọc thì giữ hết', () => {
+    expect(ids(1)).toEqual(['p031']);
+    expect(ids(4)).toEqual(['p031', 'p032', 'p033', 'p034']);
+    expect(ids(null)).toEqual(['p031', 'p032', 'p033', 'p034']);
+  });
+
+  it('đang lọc giá thì bỏ điểm không có mức giá hợp lệ', () => {
+    // Từ một hàng dữ liệu hỏng: kiểu nói `number`, giá trị thì không.
+    const unknown = [
+      place({ id: 'p041', price_level: null as unknown as number }),
+      place({ id: 'p042', price_level: 0 }),
+    ];
+    expect(ids(4, [...levels, ...unknown])).toEqual(['p031', 'p032', 'p033', 'p034']);
+    expect(ids(null, unknown)).toEqual(['p041', 'p042']);
+  });
+
+  it('ô chọn ghi mức trên của mỗi mức, không có mức 4', () => {
+    expect(PRICE_FILTER_LABEL).toEqual({ 1: 'Dưới 50k', 2: 'Tối đa 150k', 3: 'Tối đa 400k' });
   });
 });
 
