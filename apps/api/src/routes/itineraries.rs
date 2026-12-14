@@ -89,7 +89,8 @@ fn key_reused() -> Problem {
     )
 }
 
-/// Step 2 of section 4.2: no header is no key; one header must be 1 to 255 printable ASCII
+/// Step 2 of section 4.2: no header is no key (refused at step 6 when the body has a `tripId`);
+/// one header must be 1 to 255 printable ASCII
 /// characters after trimming spaces; two headers are a guess, so refused.
 fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Problem> {
     let mut keys = headers.get_all(IDEMPOTENCY_KEY).iter();
@@ -112,6 +113,14 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Problem> {
                 "Send at most one Idempotency-Key header of 1 to 255 printable ASCII characters, e.g. a UUID.",
             )
         })
+}
+
+/// Step 6 of section 4.2: a body with a `tripId` and no `Idempotency-Key` header.
+fn key_required_for_trip() -> Problem {
+    Problem::new(
+        ProblemType::IdempotencyKeyMissing,
+        "Saving into a trip needs an Idempotency-Key header, e.g. a UUID.",
+    )
 }
 
 /// The saved itinerary of `key`, when the caller already used it: `Ok(Some)` with the same body,
@@ -295,8 +304,12 @@ async fn handle_create(
         key,
         fingerprint: Value::Object(obj.clone()),
     });
-    // 6. The fields.
+    // 6. The fields; then a save into a trip must carry a key, so the same save sent twice never
+    // makes two itineraries in the group. The request alone decides this: no store is asked yet.
     let input = parse_itinerary(&obj).map_err(validation)?;
+    if input.trip_id.is_some() && key.is_none() {
+        return Err(key_required_for_trip());
+    }
     // 7. The trip, when there is one: the caller's, and its limits. Only then a stored save is
     // handed back, so someone who left the trip never gets it.
     let input = with_trip_limits(&state, user, input).await?;
