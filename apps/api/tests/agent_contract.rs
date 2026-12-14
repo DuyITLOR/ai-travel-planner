@@ -1445,14 +1445,62 @@ async fn s4_4_schedule_answers_after_the_12th_tool_call() {
         panic!("the last turn did not remind the model to answer");
     };
     assert!(reminder.contains("12"));
-    assert!(plan["warnings"][0].as_str().unwrap().contains("12"));
+    // Changed on 14 Dec 2026 (section 4.4 "Chạm giới hạn lần gọi tool"): the 12th call ran and
+    // the model answered without asking for a 13th, so no limit was hit and nothing is said.
+    assert_eq!(plan["limitReached"], false, "{plan}");
+    assert_eq!(plan["warnings"], json!([]), "{plan}");
 }
 
 // ---------- section 3 ScheduleReply: limitReached, the red warning ----------
 
 #[tokio::test]
 async fn s3_limit_reached_after_12_tool_calls_even_when_the_plan_passes() {
-    // 3 seeded calls of the server and 9 of the model make the 12 (section 4.4).
+    // 3 seeded calls of the server and 9 of the model make the 12 (section 4.4). Changed on
+    // 14 Dec 2026: the 9th model turn asks for two calls, so the 13th is refused; reaching the
+    // 12th alone is not a limit.
+    let mut steps: Vec<Step> = (0..8)
+        .map(|_| {
+            calls(
+                "get_travel_time",
+                json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+            )
+        })
+        .collect();
+    steps.push(Step::Answer(Reply {
+        content: None,
+        tool_calls: vec![
+            ToolCall {
+                id: "c12".into(),
+                name: "get_travel_time".into(),
+                arguments: json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }).to_string(),
+            },
+            ToolCall {
+                id: "c13".into(),
+                name: "get_travel_time".into(),
+                arguments: json!({ "fromPlaceId": "p091", "toPlaceId": "p126" }).to_string(),
+            },
+        ],
+        usage: None,
+    }));
+    steps.push(says(example_answer()));
+    let model = Scripted::new(steps);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
+    assert_eq!(plan["toolCalls"], 12, "{plan}");
+    assert!(
+        plan["warnings"][0].as_str().unwrap().contains("12"),
+        "{plan}"
+    );
+}
+
+#[tokio::test]
+async fn s3_no_limit_reached_when_the_model_answers_after_the_12th_call() {
+    // 3 seeded calls and 9 of the model: the cap, then an answer on the turn without tools.
     let mut steps: Vec<Step> = (0..9)
         .map(|_| {
             calls(
@@ -1468,8 +1516,40 @@ async fn s3_limit_reached_after_12_tool_calls_even_when_the_plan_passes() {
         plan_body("2026-12-05", &["p001", "p091", "p126"]),
     )
     .await;
-    assert_eq!(plan["complete"], true);
-    assert_eq!(plan["limitReached"], true);
+    assert_eq!(plan["toolCalls"], 12, "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["limitReached"], false, "{plan}");
+    assert_eq!(plan["warnings"], json!([]), "{plan}");
+}
+
+#[tokio::test]
+async fn s3_a_draft_on_the_turn_without_tools_is_still_repaired() {
+    // At the cap the model answers a schedule with a closed place; the repair round needs no
+    // tool, so it still runs (section 4.4), and the repaired schedule has no limit.
+    let mut steps: Vec<Step> = (0..9)
+        .map(|_| {
+            calls(
+                "get_travel_time",
+                json!({ "fromPlaceId": "p001", "toPlaceId": "p002" }),
+            )
+        })
+        .collect();
+    steps.push(says(json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]})));
+    steps.push(says(json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]})));
+    let model = Scripted::new(steps);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-07", &["p001", "p002"]),
+    )
+    .await;
+    assert_eq!(model.calls(), 11, "the cap, the answer and one repair");
+    assert_eq!(model.choice(10), ToolChoice::None);
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["limitReached"], false, "{plan}");
 }
 
 #[tokio::test]
@@ -5152,11 +5232,28 @@ async fn s4_1_a_turn_within_the_limits_says_what_it_used() {
 
 #[tokio::test]
 async fn s4_1_the_suggest_share_of_tool_calls_sets_limit_reached_on_the_candidates() {
-    // Changed on 14 Dec 2026: a suggest turn stops at the suggest share (7), not at 12.
+    // Changed on 14 Dec 2026: a suggest turn stops at the suggest share (7), not at 12; and
+    // the limit is reached only when a call is refused, here the second of the 7th turn.
     let cap = suggest_turn_calls();
-    let mut steps: Vec<Step> = (0..cap)
+    let mut steps: Vec<Step> = (0..cap - 1)
         .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
         .collect();
+    steps.push(Step::Answer(Reply {
+        content: None,
+        tool_calls: vec![
+            ToolCall {
+                id: "last".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p091" }).to_string(),
+            },
+            ToolCall {
+                id: "past".into(),
+                name: "get_menu".into(),
+                arguments: json!({ "placeId": "p126" }).to_string(),
+            },
+        ],
+        usage: None,
+    }));
     steps.push(candidates(&["p001"]));
     let model = Scripted::new(steps);
     let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
@@ -5169,6 +5266,45 @@ async fn s4_1_the_suggest_share_of_tool_calls_sets_limit_reached_on_the_candidat
     let warning = sentence_of_4_4("Agent đã dùng hết");
     assert!(warning.contains(&format!("{cap} lượt")), "{warning}");
     assert_eq!(payload["warnings"][0], warning.as_str(), "{payload}");
+}
+
+#[tokio::test]
+async fn s4_1_using_the_whole_suggest_share_then_answering_is_no_limit() {
+    // Without the planner: the model's 7 calls, then its answer on the turn without tools.
+    let cap = suggest_turn_calls();
+    let mut steps: Vec<Step> = (0..cap)
+        .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
+        .collect();
+    steps.push(candidates(&["p001"]));
+    let model = Scripted::new(steps);
+    let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
+    assert_eq!(model.choice(cap), ToolChoice::None);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["toolCalls"], cap, "{payload}");
+    assert_eq!(payload["limitReached"], false, "{payload}");
+    let warning = sentence_of_4_4("Agent đã dùng hết");
+    assert!(
+        !payload["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str() == Some(warning.as_str())),
+        "{payload}"
+    );
+
+    // With the planner: its 3 searches (one widened) and 4 calls of the model make the 7.
+    let mut steps = vec![planned(
+        trip("2026-12-05"),
+        json!([{ "category": "museum", "district": "Quận 1" }, { "category": "cafe" }]),
+    )];
+    steps.extend((0..cap - 3).map(|_| calls("get_menu", json!({ "placeId": "p001" }))));
+    steps.push(candidates(&["p001", "p126"]));
+    let model = Scripted::new(steps);
+    let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+    let payload = &t.reply["payload"];
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    assert_eq!(payload["toolCalls"], cap, "{payload}");
+    assert_eq!(payload["limitReached"], false, "{payload}");
 }
 
 #[tokio::test]
@@ -5292,7 +5428,9 @@ async fn s4_4_one_plan_uses_at_most_12_tool_calls_across_suggest_and_schedule() 
         .count();
     assert_eq!(schedule_results, 7, "12 in all with the suggest turn's 5");
     assert_eq!(plan["complete"], true);
-    assert_eq!(plan["limitReached"], true);
+    // Changed on 14 Dec 2026: the plan used its 12 calls and the model answered without asking
+    // for another, so no limit was hit (section 4.4 "Chạm giới hạn lần gọi tool").
+    assert_eq!(plan["limitReached"], false);
 }
 
 // ---------- 4.4 one plan: from the request to one schedule ----------
@@ -5614,6 +5752,10 @@ async fn s4_4_a_suggest_turn_that_used_its_share_leaves_5_calls_for_the_schedule
     assert_eq!(seeded_calls_of(&model, first).len(), 3);
     assert_eq!(plan["toolCalls"], tool_call_limit() - cap, "{plan}");
     assert_eq!(plan["complete"], true, "{plan}");
+    // The ordinary path: both turns used exactly their share and answered; no red warning.
+    assert_eq!(t.reply["payload"]["limitReached"], false, "{}", t.reply);
+    assert_eq!(plan["limitReached"], false, "{plan}");
+    assert_eq!(plan["warnings"], json!([]), "{plan}");
 }
 
 #[tokio::test]
