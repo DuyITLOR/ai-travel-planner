@@ -36,8 +36,8 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 - Cost: 5,078 × US$1.50 + 239 × US$9, divided by 10⁶ = US$0.0098, about **US$0.01 per plan**, at the
   rates third-party trackers list for `gemini-3.5-flash` (Google's own page no longer lists it). Our key
   is on the free tier, so we pay nothing; Google allows it 20 requests a day.
-- The web agent makes more model calls per plan (two turns, up to 12 tool calls each), so a web plan
-  costs more than a CLI plan. We did not measure it.
+- The web agent makes more model calls per plan (suggest and schedule turns that share 12 tool calls
+  and 90 s in all), so a web plan costs more than a CLI plan. We did not measure it.
 
 ## Entries
 
