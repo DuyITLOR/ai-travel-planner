@@ -1,5 +1,6 @@
 //! The agent loop of docs/contract/agent.md section 4.4: the model calls tools until it gives a
-//! final JSON answer, within 12 tool calls and 90 seconds per request; `/agent/schedule`
+//! final JSON answer, within 12 tool calls and 90 seconds per plan, shared by the
+//! `/agent/suggest` turn and the `/agent/schedule` turn after it; `/agent/schedule`
 //! repairs at most 2 rounds while the rules of section 4.5 still find violations. Whatever the
 //! model says, the server builds the reply: names, prices and amounts come from the data, and
 //! the rules run a last time on the schedule returned.

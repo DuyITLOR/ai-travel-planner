@@ -188,6 +188,11 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   Google không tính tiền được: vượt quota free thì request bị từ chối (429), không phát sinh chi phí. Đây là cap
   cứng duy nhất; budget của Google Cloud chỉ gửi cảnh báo, không chặn. Nếu sau này phải bật billing: đặt budget
   US$5/tháng có cảnh báo ở 50/90/100% và hạ quota requests/ngày của Generative Language API trong Cloud Console.
+- Giới hạn của Agent (`apps/api/src/agent/run.rs`, mục 4.4 của [`docs/contract/agent.md`](docs/contract/agent.md)):
+  một kế hoạch trên web dùng tối đa **12 lần gọi tool** và **90 giây**, tính chung cho lượt đề xuất điểm
+  (`/agent/suggest`) và lượt xếp lịch (`/agent/schedule`) sau nó; lượt xếp lịch chỉ còn phần lượt đề xuất chưa dùng.
+  Lần gọi tool server tự chạy cũng tính. Tự sửa lịch tối đa 2 vòng. Chạm giới hạn thì web hiện cảnh báo đỏ
+  (`limitReached`) trên danh sách điểm hoặc trên lịch.
 - Token đo được (CLI eval, 13/12/2026): khoảng **5.000 token vào + 250 ra cho một lịch trình**, tức khoảng
   **US$0.01** theo giá `gemini-3.5-flash`. Chi tiết và nguồn giá: mục "Data, tokens and price" của
   [`PA3.md`](PA3.md), số liệu trong [`runs/tokens/`](runs/tokens/).
