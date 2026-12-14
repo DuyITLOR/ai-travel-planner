@@ -321,6 +321,46 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     }
   });
 
+  it('a candidates payload says what the turn used of the plan, read as false, 0, 0 when older', () => {
+    const candidates = find((e) => e.kind === 'candidates').payload as Record<string, unknown>;
+    const offer = (payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({
+        role: 'assistant',
+        kind: 'candidates',
+        text: 'x',
+        payload,
+        createdAt: at,
+      });
+    const example = offer(candidates);
+    expect(example.success, JSON.stringify(example.error?.issues)).toBe(true);
+    if (example.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(example.data.payload.limitReached).toBe(false);
+    expect(example.data.payload.toolCalls).toBe(4);
+    expect(example.data.payload.seconds).toBe(11.274);
+
+    const hit = offer({ ...candidates, limitReached: true, toolCalls: 12, seconds: 90 });
+    if (hit.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(hit.data.payload.limitReached).toBe(true);
+
+    const { limitReached: _l, toolCalls: _t, seconds: _s, ...older } = candidates;
+    const read = offer(older);
+    if (read.data?.kind !== 'candidates') throw new Error('a candidates message');
+    expect(read.data.payload.limitReached).toBe(false);
+    expect(read.data.payload.toolCalls).toBe(0);
+    expect(read.data.payload.seconds).toBe(0);
+
+    for (const bad of [
+      { limitReached: 'yes' },
+      { toolCalls: 13 },
+      { toolCalls: 1.5 },
+      { toolCalls: -1 },
+      { seconds: -1 },
+      { seconds: '12' },
+    ]) {
+      expect(offer({ ...candidates, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('leaves out a message of a kind it does not know, but not a known kind with a bad payload', () => {
     const base = conversationExample() as { messages: unknown[] };
     const withNew = {

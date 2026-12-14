@@ -107,6 +107,17 @@ describe('restore (stored messages back into the chat)', () => {
     expect(restored.asking).toBeNull();
   });
 
+  it('the offer keeps limitReached, false on an offer stored before it existed', () => {
+    const hit = msg({
+      role: 'assistant',
+      kind: 'candidates',
+      text: 'Hết giới hạn.',
+      payload: { request, candidates: [candidate], warnings: [], limitReached: true },
+    });
+    expect(restore([userText('Mai đi'), hit], ids()).offer!.limitReached).toBe(true);
+    expect(restore([userText('Mai đi'), offers('Cũ.')], ids()).offer!.limitReached).toBe(false);
+  });
+
   it('gives every line and card its own id', () => {
     const restored = restore([userText('a'), offers('b'), userText('c'), offers('d')], ids());
     const all = [...restored.lines.map((l) => l.id), restored.offer!.id];

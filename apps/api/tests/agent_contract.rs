@@ -3084,7 +3084,18 @@ async fn s4_1_a_later_turn_goes_into_the_same_conversation() {
     let payload = messages[3]["payload"].as_object().unwrap();
     let mut keys: Vec<&str> = payload.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["candidates", "request", "warnings"]);
+    // Section 4.7, changed on 14 Dec 2026: the plan's limit use is stored with the offer.
+    assert_eq!(
+        keys,
+        [
+            "candidates",
+            "limitReached",
+            "request",
+            "seconds",
+            "toolCalls",
+            "warnings"
+        ]
+    );
     assert_eq!(read.json["title"], "Mai đi chơi");
 }
 
@@ -4988,4 +4999,186 @@ async fn s4_9_the_check_would_see_an_identifier_the_user_typed() {
         .collect();
     assert!(found.contains(&LINH_EMAIL.to_string()), "{found:?}");
     assert!(found.contains(&LINH_NAME.to_lowercase()), "{found:?}");
+}
+
+// ---------- 4.4 the limits of one plan: suggest and schedule share 12 calls and 90 s ----------
+
+/// LINH's conversation whose latest offer (section 4.1) used `tool_calls` and `seconds`.
+const SPENT: Uuid = Uuid::from_u128(0x3c2d_1e0f_9a8b_4c7d_8e6f_5a4b_3c2d_1e13);
+
+fn app_after_offer(model: &Arc<Scripted>, tool_calls: u64, seconds: f64) -> Router {
+    let mut spent = offer(&FIXTURE_IDS);
+    if let Some(payload) = spent.payload.as_mut() {
+        payload["limitReached"] = json!(false);
+        payload["toolCalls"] = json!(tool_calls);
+        payload["seconds"] = json!(seconds);
+    }
+    let history = seeded_store(Mode::Working)
+        .with_conversation(LINH, SPENT, "Đã dùng một phần giới hạn")
+        .with_message(LINH, SPENT, spent);
+    build_app(
+        &config(),
+        base_state()
+            .with_model(model.clone())
+            .with_conversations(Arc::new(history)),
+    )
+}
+
+#[tokio::test]
+async fn s4_1_a_turn_within_the_limits_says_what_it_used() {
+    let model = Scripted::new(vec![
+        calls("get_menu", json!({ "placeId": "p001" })),
+        candidates(&["p001"]),
+    ]);
+    let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["limitReached"], false, "{payload}");
+    assert_eq!(payload["toolCalls"], 1, "{payload}");
+    let seconds = payload["seconds"].as_f64().expect("seconds");
+    assert!((0.0..90.0).contains(&seconds), "{payload}");
+}
+
+#[tokio::test]
+async fn s4_1_twelve_tool_calls_set_limit_reached_on_the_candidates() {
+    let mut steps: Vec<Step> = (0..12)
+        .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
+        .collect();
+    steps.push(candidates(&["p001"]));
+    let model = Scripted::new(steps);
+    let t = turn(&app_with(&model), ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    assert_eq!(model.choice(12), ToolChoice::None);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["limitReached"], true, "{payload}");
+    assert_eq!(payload["toolCalls"], 12, "{payload}");
+    let warnings = payload["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| w.as_str().unwrap().contains("12")),
+        "{payload}"
+    );
+}
+
+#[tokio::test]
+async fn s4_1_at_the_deadline_the_places_already_searched_come_back_with_limit_reached() {
+    // The plan searches cafés on the server, then the model hangs past the deadline.
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        Step::Hang,
+    ]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_planner(true)
+        .with_agent_deadline(Duration::from_millis(300));
+    let t = turn(
+        &build_app(&config(), state),
+        ask("Mai đi 4 người, thích cà phê"),
+    )
+    .await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["limitReached"], true, "{payload}");
+    assert_eq!(payload["toolCalls"], 1, "the plan's one search: {payload}");
+    let list = payload["candidates"].as_array().unwrap();
+    assert!(!list.is_empty());
+    assert!(list.iter().all(|c| c["addedByServer"] == true), "{payload}");
+    // The searched café first, as the top-up of section 4.1 orders them.
+    assert_eq!(list[0]["placeId"], "p126", "{payload}");
+    let deadline = sentence_of_4_1("Agent đã hết 90 giây");
+    assert!(
+        payload["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str() == Some(deadline.as_str())),
+        "{payload}"
+    );
+
+    // Without a known request there is nothing to top up: still agent-failed.
+    let model = Scripted::new(vec![Step::Hang]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_deadline(Duration::from_millis(200));
+    let t = turn(&build_app(&config(), state), ask("Mai đi")).await;
+    assert_error_message(&t.reply, ProblemType::AgentFailed);
+}
+
+#[tokio::test]
+async fn s4_2_schedule_has_only_the_tool_calls_the_suggest_turn_left() {
+    // The offer used 10 of the 12: the server's seeded calls take the last 2, so the model
+    // answers at once on a last turn without tools, and the limit is reached.
+    let model = Scripted::new(vec![says(example_answer())]);
+    let plan = scheduled(
+        &app_after_offer(&model, 10, 1.0),
+        body_into(SPENT, &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert_eq!(model.calls(), 1);
+    assert_eq!(model.choice(0), ToolChoice::None);
+    let names: Vec<String> = seeded_calls(&model).into_iter().map(|c| c.0).collect();
+    assert_eq!(names, ["get_menu", "get_travel_time"]);
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
+    assert!(
+        plan["warnings"][0].as_str().unwrap().contains("12"),
+        "{plan}"
+    );
+}
+
+#[tokio::test]
+async fn s4_2_schedule_has_only_the_seconds_the_suggest_turn_left() {
+    // The offer used 89.8 of the 90 s: the schedule turn has 0.2 s, not another 90.
+    let model = Scripted::new(vec![calls("validate_plan", example_answer()), Step::Hang]);
+    let started = std::time::Instant::now();
+    let plan = scheduled(
+        &app_after_offer(&model, 0, 89.8),
+        body_into(SPENT, &["p001", "p091", "p126"]),
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
+    assert!(
+        plan["warnings"][0].as_str().unwrap().contains("90"),
+        "{plan}"
+    );
+}
+
+#[tokio::test]
+async fn s4_4_one_plan_uses_at_most_12_tool_calls_across_suggest_and_schedule() {
+    // Suggest: 5 calls of the model. Schedule: 3 seeded calls and 4 of the model make 12, then
+    // a last turn without tools.
+    let mut steps: Vec<Step> = (0..5)
+        .map(|_| calls("get_menu", json!({ "placeId": "p001" })))
+        .collect();
+    steps.push(candidates(&["p001", "p091", "p126"]));
+    steps.extend((0..4).map(|_| {
+        calls(
+            "get_travel_time",
+            json!({ "fromPlaceId": "p001", "toPlaceId": "p091" }),
+        )
+    }));
+    steps.push(says(example_answer()));
+    let model = Scripted::new(steps);
+    let app = app_with(&model);
+    let t = turn(&app, ask("Mai đi 4 người")).await;
+    assert_eq!(t.reply["payload"]["toolCalls"], 5, "{}", t.reply);
+    assert_eq!(t.reply["payload"]["limitReached"], false, "{}", t.reply);
+    let id = t.accepted["conversationId"].as_str().unwrap().to_string();
+    let plan = scheduled(
+        &app,
+        with_conversation(plan_body("2026-12-05", &["p001", "p091", "p126"]), &id),
+    )
+    .await;
+    assert_eq!(model.calls(), 6 + 5);
+    assert_eq!(model.choice(9), ToolChoice::Auto);
+    assert_eq!(model.choice(10), ToolChoice::None);
+    let schedule_results = model
+        .request(10)
+        .iter()
+        .filter(|m| matches!(m, Message::Tool { .. }))
+        .count();
+    assert_eq!(schedule_results, 7, "12 in all with the suggest turn's 5");
+    assert_eq!(plan["complete"], true);
+    assert_eq!(plan["limitReached"], true);
 }
