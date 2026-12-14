@@ -378,7 +378,10 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
         "reason": "Bảo tàng trong nhà, mở 7:30–17:30, hợp sở thích bảo tàng của nhóm."
       }
     ],
-    "warnings": []
+    "warnings": [],
+    "limitReached": false,
+    "toolCalls": 4,
+    "seconds": 11.274
   },
   "contextTokens": 9840,
   "createdAt": "2026-12-05T02:13:52.870Z"
@@ -417,6 +420,19 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   `Chỉ có <n> điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày <day> và có món, chưa đủ 8.`
   (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`), sau câu về id bị bỏ nếu có. Danh sách
   ngắn không bao giờ im lặng.
+- `limitReached`, `toolCalls`, `seconds` của `payload` dạng `candidates`: phần giới hạn lượt này đã dùng
+  (mục 4.4). `limitReached` là `true` khi lượt chạm 12 lần gọi tool hoặc 90 giây; khi đó `warnings` ghi
+  giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
+  nguyên 0–12) là số lần gọi tool của lượt, kể cả các lượt tìm server tự chạy; `seconds` (số ≥ 0, làm tròn
+  lên tới mili giây) là thời gian Agent của lượt, từ lúc Agent bắt đầu tới khi có câu trả lời. Lượt 4.2 sau
+  tin này trong cùng cuộc chỉ còn phần còn lại (mục 4.4). Tin lưu trước 14 Dec 2026 không có ba trường:
+  đọc là `false`, `0`, `0`.
+- **Hết 90 giây trước khi model chọn xong.** Nếu lượt đã biết `request` (bước lập kế hoạch của 4.4 đã ra
+  `request` hợp lệ), server không trả lỗi mà trả tin `candidates` do code chọn, không gọi model nữa:
+  `candidates` lấy đúng như cách thêm cho đủ 8 ở trên (trước các điểm các lượt `search_places` của lượt
+  đã trả về), mọi điểm là điểm server thêm; `limitReached` là `true` và `warnings` có câu
+  `Agent đã hết 90 giây trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.`
+  Chưa biết `request`, hoặc dữ liệu không có điểm nào đủ điều kiện: tin `error` với `agent-failed`.
 - `request` theo luật của TripRequest (mục 3). Model rút ra giá trị sai luật thì server coi như còn
   thiếu và trả `question`.
 - `questions` của dạng `question`: 0–4 Question (mục 3), **luôn có mặt**. Có câu hỏi khi bước lập kế
@@ -503,7 +519,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | Câu trả lời                          | Thử lại?                     | Client làm gì                                                        |
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
 | tin Agent `question` (4.1)           | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
-| tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2                          |
+| tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm |
 | tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm. `ruleWarnings` khác rỗng thì hiện từng `message` như một ghi chú (không đỏ) và không ghi là đã kiểm tra mưa |
 | tin Agent `schedule` (4.2), `complete` false| người dùng quyết định | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
 | `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
@@ -556,8 +572,12 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   | `get_weather`     | `day` (`YYYY-MM-DD`), tuỳ chọn                                                                  |
   | `compute_cost`    | `stops` (bắt buộc, mảng 0–24 phần tử); mỗi stop chỉ có `placeId` (điểm đã chọn) và `items`; mỗi item chỉ có `itemId` (món của điểm đó) và `quantity` (số nguyên 1–20, vắng là 1) |
   | `validate_plan`   | `stops` (bắt buộc, mảng 0–24 phần tử); mỗi stop chỉ có `placeId`, `start`, `end` (`HH:MM`) và `items`; item như `compute_cost`. Điểm hay món không có trong lựa chọn không phải lỗi tham số mà là vi phạm `unknown-place`, `unknown-item` của mục 4.5 |
-- Mỗi lượt chạy nền của 4.1 hay 4.2: tối đa **12 lần gọi tool** và **90 giây** (mốc tổng 120 giây
-  của 4.1 bao ngoài). `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
+- Mỗi kế hoạch: tối đa **12 lần gọi tool** và **90 giây** thời gian Agent, **tính chung** cho lượt 4.1 ra
+  tin `candidates` và lượt 4.2 xếp lịch từ tin đó trong cùng cuộc (mốc tổng 120 giây của mỗi lượt bao
+  ngoài). Lượt 4.1 có trọn 12 lần và 90 giây; tin `candidates` ghi phần nó đã dùng (`toolCalls`,
+  `seconds`, mục 4.1), và lượt 4.2 chỉ chạy với phần còn lại của tin `candidates` mới nhất trong cuộc:
+  12 trừ `toolCalls` lần gọi tool, 90 trừ `seconds` giây. Phần còn lại đã hết thì lượt 4.2 đã chạm giới
+  hạn ngay khi bắt đầu. `/agent/schedule` tự sửa tối đa **2 vòng** khi `validate_plan` còn vi phạm.
 - **Mọi** lần gọi tool trong lượt đều tính vào 12, dù model gọi hay server tự chạy (các lượt tìm của
   bước lập kế hoạch bên dưới). Số lần gọi tool lượt ghi lại (`tool_calls` trong dòng log của lượt, số
   lượt còn lại báo cho model) gồm cả các lần server tự chạy. Đủ 12 lần thì model trả lời ở một lượt
@@ -567,9 +587,12 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   gọi model đầu tiên, server tự chạy ba lần gọi tool thật, theo thứ tự `get_menu` với `placeIds` (mọi điểm
   đã chọn), `get_travel_time` với `placeIds`, `get_weather` (ngày đi), và đưa kết quả vào hội thoại thành
   lượt tool, như các lượt tìm của bước lập kế hoạch bên dưới. Ba lần đó **tính** vào 12 lần gọi tool của
-  lượt, nên model còn 9 lần cho `compute_cost`, `validate_plan`, gọi thêm và các vòng sửa.
-- Chạm giới hạn mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
-  là `true` và `warnings` ghi giới hạn đã chạm. Chưa có bản nào: tin `error` với `agent-failed`.
+  kế hoạch, nên khi lượt 4.1 chưa gọi tool nào, model còn 9 lần cho `compute_cost`, `validate_plan`, gọi
+  thêm và các vòng sửa. Phần còn lại ít hơn 3 lần thì server chỉ chạy các lần đầu theo thứ tự trên cho tới
+  khi hết; không còn lần nào thì model trả lời ngay ở lượt cuối không có tool.
+- Chạm giới hạn ở 4.2 mà đã có bản lịch: tin `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached`
+  là `true` và `warnings` ghi giới hạn đã chạm. Chưa có bản nào (kể cả khi lượt 4.1 đã dùng hết 90 giây):
+  tin `error` với `agent-failed`. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached` `true` (mục 4.1).
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
 - Trả lời sai định dạng được nhắc lại 1 lần, kể cả ở lượt cuối sau khi hết lượt gọi tool; sai lần nữa
   thì tin `error` với `agent-failed` (mục 2).
@@ -668,7 +691,7 @@ Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật
 | `user`      | `answers`    | mảng `{ "question", "answer" }` như `answers` của 4.1          |
 | `user`      | `selection`  | `{ "placeIds", "pinnedIds", "droppedIds" }` của request 4.2 (hai mảng sau là `[]` khi request không gửi) |
 | `assistant` | `question`   | `{ "questions": [...] }`: các Question (mục 3) của câu trả lời |
-| `assistant` | `candidates` | `{ "request", "candidates", "warnings" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
+| `assistant` | `candidates` | `{ "request", "candidates", "warnings", "limitReached", "toolCalls", "seconds" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3)                                      |
 | `assistant` | `error`      | `{ "type", "status" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp. `text` là một câu tiếng Việt cho người dùng |
 
@@ -803,3 +826,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Thêm 4.9: những gì rời server tới model (không tên, email hay id người dùng) và nhật ký prompt tuỳ chọn `AGENT_PROMPT_LOG` (mặc định tắt). Response không đổi. |
 | 14 Dec 2026 | Dữ liệu chỉ tới model qua 7 tool: tin mở đầu của 4.2 chỉ còn `request`, mã, tên và ghim (trước đây có giờ mở, món, giá, phút đi đường và giờ mưa). Server chạy `get_menu`, `get_travel_time` và `get_weather` như lần gọi tool thật, tính vào 12, nên model của 4.2 còn 9 lần gọi tool. Thêm `placeIds` cho `get_menu` và `get_travel_time` (một lần gọi cho mọi điểm). Response không đổi. |
 | 14 Dec 2026 | Mọi tham số của 7 tool được kiểm (bảng tham số ở 4.4): tham số lạ, sai kiểu hay ngoài khoảng trả `{"error": ...}` cho model thay vì bị bỏ qua hay kẹp lại (trước đây `interest` lạ, `maxPriceLevel` ngoài 1–4, `limit` ngoài 1–30, `district`/`limit`/`category` sai kiểu bị bỏ qua, `compute_cost` cắt sau 24 stop). Response của api không đổi. |
+| 14 Dec 2026 | Giới hạn tính cho cả kế hoạch: 12 lần gọi tool và 90 giây chung cho lượt 4.1 ra `candidates` và lượt 4.2 sau nó (trước đây mỗi lượt có riêng 12 lần và 90 giây, nên một kế hoạch dùng được 24 lần và 180 giây). Thêm `limitReached`, `toolCalls`, `seconds` trong `payload` của tin `candidates` (tin cũ đọc là `false`, `0`, `0`); 4.2 chạy với phần còn lại. Hết 90 giây ở 4.1 khi đã biết `request` thì trả `candidates` do code chọn với `limitReached` thay vì `agent-failed`. Web hiện cảnh báo đỏ trên danh sách điểm khi `limitReached`. |
