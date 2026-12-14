@@ -171,15 +171,21 @@ fn not_configured() -> Problem {
 }
 
 /// 6b. A `conversationId` must be one of the caller's conversations, checked before the model
-/// runs so a turn the caller may not save never costs a model call.
-async fn check_conversation(state: &AppState, user: Uuid, id: Option<Uuid>) -> Result<(), Problem> {
+/// runs so a turn the caller may not save never costs a model call. Returns its messages (none
+/// for a new conversation), from which the turn's share of its plan is worked out (section 4.4).
+async fn earlier_messages(
+    state: &AppState,
+    user: Uuid,
+    id: Option<Uuid>,
+) -> Result<Vec<StoredMessage>, Problem> {
     match id {
         Some(id) => state
             .conversations
-            .check(user, id)
+            .get(user, id)
             .await
+            .map(|c| c.messages)
             .map_err(conversation_problem),
-        None => Ok(()),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -220,20 +226,73 @@ fn latest_candidates(messages: &[StoredMessage]) -> Option<&Value> {
         .and_then(|m| m.payload.as_ref())
 }
 
-/// Section 4.4: what the latest offer's turn left of the plan's 12 tool calls and `time`. An
-/// offer stored before `toolCalls` and `seconds` existed used nothing (section 4.1).
-fn offer_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
-    let offer = latest_candidates(messages);
-    let tool_calls = offer
+/// Section 4.4: the `toolCalls` and `seconds` a `question`, `candidates` or `schedule` message
+/// stored; a message stored before they existed used nothing.
+fn usage_of(m: &StoredMessage) -> (u64, f64) {
+    let payload = m.payload.as_ref();
+    let tool_calls = payload
         .and_then(|p| p.get("toolCalls"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let seconds = offer
+    let seconds = payload
         .and_then(|p| p.get("seconds"))
         .and_then(Value::as_f64)
         .filter(|s| s.is_finite() && *s >= 0.0)
         .unwrap_or(0.0);
+    (tool_calls, seconds)
+}
+
+/// What `messages` of the given kinds used in all, and what that leaves of a plan of `time`.
+fn left_after(messages: &[StoredMessage], kinds: &[MessageKind], time: Duration) -> run::Budget {
+    let (tool_calls, seconds) = messages
+        .iter()
+        .filter(|m| m.role == Role::Assistant && kinds.contains(&m.kind))
+        .map(usage_of)
+        .fold((0u64, 0.0f64), |(c, s), (mc, ms)| {
+            (c.saturating_add(mc), s + ms)
+        });
     run::Budget::left_after(time, tool_calls, seconds)
+}
+
+/// The index after the last `schedule` message of `messages`, 0 without one.
+fn after_last_schedule(messages: &[StoredMessage]) -> usize {
+    messages
+        .iter()
+        .rposition(|m| m.kind == MessageKind::Schedule)
+        .map_or(0, |i| i + 1)
+}
+
+/// Section 4.4: what a `/agent/suggest` turn has of its plan. The plan began after the
+/// conversation's last `schedule` message (or with the conversation), and its `question` and
+/// `candidates` messages since then have used part of it.
+fn suggest_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
+    let plan = &messages[after_last_schedule(messages)..];
+    left_after(
+        plan,
+        &[MessageKind::Question, MessageKind::Candidates],
+        time,
+    )
+}
+
+/// Section 4.4: what a `/agent/schedule` turn has of the plan of the latest offer. That plan
+/// began after the last `schedule` message before the offer (or with the conversation); every
+/// `question`, `candidates` and `schedule` message since then counts, so a second schedule
+/// turn from the same offer continues the plan.
+fn schedule_budget(messages: &[StoredMessage], time: Duration) -> run::Budget {
+    let offer = messages
+        .iter()
+        .rposition(|m| m.kind == MessageKind::Candidates)
+        .unwrap_or(0);
+    let plan = &messages[after_last_schedule(&messages[..offer])..];
+    left_after(
+        plan,
+        &[
+            MessageKind::Question,
+            MessageKind::Candidates,
+            MessageKind::Schedule,
+        ],
+        time,
+    )
 }
 
 /// The trip the latest offer was made for (section 4.7 `payload.tripId`); `None` without one.
@@ -282,8 +341,12 @@ fn payload<T: Serialize>(value: &T) -> Option<Value> {
 
 /// Section 4.7 `payload` of a `question` message.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct QuestionPayload<'a> {
     questions: &'a [QuestionView],
+    /// Section 4.1: what the turn used of the plan's limits; the next turns have the rest.
+    tool_calls: usize,
+    seconds: f64,
 }
 
 /// Section 4.7 `payload` of a `candidates` message.
@@ -330,7 +393,11 @@ fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option
         SuggestReply::Question { text, questions } => NewMessage::assistant(
             MessageKind::Question,
             text,
-            payload(&QuestionPayload { questions })?,
+            payload(&QuestionPayload {
+                questions,
+                tool_calls: outcome.tool_calls,
+                seconds: outcome.seconds,
+            })?,
         ),
         SuggestReply::Candidates {
             text,
@@ -414,8 +481,9 @@ async fn handle_suggest(
         answers,
         trip_id,
     } = parse_suggest_body(&obj).map_err(validation)?;
-    // 6b. The conversation is the caller's
-    check_conversation(&state, user, conversation_id).await?;
+    // 6b. The conversation is the caller's; its messages tell what the plan has left (4.4).
+    let earlier = earlier_messages(&state, user, conversation_id).await?;
+    let budget = suggest_budget(&earlier, state.agent_deadline);
     // 6d. The trip is one of the caller's: its size, total and caps replace the model's.
     let trip = member_trip(&state, user, trip_id).await?;
     // 7. Model configured
@@ -450,8 +518,11 @@ async fn handle_suggest(
         model,
         user,
         appended.conversation_id,
-        lines,
-        trip,
+        SuggestJob {
+            lines,
+            trip,
+            budget,
+        },
     ));
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
@@ -470,6 +541,14 @@ async fn briefing(state: &AppState, user: Uuid) -> Briefing {
     Briefing { interests, weather }
 }
 
+/// What the background suggest turn works on, all read before the `202`.
+struct SuggestJob {
+    lines: Vec<ChatLine>,
+    trip: Option<Trip>,
+    /// What the plan's earlier turns left of its limits (section 4.4).
+    budget: run::Budget,
+}
+
 /// Section 4.1: runs the agent within `agent_turn_timeout` and appends exactly one assistant
 /// message, the reply or an `error`. Nobody waits on this task, so a failed write is only logged.
 async fn run_turn(
@@ -477,8 +556,11 @@ async fn run_turn(
     model: Arc<dyn ChatModel>,
     user: Uuid,
     conversation: Uuid,
-    lines: Vec<ChatLine>,
-    trip: Option<Trip>,
+    SuggestJob {
+        lines,
+        trip,
+        budget,
+    }: SuggestJob,
 ) {
     let briefing = briefing(&state, user).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
@@ -498,7 +580,7 @@ async fn run_turn(
         sources,
         &lines,
         today_in_vietnam(),
-        state.agent_deadline,
+        budget,
         state.agent_planner,
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
@@ -573,8 +655,8 @@ async fn handle_schedule(
         .collect();
     // The offer's trip binds the turn: a body cannot move it to another group.
     let offer_trip = offer_trip(&conversation.messages);
-    // Section 4.4: the plan's limits are shared with the turn that made the offer.
-    let budget = offer_budget(&conversation.messages, state.agent_deadline);
+    // Section 4.4: the plan's limits are shared with its earlier turns.
+    let budget = schedule_budget(&conversation.messages, state.agent_deadline);
     if let (Some(offer), Some(sent)) = (offer_trip, trip_id)
         && offer != sent
     {
@@ -651,7 +733,7 @@ struct ScheduleJob {
     ids: Vec<String>,
     pinned: Vec<String>,
     data: PlaceData,
-    /// What the offer's turn left of the plan's limits (section 4.4).
+    /// What the plan's earlier turns left of its limits (section 4.4).
     budget: run::Budget,
 }
 

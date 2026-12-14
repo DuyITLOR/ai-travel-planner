@@ -41,8 +41,8 @@ pub const MAX_TOOL_CALLS: usize = 12;
 pub const DEADLINE: Duration = Duration::from_secs(90);
 /// Section 4.4: repair rounds of `/agent/schedule`.
 pub const REPAIR_ROUNDS: usize = 2;
-/// What a turn may still use of its plan's limits (section 4.4): all of them for
-/// `/agent/suggest`, what the offer left for `/agent/schedule`.
+/// What a turn may still use of its plan's limits (section 4.4): 12 tool calls and 90 s minus
+/// what the plan's earlier turns stored on their messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     pub tool_calls: usize,
@@ -58,7 +58,8 @@ impl Budget {
         }
     }
 
-    /// What is left of a plan with `time` in all after a turn used `tool_calls` and `seconds`.
+    /// What is left of a plan with `time` in all after its turns used `tool_calls` and
+    /// `seconds` together.
     pub fn left_after(time: Duration, tool_calls: u64, seconds: f64) -> Self {
         let used = usize::try_from(tool_calls).unwrap_or(usize::MAX);
         let spent = Duration::try_from_secs_f64(seconds).unwrap_or(if seconds > 0.0 {
@@ -546,7 +547,10 @@ async fn plan_step(
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    deadline: Instant,
+    Limits {
+        tool_calls: max_calls,
+        deadline,
+    }: Limits,
     stats: &mut Stats,
 ) -> Result<PlanStep, AgentError> {
     let SuggestSources { store, trip, .. } = sources;
@@ -621,9 +625,10 @@ async fn plan_step(
                 tighten_to_trip(&mut request, trip);
             }
             let mut progress = Progress::new(&request);
-            let ran = tokio::time::timeout_at(deadline, progress.run_plan(store, &searches))
-                .await
-                .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
+            let ran =
+                tokio::time::timeout_at(deadline, progress.run_plan(store, &searches, max_calls))
+                    .await
+                    .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
             // Section 4.4: every tool call of the turn counts toward the 12, the server's
             // searches too, so the model's loop gets what is left of them.
             stats.plan_searches = progress
@@ -654,19 +659,24 @@ pub struct SuggestOutcome {
     pub seconds: f64,
 }
 
-/// `POST /agent/suggest` after its checks (section 4.1).
+/// `POST /agent/suggest` after its checks (section 4.1). `budget` is what the plan's earlier
+/// turns left of its limits (section 4.4).
 pub async fn suggest(
     model: &dyn ChatModel,
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    limit: Duration,
+    budget: Budget,
     planner: bool,
 ) -> Result<SuggestOutcome, AgentError> {
     let started = Instant::now();
     let mut stats = Stats::default();
-    let deadline = started + limit;
-    let result = suggest_inner(model, sources, lines, today, deadline, planner, &mut stats).await;
+    let limits = Limits {
+        tool_calls: budget.tool_calls.min(MAX_TOOL_CALLS),
+        deadline: started + budget.time,
+    };
+    let max_calls = limits.tool_calls;
+    let result = suggest_inner(model, sources, lines, today, limits, planner, &mut stats).await;
     let outcome = match &result {
         Ok(SuggestReply::Question { .. }) => "question",
         Ok(SuggestReply::Candidates { .. }) => "candidates",
@@ -679,7 +689,7 @@ pub async fn suggest(
     result.map(|reply| SuggestOutcome {
         reply,
         context: stats.max_context,
-        tool_calls: stats.tool_calls.min(MAX_TOOL_CALLS),
+        tool_calls: stats.tool_calls.min(max_calls),
         seconds,
     })
 }
@@ -698,10 +708,14 @@ async fn suggest_inner(
     sources: SuggestSources<'_>,
     lines: &[ChatLine],
     today: NaiveDate,
-    deadline: Instant,
+    limits: Limits,
     planner: bool,
     stats: &mut Stats,
 ) -> Result<SuggestReply, AgentError> {
+    let Limits {
+        tool_calls: max_calls,
+        deadline,
+    } = limits;
     let SuggestSources {
         store,
         briefing,
@@ -722,7 +736,7 @@ async fn suggest_inner(
     // The plan's checked request: what the deadline's top-up offers places for (section 4.1).
     let mut known_request = None;
     if planner {
-        match plan_step(model, sources, lines, today, deadline, stats).await? {
+        match plan_step(model, sources, lines, today, limits, stats).await? {
             PlanStep::Reply(reply) => return Ok(reply),
             PlanStep::Seed(seed, p, request) => {
                 messages.extend(seed);
@@ -748,11 +762,11 @@ async fn suggest_inner(
             }
             note_at = Some(messages.len());
             messages.push(Message::User(p.note(
-                MAX_TOOL_CALLS.saturating_sub(stats.tool_calls),
+                max_calls.saturating_sub(stats.tool_calls),
                 deadline.saturating_duration_since(Instant::now()).as_secs(),
             )));
         }
-        let last_turn = stats.tool_calls >= MAX_TOOL_CALLS;
+        let last_turn = stats.tool_calls >= max_calls;
         if last_turn && !limit_said {
             limit_said = true;
             limit_reached = true;
@@ -783,7 +797,7 @@ async fn suggest_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                if stats.tool_calls >= MAX_TOOL_CALLS {
+                if stats.tool_calls >= max_calls {
                     messages.push(over_limit(call));
                     continue;
                 }
@@ -1123,8 +1137,8 @@ fn schedule_text(checked: &Checked) -> String {
 }
 
 /// `POST /agent/schedule` after its checks (section 4.2). `ids` are the request's `placeIds`
-/// in order, `data` their places, menus and travel times, `budget` what the offer's turn left
-/// of the plan's limits (section 4.4).
+/// in order, `data` their places, menus and travel times, `budget` what the plan's earlier
+/// turns left of its limits (section 4.4).
 pub async fn schedule(
     model: &dyn ChatModel,
     request: &TripRequest,
@@ -1160,10 +1174,16 @@ pub async fn schedule(
         stats.violations = r.violations.iter().map(|v| v.rule).collect();
     }
     log_run("schedule", &stats, started, outcome);
-    result
+    let seconds = seconds_used(started.elapsed());
+    result.map(|reply| ScheduleReply {
+        tool_calls: stats.tool_calls,
+        seconds,
+        ..reply
+    })
 }
 
-/// What a schedule turn may use: the tool calls and the moment the plan's limits leave it.
+/// What a turn may use: the tool calls and the moment the plan's limits leave it.
+#[derive(Debug, Clone, Copy)]
 struct Limits {
     tool_calls: usize,
     deadline: Instant,
@@ -1338,6 +1358,9 @@ async fn schedule_inner(
         text: schedule_text(&best),
         complete: best.violations.is_empty(),
         limit_reached,
+        // Set by `schedule` once the turn is over.
+        tool_calls: 0,
+        seconds: 0.0,
         stops: best.stops,
         cost: best.cost,
         violations: best.violations,
@@ -1437,7 +1460,10 @@ mod tests {
             sources,
             &lines,
             today,
-            Instant::now() + DEADLINE,
+            Limits {
+                tool_calls: MAX_TOOL_CALLS,
+                deadline: Instant::now() + DEADLINE,
+            },
             true,
             &mut stats,
         )

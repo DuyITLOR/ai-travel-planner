@@ -753,22 +753,31 @@ impl Progress {
     }
 
     /// Runs the planned searches one after the other (each is a few ms of Postgres), widening
-    /// a search that finds too few places once. Returns the arguments used and the results,
-    /// in plan order.
+    /// a search that finds too few places once, and never more than `max_calls` searches in
+    /// all (each counts toward the plan's tool calls, section 4.4). Returns the arguments used
+    /// and the results, in plan order.
     pub async fn run_plan(
         &mut self,
         store: &dyn PlaceStore,
         searches: &[Value],
+        max_calls: usize,
     ) -> Result<Vec<(Value, Value)>, StoreError> {
         let mut out = Vec::new();
+        let mut calls = 0;
         for planned in searches {
+            if calls >= max_calls {
+                break;
+            }
+            calls += 1;
             let (mut result, mut dropped) = self.search(store, planned).await?;
             let mut args = planned.clone();
             let first_found = places_of(&result);
             let mut status = StepStatus::Done;
             if first_found < PLAN_MIN_RESULTS
+                && calls < max_calls
                 && let Some(wide) = widened(planned)
             {
+                calls += 1;
                 self.remember("search_places", planned, &result, first_found + dropped);
                 (result, dropped) = self.search(store, &wide).await?;
                 args = wide;

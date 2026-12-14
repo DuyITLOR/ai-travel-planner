@@ -168,6 +168,8 @@ export const RuleWarning = z
   .passthrough();
 export type RuleWarning = z.infer<typeof RuleWarning>;
 
+/** Section 4.4: tool calls of one plan. Same as `MAX_TOOL_CALLS` in apps/api/src/agent/run.rs. */
+export const AGENT_TOOL_CALLS_MAX = 12;
 export const ScheduleReply = z
   .object({
     text: z.string(),
@@ -185,6 +187,10 @@ export const ScheduleReply = z
     complete: z.boolean(),
     /** Section 3 ScheduleReply: a limit was hit, so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
     limitReached: z.boolean().default(false),
+    /** Section 3 ScheduleReply: tool calls of this schedule turn, the server's seeded ones included. Messages stored before 14 Dec 2026 lack it. */
+    toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+    /** Section 3 ScheduleReply: agent seconds of this schedule turn. Messages stored before 14 Dec 2026 lack it. */
+    seconds: z.number().min(0).default(0),
     warnings: z.array(z.string()),
     /** Section 3 ScheduleReply: the rules' warnings. Messages stored before 13 Dec 2026 lack it. */
     ruleWarnings: z.array(RuleWarning).default([]),
@@ -195,9 +201,6 @@ export const ScheduleReply = z
     message: 'complete is true exactly when there is no violation',
   });
 export type ScheduleReply = z.infer<typeof ScheduleReply>;
-
-/** Section 4.4: tool calls of one plan. Same as `MAX_TOOL_CALLS` in apps/api/src/agent/run.rs. */
-export const AGENT_TOOL_CALLS_MAX = 12;
 
 /** Section 4.1 `answers`. Same limit as `ANSWERS_MAX` in apps/api/src/agent/model.rs. */
 export const AGENT_ANSWERS_MAX = 4;
@@ -295,7 +298,15 @@ export const StoredMessage = z.discriminatedUnion('kind', [
   storedMessage(
     'assistant',
     'question',
-    z.object({ questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX) }).passthrough(),
+    z
+      .object({
+        questions: z.array(AgentQuestion).max(AGENT_QUESTIONS_MAX),
+        /** Section 4.1: tool calls of the turn; they count toward the plan (4.4). Messages stored before 14 Dec 2026 lack it. */
+        toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
+        /** Section 4.1: agent seconds of the turn; they count toward the plan (4.4). */
+        seconds: z.number().min(0).default(0),
+      })
+      .passthrough(),
   ),
   storedMessage(
     'assistant',

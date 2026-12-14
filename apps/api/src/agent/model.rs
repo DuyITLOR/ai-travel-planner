@@ -950,7 +950,7 @@ pub struct Violation {
     pub limit_vnd: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleReply {
     pub text: String,
@@ -961,6 +961,11 @@ pub struct ScheduleReply {
     /// The turn hit 12 tool calls, the deadline or 2 repair rounds (contract section 3
     /// ScheduleReply): the web shows a red warning even when `complete` is true.
     pub limit_reached: bool,
+    /// Section 3: tool calls of this turn, the server's seeded ones included; they count toward
+    /// the plan's 12 (section 4.4).
+    pub tool_calls: usize,
+    /// Section 3: agent seconds of this turn, rounded up to the millisecond.
+    pub seconds: f64,
     pub warnings: Vec<String>,
     /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked` on a day
     /// without a forecast). Never blocks and never counts towards `complete`.
