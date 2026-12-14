@@ -183,6 +183,8 @@ enum Step {
     Hang,
     /// Answers once the test lets it through the `Notify`.
     Gated(Arc<Notify>, Reply),
+    /// Answers after this long, like a slow model.
+    Slow(Duration, Reply),
 }
 
 /// Plays its steps in order, then `fallback` forever; records every request.
@@ -237,6 +239,10 @@ impl ChatModel for Scripted {
             Some(Step::Hang) => Box::pin(std::future::pending()),
             Some(Step::Gated(gate, r)) => Box::pin(async move {
                 gate.notified().await;
+                Ok(r)
+            }),
+            Some(Step::Slow(after, r)) => Box::pin(async move {
+                tokio::time::sleep(after).await;
                 Ok(r)
             }),
             None => match &self.fallback {
@@ -5332,7 +5338,8 @@ async fn s4_1_at_the_deadline_the_places_already_searched_come_back_with_limit_r
     assert!(list.iter().all(|c| c["addedByServer"] == true), "{payload}");
     // The searched café first, as the top-up of section 4.1 orders them.
     assert_eq!(list[0]["placeId"], "p126", "{payload}");
-    let deadline = sentence_of_4_1("Agent đã hết 50 giây");
+    // Changed on 14 Dec 2026: the suggest share is 65 s, it was 50 s (section 4.4).
+    let deadline = sentence_of_4_1("Agent đã hết 65 giây của bước đề xuất trước khi chọn xong");
     assert!(
         payload["warnings"]
             .as_array()
@@ -5349,6 +5356,95 @@ async fn s4_1_at_the_deadline_the_places_already_searched_come_back_with_limit_r
         .with_agent_deadline(Duration::from_millis(200));
     let t = turn(&build_app(&config(), state), ask("Mai đi")).await;
     assert_error_message(&t.reply, ProblemType::AgentFailed);
+}
+
+#[tokio::test]
+async fn s4_1_at_the_deadline_without_a_request_the_searched_places_are_named_not_failed() {
+    // No planner, so no request is known: the model searches cafés, then hangs.
+    let model = Scripted::new(vec![
+        calls("search_places", json!({ "category": "cafe" })),
+        Step::Hang,
+    ]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_deadline(Duration::from_millis(300));
+    let t = turn(&build_app(&config(), state), ask("Đi uống cà phê")).await;
+    assert_eq!(t.reply["kind"], "question", "{}", t.reply);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["limitReached"], true, "{payload}");
+    assert_eq!(payload["questions"], json!([]), "{payload}");
+    assert_eq!(payload["toolCalls"], 1, "{payload}");
+    // The names come from the search result the model got, at most 5, in its order.
+    let found = model
+        .request(1)
+        .iter()
+        .find_map(|m| match m {
+            Message::Tool { content, .. } => serde_json::from_str::<Value>(content).ok(),
+            _ => None,
+        })
+        .expect("the search result");
+    let names: Vec<String> = found["places"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(5)
+        .map(|p| p["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!names.is_empty(), "{found}");
+    let text = sentence_of_4_1("Agent đã hết 65 giây của bước đề xuất trước khi hiểu")
+        .replace("<tên>", &names.join(", "));
+    assert_eq!(t.reply["text"], text.as_str(), "{}", t.reply);
+}
+
+#[tokio::test]
+async fn s4_4_a_slow_planning_call_is_not_skipped() {
+    // The plan of 1.8 s gives the suggest turns 1.3 s and the planning call 3/5 of it, 780 ms:
+    // a plan that takes 550 ms still runs its search (a third, 433 ms, would skip it).
+    let model = Scripted::new(vec![
+        Step::Slow(
+            Duration::from_millis(550),
+            say(json!({
+                "kind": "plan", "request": trip("2026-12-05"),
+                "searches": [{ "category": "cafe" }]
+            })),
+        ),
+        candidates(&["p126"]),
+    ]);
+    let state = base_state()
+        .with_model(model.clone())
+        .with_agent_planner(true)
+        .with_agent_deadline(Duration::from_millis(1800));
+    let t = turn(
+        &build_app(&config(), state),
+        ask("Mai đi 4 người, thích cà phê"),
+    )
+    .await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    assert_eq!(seeded(&model, 1).len(), 1, "the plan's search ran");
+    assert_eq!(t.reply["payload"]["toolCalls"], 1, "{}", t.reply);
+}
+
+#[tokio::test]
+async fn s4_4_the_suggest_turns_of_a_plan_have_65_seconds() {
+    // A question used 55 s: 10 s of the 65 are left, so the model is asked.
+    let model = Scripted::new(vec![question("Bạn đi mấy người?")]);
+    let app = app_with_messages(
+        &model,
+        vec![said("Mai đi chơi"), used(MessageKind::Question, 0, 55.0)],
+    );
+    let t = turn(&app, with_conversation(ask("4 người"), &PLAN.to_string())).await;
+    assert_eq!(model.calls(), 1, "{}", t.reply);
+    assert_eq!(t.reply["text"], "Bạn đi mấy người?", "{}", t.reply);
+
+    // 61 s: under 5 s of the 65 are left, so the plan is spent.
+    let model = Scripted::new(vec![]);
+    let app = app_with_messages(
+        &model,
+        vec![said("Mai đi chơi"), used(MessageKind::Question, 0, 61.0)],
+    );
+    let t = turn(&app, with_conversation(ask("4 người"), &PLAN.to_string())).await;
+    assert_eq!(model.calls(), 0, "{}", t.reply);
+    assert_eq!(t.reply["payload"]["limitReached"], true, "{}", t.reply);
 }
 
 #[tokio::test]
@@ -5760,8 +5856,9 @@ async fn s4_4_a_suggest_turn_that_used_its_share_leaves_5_calls_for_the_schedule
 
 #[tokio::test]
 async fn s4_4_a_suggest_turn_ends_at_its_share_of_the_time() {
-    // The plan has 900 ms here, so the suggest share is 500 ms: the deadline offer comes then,
-    // and the schedule turn still has time to ask the model.
+    // The plan has 900 ms here, so the suggest share is 650 ms (13/18; changed on 14 Dec 2026,
+    // it was 500 ms): the deadline offer comes then, and the schedule turn still has time to
+    // ask the model.
     // The schedule's answer names places that may not be among those offered, so it may be
     // sent back for repair: the same answer again, until the repair rounds end.
     let model = Scripted::with_fallback(
@@ -5780,7 +5877,7 @@ async fn s4_4_a_suggest_turn_ends_at_its_share_of_the_time() {
     assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
     assert_eq!(t.reply["payload"]["limitReached"], true, "{}", t.reply);
     let seconds = t.reply["payload"]["seconds"].as_f64().unwrap();
-    assert!((0.45..0.7).contains(&seconds), "{}", t.reply);
+    assert!((0.6..0.85).contains(&seconds), "{}", t.reply);
     let id = t.accepted["conversationId"].as_str().unwrap().to_string();
     let offered: Vec<String> = t.reply["payload"]["candidates"]
         .as_array()
