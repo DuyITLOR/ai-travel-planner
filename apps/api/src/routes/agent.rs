@@ -376,7 +376,7 @@ struct CandidatesPayload<'a> {
     request: &'a TripRequest,
     candidates: &'a [CandidateView],
     warnings: &'a [String],
-    /// Section 4.1: the turn hit 12 tool calls or the deadline.
+    /// Section 4.1: a tool call was refused past the suggest share, or the deadline hit.
     limit_reached: bool,
     /// Section 4.1: what the turn used of the plan's limits; 4.2 starts from what is left.
     tool_calls: usize,

@@ -185,7 +185,7 @@ export const ScheduleReply = z
       .passthrough(),
     violations: z.array(AgentViolation),
     complete: z.boolean(),
-    /** Section 3 ScheduleReply: a limit was hit, so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
+    /** Section 3 ScheduleReply: a limit was hit (a refused call, the time, the repairs, or a server-built schedule), so a red warning shows even when complete. Messages stored before 13 Dec 2026 lack it. */
     limitReached: z.boolean().default(false),
     /** Section 3 ScheduleReply: tool calls of this schedule turn, the server's seeded ones included. Messages stored before 14 Dec 2026 lack it. */
     toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
@@ -318,7 +318,7 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         request: TripRequest,
         candidates: z.array(Candidate).min(1).max(12),
         warnings: z.array(z.string()),
-        /** Section 4.1: the turn hit 12 tool calls or 90 s; the web shows a red warning. Messages stored before 14 Dec 2026 lack it. */
+        /** Section 4.1: a tool call was refused or the time ran out; the web shows a red warning. Messages stored before 14 Dec 2026 lack it. */
         limitReached: z.boolean().default(false),
         /** Section 4.1: tool calls of the turn, the server's own included; 4.2 has 12 minus this. */
         toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),

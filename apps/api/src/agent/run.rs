@@ -808,7 +808,8 @@ async fn suggest_inner(
             PlanStep::Skip => {}
         }
     }
-    // Section 4.1 `limitReached`: the 12 tool calls or the deadline.
+    // Section 4.1 `limitReached`: a tool call refused past the suggest share, or the deadline.
+    // Reaching the share is not a limit by itself (section 4.4 "Chạm giới hạn lần gọi tool").
     let mut limit_reached = false;
     let mut reprompts = 0;
     // Where the progress note sits: it is moved to the end before each call, so the history
@@ -831,7 +832,6 @@ async fn suggest_inner(
         let last_turn = stats.tool_calls >= max_calls;
         if last_turn && !limit_said {
             limit_said = true;
-            limit_reached = true;
             messages.push(Message::User(format!(
                 "Đã hết {SUGGEST_TOOL_CALLS} lượt gọi tool của bước đề xuất (kế hoạch giữ \
                  {SCHEDULE_RESERVED_CALLS} lượt cho bước xếp lịch). Không gọi tool nữa: trả lời \
@@ -853,7 +853,11 @@ async fn suggest_inner(
             return deadline_offer(store, briefing, known_request.as_ref(), &messages).await;
         };
 
-        // On the last turn tool calls are not run: only the text can still be an answer.
+        // On the last turn tool calls are not run: they are refused, which is the limit, and
+        // only the text can still be an answer.
+        if last_turn && !reply.tool_calls.is_empty() {
+            limit_reached = true;
+        }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
                 content: reply.content.clone(),
@@ -861,6 +865,7 @@ async fn suggest_inner(
             });
             for call in &reply.tool_calls {
                 if stats.tool_calls >= max_calls {
+                    limit_reached = true;
                     messages.push(over_limit(call, SUGGEST_TOOL_CALLS));
                     continue;
                 }
@@ -1318,6 +1323,8 @@ async fn schedule_inner(
     // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
     let (seed, seeded) = seed_schedule(ctx, ids, max_calls.saturating_sub(stats.tool_calls));
     stats.tool_calls += seeded.len();
+    // A seeded call with no call left to run it is refused like a call of the model.
+    let seeds_refused = seeded.len() < seed_calls(ids).len();
     let mut messages = vec![
         Message::System(schedule_prompt(
             &seeded,
@@ -1330,17 +1337,28 @@ async fn schedule_inner(
     let mut warnings = Vec::new();
     let mut reprompts = 0;
     let mut repairs_spent = false;
-    // Any of the three limits of section 4.4; repairs count only if the plan still breaks a rule.
+    // Any of the three limits of section 4.4: a refused tool call (reaching the 12 is not a
+    // limit by itself), the deadline, or repairs while the plan still breaks a rule.
     let mut limit_reached = false;
-
-    loop {
-        let last_turn = stats.tool_calls >= max_calls;
-        if last_turn {
-            limit_reached = true;
+    let mut calls_refused = false;
+    let refuse = |calls_refused: &mut bool, warnings: &mut Vec<String>| {
+        if !*calls_refused {
+            *calls_refused = true;
             warnings.push(format!(
                 "Kế hoạch đã dùng hết {MAX_TOOL_CALLS} lượt gọi tool (tính cả bước đề xuất điểm) \
                  nên Agent phải trả lời ngay; đây là bản lịch tốt nhất đã có."
             ));
+        }
+    };
+    if seeds_refused {
+        refuse(&mut calls_refused, &mut warnings);
+    }
+    let mut limit_said = false;
+
+    loop {
+        let last_turn = stats.tool_calls >= max_calls;
+        if last_turn && !limit_said {
+            limit_said = true;
             messages.push(Message::User(format!(
                 "Đã hết {MAX_TOOL_CALLS} lượt gọi tool. Không gọi tool nữa: trả lời NGAY CHỈ bằng \
                  một JSON object {{\"stops\":[...]}} như đã nêu."
@@ -1366,7 +1384,11 @@ async fn schedule_inner(
             break;
         };
 
-        // On the last turn tool calls are not run: only the text can still be an answer.
+        // On the last turn tool calls are not run: they are refused, and only the text can still
+        // be an answer.
+        if last_turn && !reply.tool_calls.is_empty() {
+            refuse(&mut calls_refused, &mut warnings);
+        }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
                 content: reply.content.clone(),
@@ -1374,6 +1396,7 @@ async fn schedule_inner(
             });
             for call in &reply.tool_calls {
                 if stats.tool_calls >= max_calls {
+                    refuse(&mut calls_refused, &mut warnings);
                     messages.push(over_limit(call, MAX_TOOL_CALLS));
                     continue;
                 }
@@ -1409,9 +1432,7 @@ async fn schedule_inner(
                 let Some(feedback) = feedback else {
                     break;
                 };
-                if last_turn {
-                    break;
-                }
+                // A repair needs no tool, so the turn without tools is repaired too.
                 if stats.repair_rounds >= REPAIR_ROUNDS {
                     repairs_spent = true;
                     break;
@@ -1435,8 +1456,8 @@ async fn schedule_inner(
                 )));
             }
             Err(_) => {
-                // The last turn already carries the tool-limit warning.
-                if !last_turn {
+                // A refused call already carries the tool-limit warning.
+                if !calls_refused {
                     warnings.push(
                         "Agent trả lời sai định dạng; đây là bản lịch tốt nhất đã có.".into(),
                     );
@@ -1446,9 +1467,11 @@ async fn schedule_inner(
         }
     }
 
+    limit_reached |= calls_refused;
     let Some(Draft { checked: best, .. }) = best else {
-        // Section 4.4 "Lịch server tự xếp": a limit without any draft is not a dead end.
-        if limit_reached {
+        // Section 4.4 "Lịch server tự xếp": a limit, or the calls used up, without any draft
+        // is not a dead end.
+        if limit_reached || stats.tool_calls >= max_calls {
             return Ok(server_schedule(ctx, ids, warnings));
         }
         return Err(AgentError::Failed(
