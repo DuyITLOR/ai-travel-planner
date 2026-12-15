@@ -341,3 +341,77 @@ async fn the_tool_log_uses_the_eval_readme_names_and_arguments() {
         assert!(used.contains(t), "no run called {t}: {used:?}");
     }
 }
+
+/// Fails the first `fail` calls with `Unavailable` (a gateway `503`), then answers an order.
+struct Overloaded {
+    fail: usize,
+    calls: Mutex<usize>,
+}
+
+impl ChatModel for Overloaded {
+    fn complete<'a>(
+        &'a self,
+        messages: &'a [Message],
+        _tools: &'a [Value],
+        _choice: ToolChoice,
+        _timeout: Duration,
+    ) -> ModelFuture<'a> {
+        let n = {
+            let mut c = self.calls.lock().unwrap();
+            *c += 1;
+            *c
+        };
+        let prompt = messages
+            .iter()
+            .find_map(|m| match m {
+                Message::User(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let fail = n <= self.fail;
+        Box::pin(async move {
+            if fail {
+                return Err(atp_api::agent::llm::ModelError::Unavailable(
+                    "gateway answered 503 Service Unavailable".into(),
+                ));
+            }
+            Ok(Reply {
+                content: Some(answer_order(&prompt)),
+                tool_calls: vec![],
+                usage: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn three_503s_in_a_row_are_retried_and_the_model_still_ranks() {
+    // PA#4: Gemini answered 503 to some ranking calls in CI; two attempts were not enough.
+    let data = dataset();
+    let req = &requests()[0];
+    let model = Overloaded {
+        fail: 3,
+        calls: Mutex::new(0),
+    };
+    let out = trip_eval::run(&data, req, Some(&model)).await;
+    assert_eq!(*model.calls.lock().unwrap(), 4);
+    assert!(out.fallback.is_none(), "fell back: {:?}", out.fallback);
+    assert_valid(&out, req, &data);
+}
+
+#[tokio::test]
+async fn a_gateway_that_never_recovers_falls_back_after_the_last_attempt() {
+    let data = dataset();
+    let req = &requests()[0];
+    let model = Overloaded {
+        fail: usize::MAX,
+        calls: Mutex::new(0),
+    };
+    let out = trip_eval::run(&data, req, Some(&model)).await;
+    assert_eq!(
+        *model.calls.lock().unwrap(),
+        trip_eval::RANK_ATTEMPTS as usize
+    );
+    assert!(out.fallback.as_deref().unwrap_or("").contains("503"));
+    assert_valid(&out, req, &data);
+}

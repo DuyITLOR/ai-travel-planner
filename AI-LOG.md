@@ -1003,3 +1003,22 @@ Rejected: the first version of the web key test flagged `DATABASE_URL` in a comm
 reads, and keeps a text search only for names that never belong in the web code.
 Rejected: running the real model from this session; the three repeated runs and the blocked PR are left as
 TODO in PA4.md for the team to run with the key.
+
+## 2026-12-16 — PA#4: the gate goes red on purpose, three repeated runs (Duy)
+
+**Tool:** Claude Code (Opus) for the workflow fix, the gate check and the analysis of the runs.
+
+- **Changed:** the first `eval` run on PR #72 failed in 30 s before any model call: `actions/setup-node@v5`
+  read `packageManager` and looked for pnpm, which this job does not install. Fixed with
+  `package-manager-cache: false` (`0f7a1bc`); the gate's own steps were not touched.
+- **Changed:** to show the gate can block a merge, PR #73 made a wrong agent change on purpose (plan a
+  group to its highest cap, `6e87ed6`), and said so in the PR. `eval` and `test` went red, the ruleset
+  blocked the merge. The fix `03bf202` is on the agent (`.min()` again) with a test that fails on `.max()`;
+  the data and `eval.mjs` were not touched.
+- **Rejected:** the assistant's first idea for a red PR was to edit a dev request so a plan breaks a rule.
+  That moves the target (the rubric's first "catching your assistant" row) and would prove nothing about
+  the agent, so the red PR changes only agent code.
+- **Found:** in the first of three repeated full runs Gemini answered `503` to five ranking calls. The
+  plans fell back to the order by interests and still passed `eval.mjs`; the gate went red anyway because
+  of the step that requires a model answer for every request. We kept that step: without it a dead or
+  overloaded model would pass the gate. Recorded in `PA4.md` as the non-determinism we saw.
