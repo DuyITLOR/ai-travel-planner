@@ -174,8 +174,24 @@ commit in [Repeated runs on the final commit](#repeated-runs-on-the-final-commit
 
 ### Repeated runs on the final commit
 
-TODO: three full `workflow_dispatch` runs of the final commit (after `d1a1925`), same columns as above:
-links, plans failing a rule, tool structure, p90 per set, gate.
+Three full `workflow_dispatch` runs of the final agent commit `0c5f61c` (after `d1a1925` and the round-1
+fixes), one after another (the CI concurrency group cancels a run when a newer one starts on the same ref),
+2026-12-15 19:45–20:25Z (02:45–03:25 ICT on 16 Dec). Each run plans the 12 dev requests and our 13 own
+requests with the real model; numbers are from each job's `eval-summary.json` artifact.
+
+| Run | `eval` job                                                                                              | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: tool structure | Own: p90 | Requests with no model answer | Gate  |
+| --- | ------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------- | -------- | ------------------- | -------- | ----------------------------- | ----- |
+| 1   | [152852492588](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49631188381/job/152852492588) | 0 of 12                   | 100% (75/75)        | 2.4 s    | 100% (82/82)        | 1.7 s    | 0 of 25                       | green |
+| 2   | [152861698598](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49633762604/job/152861698598) | 0 of 12                   | 100% (75/75)        | 3.1 s    | 100% (82/82)        | 1.8 s    | 0 of 25                       | green |
+| 3   | [152871309024](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49636446179/job/152871309024) | 0 of 12                   | 100% (75/75)        | 6.6 s    | 100% (82/82)        | 9.7 s    | 0 of 25                       | green |
+
+- **Requests that changed between pass and fail: 0** of 25 across the three runs; own-set plans failing a
+  rule: 0 of 13 each time.
+- **Tool-structure rate:** 100% every run. **Dev p90:** 2.4 s to 6.6 s (own set 1.7 s to 9.7 s).
+- **Tokens per full run:** 31,717 prompt tokens each time (the prompts are deterministic), 2,859 to
+  3,021 completion tokens, so the cost of one CI run stays at about US$0.016.
+- No 503 this time, so the back-off was not exercised in these three runs; run 3's own-set p90 (9.7 s) is
+  the slowest figure and still far under the 30 s band.
 
 ## Fixed rules → tests
 
