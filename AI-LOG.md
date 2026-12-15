@@ -21,7 +21,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
   never holds a model key. What reaches it: the text the user types in the planning chat, place
   ids and place data, interest codes of the travel profile, and the forecast. Never a name, an
   email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run (December
-  14, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
+  15, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
   `runs/dev/prompt-log.jsonl`. The local web-agent run of December 15 sent the requests in
   `runs/web/prompt-log.jsonl`.
 - Prompts to Claude Code in PA#3 held our repository, the course documents and the published eval
