@@ -222,7 +222,7 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
 | `stops[].placeId` | id địa điểm dạng `p` và ba chữ số                                                                                     | `/stops/<i>/placeId`                           |
 | `stops[].start`   | `HH:MM`                                                                                                               | `/stops/<i>/start`                             |
 | `stops[].end`     | `HH:MM`, sau `start`                                                                                                  | `/stops/<i>/end`                               |
-| `stops[].items`   | thiếu hoặc mảng tối đa 20 phần tử `{ "itemId": chuỗi 1–80 ký tự, "quantity": số nguyên 1–20 }`. `itemId` lặp được gộp | `/stops/<i>/items`, `/stops/<i>/items/<j>/...` |
+| `stops[].items`   | thiếu hoặc mảng tối đa 20 phần tử `{ "itemId": chuỗi 1–80 ký tự, "quantity": số nguyên 1–20 }`. `itemId` lặp được gộp. Lúc lưu, thiếu hay rỗng là vi phạm `no-item` ("Món ở mỗi điểm" bên dưới), không phải `validation` | `/stops/<i>/items`, `/stops/<i>/items/<j>/...` |
 | `stops[].note`    | thiếu, `null`, hoặc chuỗi tối đa 200 ký tự; rỗng sau khi cắt khoảng trắng là `null`                                   | `/stops/<i>/note`                              |
 
 Mọi chỗ sai được báo cùng lúc. Thứ tự các điểm trong `stops` không quan trọng: server xếp theo `start`.
@@ -266,6 +266,15 @@ Chuyến nhiều ngày có một cuộc chat cho mỗi ngày: server đọc đi�
 `conversationId` và từng `days[].conversationId` (một cuộc gửi nhiều lần chỉ đọc một lần), rồi gộp theo thứ tự
 `conversationId`, ngày 0, ngày 1, ... (một id ghim ở nhiều cuộc chỉ tính một lần). Mỗi id đã gộp phải có trong lịch,
 như trên. Cuộc không phải của người gọi không đóng góp điểm ghim nào.
+
+**Món ở mỗi điểm.** Tiền của một điểm chỉ là các món đã chọn (vé vào cửa cũng là một món, `kind` `ticket`,
+0đ khi miễn phí), nên một điểm không chọn món nào là điểm lịch không cho thấy ai chi gì ở đó. Lúc lưu (`POST`,
+`PUT`), mỗi điểm dừng có `items` thiếu hay rỗng là một vi phạm `no-item` (`placeId` là điểm đó, có `day` khi
+chuyến nhiều hơn một ngày), và lịch không được lưu (`422 plan-rejected`). Các vi phạm `no-item` xếp sau các luật
+của `docs/contract/agent.md` 4.5 (kể cả `over-budget`, `over-group-budget`) và trước `pinned-missing`, theo thứ tự
+các điểm (ngày, rồi giờ). Như `pinned-missing`, luật này chỉ chạy lúc lưu: `check` (4.1) và lúc đọc (4.4) không
+có nó, nên màn xếp lịch thủ công tự báo điểm chưa chọn món và không cho bấm Lưu khi còn điểm như vậy. Lịch Agent
+dựng không có điểm nào như vậy (`docs/contract/agent.md` 4.5 "Món ở mỗi điểm").
 
 **Lịch không có cuộc chat.** Điểm ghim là một phần của cuộc chat với Agent (xác nhận 1 của
 `docs/contract/agent.md` 4.2), nên lịch không gửi cuộc chat nào (`conversationId` và mọi `days[].conversationId`
@@ -340,8 +349,8 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
    `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
    `422 idempotency-key-reused` (mục 4.2). Kiểm tra nhóm đi **trước**: người đã rời nhóm không nhận lại
    được lịch lưu vào nhóm đó.
-8. Bộ luật (`docs/contract/agent.md` 4.5); chỉ 4.2 và 4.5: cả điểm đã ghim của cuộc chat (mục 3.2 "Điểm đã ghim")
-   → `422 plan-rejected`
+8. Bộ luật (`docs/contract/agent.md` 4.5); chỉ 4.2 và 4.5: cả điểm không có món (`no-item`, mục 3.2 "Món ở mỗi
+   điểm") và điểm đã ghim của cuộc chat (mục 3.2 "Điểm đã ghim") → `422 plan-rejected`
 9. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
 
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
@@ -412,3 +421,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 13 Dec 2026 | `POST /itineraries` có `tripId` thì bắt buộc `Idempotency-Key`; thiếu → `400 idempotency-key-missing` (bước 6 của mục 4). Lịch riêng không đổi: key vẫn tuỳ chọn. |
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) kiểm tra điểm đã ghim: `conversationId` là cuộc chat của người gọi thì mọi id trong `pinnedIds` của tin `selection` gần nhất phải có trong lịch, thiếu là vi phạm `pinned-missing` và `422 plan-rejected` (mục 3.2 "Điểm đã ghim"). Body không đổi. |
 | 15 Dec 2026 | Thêm `days[].conversationId` (tuỳ chọn, không lưu): lưu chuyến nhiều ngày kiểm tra điểm ghim của cuộc chat của **mọi** ngày, không chỉ ngày đầu. Lịch không có cuộc chat nào không có điểm ghim (mục 3.2 "Lịch không có cuộc chat"). Không breaking: trường tuỳ chọn mới. |
+| 15 Dec 2026 | Lưu (`POST`, `PUT`) từ chối điểm dừng không có món: `items` thiếu hay rỗng là vi phạm `no-item` và `422 plan-rejected` (mục 3.2 "Món ở mỗi điểm"), như bộ chấm `eval/eval.mjs` đếm `NO_ITEM`. Trước đây điểm đó được lưu với tiền 0. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client); `check` và lúc đọc không đổi. |

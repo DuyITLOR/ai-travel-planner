@@ -724,11 +724,18 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 | `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo. Không có dự báo (ngày ngoài 7 ngày, hoặc nguồn thời tiết lỗi) thì không có vi phạm này, nhưng mỗi điểm ngoài trời có một cảnh báo `rain-unchecked` (RuleWarning, mục 3) với `placeId` là điểm đó; điểm trong nhà thì không. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
 | `over-budget`           | `cost.perPersonVnd` lớn hơn `cost.budgetPerPersonVnd` (mức mỗi người hiệu lực, mục 3). Bằng thì được          |
 | `over-group-budget`     | request có `groupBudgetVnd` và `cost.totalVnd` lớn hơn nó. Bằng thì được                                      |
+| `no-item`               | chỉ lúc lưu lịch (`POST`/`PUT /itineraries`): một điểm dừng có `items` thiếu hay rỗng (`docs/contract/itineraries.md` mục 3.2 "Món ở mỗi điểm"). Lịch Agent dựng không có vi phạm này: xem "Món ở mỗi điểm" dưới bảng |
 | `pinned-missing`        | `/agent/schedule`: một id trong `pinnedIds` của request không có trong `stops`. `placeId` là điểm đó. Lưu lịch (`POST`/`PUT /itineraries`) có `conversationId` cũng chạy luật này với `pinnedIds` của tin `selection` gần nhất của cuộc chat (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim") |
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
 `travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
 `pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch.
+
+**Món ở mỗi điểm.** Một điểm dừng của lịch Agent (câu trả lời cuối, `validate_plan`, lịch server tự xếp) mà model
+không chọn món nào thì server thêm **một món rẻ nhất** của điểm đó trong `menu_items` (giá bằng nhau thì món
+đứng trước trong dữ liệu), `quantity` 1, **trước** khi chạy bộ luật, nên tiền của món đó tính vào `cost` và
+`over-budget` như mọi món. Món do code chọn từ dữ liệu, không phải model. Như vậy mọi lịch Agent dựng đều lưu được
+mà không vướng `no-item`.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -963,5 +970,6 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Thêm `toolCalls`, `seconds` trong `payload` của tin `error` (tin cũ đọc là `0`, `0`); chúng tính vào kế hoạch (4.4) như các tin khác. Trước đây tin `error` không ghi gì, nên một lượt tốn lần gọi tool rồi lỗi được thử lại với trọn phần cũ. Thêm bước 6a và lỗi `409 turn-in-progress` (problem type mới): gửi vào một cuộc khi lượt trước của nó chưa xong bị chặn, vì phần kế hoạch được đọc trước `202` nên hai request song song từng cùng nhận trọn phần còn lại. Trước đây gửi tiếp khi lượt trước chưa xong không bị chặn. |
 | 15 Dec 2026 | `pinned-missing` cũng chạy khi lưu lịch có `conversationId` (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim"). |
 | 15 Dec 2026 | `travel-too-long` (4.5) cũng khi `travel_times` không có số phút giữa hai điểm liền nhau (trước đây không có vi phạm nào, nên lịch qua luật dù không biết đường đi); trừ điểm đã `overlap`. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client), như các thay đổi breaking ở trên. Ghi rõ điểm vắt qua giờ nghỉ trưa là `outside-opening-hours` (không đổi hành vi). `items` của một điểm vẫn có thể rỗng: không có luật nào cho điểm không chọn món (`docs/contract/itineraries.md` mục 3.2). |
+| 15 Dec 2026 | Điểm dừng không có món: lúc lưu là vi phạm `no-item` (`docs/contract/itineraries.md` 3.2 "Món ở mỗi điểm"); trong lịch Agent, server thêm một món rẻ nhất của điểm đó, số lượng 1, trước khi chạy bộ luật (4.5 "Món ở mỗi điểm"). Thay cho câu "`items` của một điểm vẫn có thể rỗng" ở dòng trên. |
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
