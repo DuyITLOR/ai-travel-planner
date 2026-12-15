@@ -53,6 +53,12 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
   agent's own routes with in-memory stores, driven by `web_agent_live`): 5 model calls, 8 tool calls,
   7.4 s, 16,477 input and 1,181 output tokens, so (16,477 × US$0.30 + 1,181 × US$2.50) / 10⁶ = (4,943.1 +
   2,952.5) / 10⁶ ≈ **US$0.0079 per web plan**, about 11 times a CLI plan. One plan is one sample.
+- A group plan on the web agent, measured the same way ([`runs/web/group/`](runs/web/README.md), December
+  15, 2026, `gemini-3.5-flash-lite`, `web_agent_live --group`: a trip of 3 members with their own caps and
+  interests, the frozen forecast of `data/weather.json` so the rain rule runs): 4 model calls, 7 tool
+  calls, 6.9 s, `limitReached` `false`, 12,244 input and 921 output tokens, so (12,244 × US$0.30 + 921 ×
+  US$2.50) / 10⁶ = (3,673.2 + 2,302.5) / 10⁶ ≈ **US$0.0060 per group plan**, about 8.5 times a CLI plan.
+  Also one sample.
 
 ## Entries
 
@@ -921,4 +927,39 @@ Rejected: refusing a Save of an agent plan without `conversationId`. A client ca
 as `manual`, so the rule would stop nothing; pins belong to a conversation, and every other rule of the
 validator still runs on the stops sent.
 Rejected: a test that calls the real model. The run is a binary started by hand, as the CLI eval is.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).
+
+## 2026-12-15 — a fifth grading: a stop with no item, a group plan on the web agent
+
+Tool: Claude Code (Opus subagent).
+Asked for: two fixes of a grading, each as contract, failing test, code: a stop with no item was saved at a
+cost of 0 while the published eval counts it as `NO_ITEM` (C4); the web-agent run was one plan for one
+person with no forecast, not a group (C2).
+Changed: Save (`POST`, `PUT`) refuses a stop whose `items` is missing or empty with the violation
+`no-item` in `422 plan-rejected`, after the rules of agent.md 4.5 and before `pinned-missing`; `check` and
+read do not run it. A stop of an agent schedule that the model leaves with no item gets the place's
+cheapest item, quantity 1, before the rules run, so an agent plan never meets `no-item`; the manual editor
+says "Chọn ít nhất một món ở điểm này" under such a stop and keeps Save disabled. Contract `9e3f9da`
+(itineraries.md 3.2 "Món ở mỗi điểm", agent.md 4.5), failing test `33fa5d1` (Save 201 instead of 422 on
+POST and PUT, no item where the cheapest was expected, the web helpers missing), code `500e562`. This
+reverses the "Rejected" of the third grading above: the contract allowed an empty `items`, so the test that
+recorded it (`save_accepts_a_stop_with_no_item_as_itineraries_3_2_allows`) and the PUT test that saved a
+stop with no item were changed with the contract, in the test commit; no other test changed.
+Changed: `web_agent_live --group` runs a group plan: a trip of 3 members in the in-memory trip store, each
+with a cap and travel-profile interests, the frozen forecast of `data/weather.json` read on December 15 so
+the trip day (December 19) is inside the rain rule's 7 days. Its first two attempts never offered places:
+with a trip the server sent two system messages, Gemini's OpenAI-compatible endpoint kept only the group
+note (159 input tokens on the planning call instead of about 800) and the turn became a question. The
+leading system messages now go as one: contract `e6430c4` (agent.md 4.9), failing test `75ec4b2` (2
+system messages instead of 1), code `1f9b0df`. The third attempt planned, but the model's answer became a
+question asking for the hours the message gave; the fourth is the committed run (`runs/web/group/`): 4
+model calls, 7 of 12 tool calls, 6.9 of 90 s, `limitReached` `false`, 0 violations and no rule warning
+(`rainRuleApplies` `true` on December 19, no hour above 60%), every stop with an item, 231,000 per person
+against the lowest cap of 300,000; 12,244 input + 921 output tokens, about US$0.0060 per plan. The prompt
+log, conversation and summary were checked for keys, tokens and email addresses before the commit: none.
+Rejected: `no-item` inside the validator's 4.5 rules (on check, read and the agent's repair rounds).
+Existing validator, agent and `check` tests assert exact rule lists or `complete` on stops with no item;
+the eval asks that a plan has an item at every stop, which Save and the agent's cheapest item now give.
+Rejected: the live Open-Meteo forecast for the group run; the frozen file is what the eval uses, and the
+binary records where its numbers come from.
 By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).

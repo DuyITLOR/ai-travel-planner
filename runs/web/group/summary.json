@@ -1,0 +1,120 @@
+{
+  "ask": "Thứ bảy 19/12/2026 nhóm mình 3 người đi chơi từ 9h tới 18h, mỗi người tối đa 400k, thích bảo tàng, cà phê và ăn vặt",
+  "callsWithoutUsage": 0,
+  "complete": true,
+  "completionTokens": 921,
+  "cost": {
+    "budgetPerPersonVnd": 300000,
+    "groupBudgetVnd": 850000,
+    "people": 3,
+    "perPersonVnd": 231000,
+    "totalVnd": 693000
+  },
+  "droppedNotInSchedule": true,
+  "everyStopHasAnItem": true,
+  "everyStopWasKept": true,
+  "group": {
+    "budgetVnd": 850000,
+    "capsVnd": [
+      350000,
+      300000,
+      400000
+    ],
+    "forecast": "data/weather.json, read at 2026-12-15 09:00 (UTC+7)",
+    "interests": [
+      [
+        "history",
+        "cafe"
+      ],
+      [
+        "street_food",
+        "cafe"
+      ],
+      [
+        "history",
+        "local_life"
+      ]
+    ],
+    "members": 3
+  },
+  "model": "gemini-3.5-flash-lite",
+  "modelCalls": 4,
+  "offered": [
+    "p001",
+    "p002",
+    "p005",
+    "p126",
+    "p091",
+    "p004",
+    "p127",
+    "p128",
+    "p093"
+  ],
+  "pinnedInSchedule": true,
+  "plan": {
+    "limitReached": false,
+    "seconds": 6.877,
+    "toolCalls": 7
+  },
+  "planner": true,
+  "promptTokens": 12244,
+  "request": {
+    "budgetPerPersonVnd": 400000,
+    "day": "2026-12-19",
+    "end": "18:00",
+    "groupBudgetVnd": 850000,
+    "interests": [
+      "bảo tàng",
+      "cà phê",
+      "ăn vặt"
+    ],
+    "memberCapsVnd": [
+      350000,
+      300000,
+      400000
+    ],
+    "people": 3,
+    "start": "09:00"
+  },
+  "ruleWarningCodes": [],
+  "ruleWarnings": 0,
+  "schedule": {
+    "kind": "schedule",
+    "limitReached": false,
+    "seconds": 2.616,
+    "toolCalls": 4
+  },
+  "selection": {
+    "droppedIds": [
+      "p127",
+      "p128",
+      "p093"
+    ],
+    "pinnedIds": [
+      "p091"
+    ],
+    "placeIds": [
+      "p001",
+      "p002",
+      "p005",
+      "p126",
+      "p091",
+      "p004"
+    ]
+  },
+  "startedAt": "2026-12-15T03:45:52.627599+00:00",
+  "stops": [
+    "p001",
+    "p126",
+    "p091",
+    "p002"
+  ],
+  "suggest": {
+    "kind": "candidates",
+    "limitReached": false,
+    "seconds": 4.261,
+    "toolCalls": 3
+  },
+  "violations": [],
+  "wallSeconds": 7.538
+}

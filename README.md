@@ -234,6 +234,14 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
     cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin web_agent_live -- --data data --out runs/web
   ```
 
+  Lịch của **nhóm** (thêm `--group`, ra [`runs/web/group/`](runs/web/README.md#group-plan-group)): nhóm 3 thành viên
+  trong store bộ nhớ, mỗi người một cap (350.000, 300.000, 400.000đ) và sở thích riêng trong hồ sơ, tổng 850.000đ,
+  dự báo đóng băng của `data/weather.json` đọc như ngày 15/12 nên ngày đi 19/12 nằm trong 7 ngày của luật mưa.
+  Lần chạy 15/12/2026: 4 lần gọi model, 7/12 lần gọi tool, 6,9/90 giây, `limitReached` `false`, lịch qua luật với mức
+  của nhóm (231.000đ mỗi người, tổng 693.000đ), luật mưa có chạy (không giờ nào trên 60%), điểm nào cũng có món;
+  **12.244 token vào + 921 token ra**, tức (12.244 × 0.30 + 921 × 2.50) / 10⁶ = (3.673,2 + 2.302,5) / 10⁶ ≈
+  **US$0.0060**. Lệnh: như trên, với `AGENT_PROMPT_LOG=runs/web/group/prompt-log.jsonl` và `--out runs/web/group --group`.
+
 - Lần đo ngày 13/12/2026 với `gemini-3.5-flash` (3/12 request có trả lời, prompt còn liệt kê gần cả 150
   điểm): trung bình 5.078 token vào + 239 token ra. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ ba liệt kê
   ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
