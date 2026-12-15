@@ -1,7 +1,8 @@
 //! The schedule rules of docs/contract/agent.md section 4.5 on Save (`POST /itineraries`,
 //! docs/contract/itineraries.md) and in the validator itself: two stops with no travel time
-//! between them, a stop across the midday break, and a stop with no item. Status and title come
-//! from the contract file; in-memory stores, a fixed secret, no network.
+//! between them, a stop across the midday break, and a stop with no item (`no-item`, Save only:
+//! docs/contract/itineraries.md 3.2 "Món ở mỗi điểm"). Status and title come from the contract
+//! file; in-memory stores, a fixed secret, no network.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -224,16 +225,27 @@ async fn save_accepts_the_same_stops_when_the_rules_hold() {
 }
 
 #[tokio::test]
-async fn save_accepts_a_stop_with_no_item_as_itineraries_3_2_allows() {
-    // `stops[].items` may be missing or empty (itineraries.md 3.2); no rule of 4.5 names it.
+async fn save_rejects_a_stop_with_no_item_as_no_item() {
+    // `stops[].items` empty or missing is `no-item` on Save (itineraries.md 3.2 "Món ở mỗi điểm").
+    for bare in [
+        json!({ "placeId": "p001", "start": "08:00", "end": "09:00", "items": [] }),
+        json!({ "placeId": "p001", "start": "08:00", "end": "09:00" }),
+    ] {
+        assert_rejected(json!([bare]), "no-item").await;
+    }
     let (app, _) = app();
-    let (status, body) = save(
+    let (_, body) = save(
         &app,
-        json!([{ "placeId": "p001", "start": "08:00", "end": "09:00", "items": [] }]),
+        json!([
+            stop("p001", "08:00", "09:00"),
+            { "placeId": "p002", "start": "09:10", "end": "11:30" }
+        ]),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["stops"][0]["costPerPersonVnd"], json!(0), "{body}");
+    // Only the stop with no item, named by its place, and no day on a one-day itinerary.
+    assert_eq!(rules(&body), ["no-item"], "{body}");
+    assert_eq!(body["violations"][0]["placeId"], json!("p002"), "{body}");
+    assert!(body["violations"][0].get("day").is_none(), "{body}");
 }
 
 // ---------- the validator itself ----------

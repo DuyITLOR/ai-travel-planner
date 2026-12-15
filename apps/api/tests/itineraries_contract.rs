@@ -862,7 +862,9 @@ async fn s4_5_put_replaces_the_whole_itinerary_and_keeps_created_at() {
     let body = json!({
         "title": "Chỉ một quán",
         "request": request(),
-        "stops": [{ "placeId": "p002", "start": "14:00", "end": "15:00" }],
+        // Every stop holds an item on Save (section 3.2 "Món ở mỗi điểm", 15 Dec 2026).
+        "stops": [{ "placeId": "p002", "start": "14:00", "end": "15:00",
+                    "items": [{ "itemId": "p002-a", "quantity": 1 }] }],
     });
     let res = send(&app, Method::PUT, &path, LINH, Some(body)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
@@ -870,12 +872,41 @@ async fn s4_5_put_replaces_the_whole_itinerary_and_keeps_created_at() {
     assert_eq!(res.json["title"], "Chỉ một quán");
     assert_eq!(res.json["origin"], Value::Null);
     assert_eq!(res.json["stops"].as_array().unwrap().len(), 1);
-    assert_eq!(res.json["cost"]["perPersonVnd"], 0);
+    assert_eq!(res.json["cost"]["perPersonVnd"], 45_000);
     assert_eq!(res.json["createdAt"], before["createdAt"]);
     assert_ne!(res.json["updatedAt"], before["updatedAt"]);
 
     let after = send(&app, Method::GET, &path, LINH, None).await.json;
     assert_eq!(after, res.json);
+}
+
+#[tokio::test]
+async fn s3_2_a_stop_with_no_item_is_no_item_on_post_and_put_but_not_on_check() {
+    // Day 2 of a two-day trip: p001 with no item. The violation carries its day.
+    let mut body = two_days();
+    body["days"][1]["stops"][0]["items"] = json!([]);
+    let store = store();
+    let app = app_with(store.clone());
+    let res = create(&app, LINH, body.clone()).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert_eq!(rules(&res.json), ["no-item"]);
+    assert_eq!(res.json["violations"][0]["placeId"], "p001");
+    assert_eq!(res.json["violations"][0]["day"], "2026-12-13");
+    assert!(store.is_empty(), "a rejected plan was stored");
+
+    let id = saved(&app, LINH).await;
+    let path = format!("/itineraries/{id}");
+    let before = send(&app, Method::GET, &path, LINH, None).await.json;
+    let res = send(&app, Method::PUT, &path, LINH, Some(body.clone())).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert_eq!(rules(&res.json), ["no-item"]);
+    let after = send(&app, Method::GET, &path, LINH, None).await.json;
+    assert_eq!(after, before);
+
+    // `check` does not run it (section 3.2): the manual editor says so itself.
+    let res = send(&app, Method::POST, "/itineraries/check", LINH, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["violations"], json!([]));
 }
 
 #[tokio::test]

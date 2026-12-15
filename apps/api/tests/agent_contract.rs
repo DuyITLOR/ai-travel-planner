@@ -1340,6 +1340,26 @@ async fn s4_5_unknown_places_and_items_are_dropped_and_reported() {
 }
 
 #[tokio::test]
+async fn s4_5_a_stop_with_no_item_gets_the_cheapest_item_of_the_place() {
+    // Section 4.5 "Món ở mỗi điểm": p001's cheapest is p001-m3 (0đ), p091's is p091-m2 (35.000đ).
+    let model = Scripted::new(vec![says(json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [] },
+        { "placeId": "p091", "start": "13:00", "end": "13:45" }
+    ]}))]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091"]),
+    )
+    .await;
+    assert_eq!(plan["stops"][0]["items"][0]["itemId"], "p001-m3", "{plan}");
+    assert_eq!(plan["stops"][0]["items"][0]["quantity"], 1);
+    assert_eq!(plan["stops"][1]["items"][0]["itemId"], "p091-m2", "{plan}");
+    assert_eq!(plan["stops"][1]["items"].as_array().unwrap().len(), 1);
+    // Its price counts like any item's.
+    assert_eq!(plan["cost"]["perPersonVnd"], 35_000);
+}
+
+#[tokio::test]
 async fn s4_5_closed_place_gets_repaired_once() {
     // 2026-12-07 is a Monday: p002 is closed (`"mon": []`).
     let closed = json!({ "stops": [

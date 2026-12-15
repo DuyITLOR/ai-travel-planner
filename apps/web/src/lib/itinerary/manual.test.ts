@@ -5,12 +5,14 @@ import {
   defaultTitle,
   draftFrom,
   findPlaces,
+  itemError,
   nextSlot,
   quantityOf,
   requestErrors,
   setQuantity,
   sortStops,
   stopError,
+  stopsWithoutItem,
   toMinutes,
   toStopInputs,
   toTime,
@@ -128,6 +130,25 @@ describe('toStopInputs', () => {
   it('ghi chú dài bị cắt còn 200 ký tự', () => {
     const inputs = toStopInputs([stop({ note: 'n'.repeat(300) })]);
     expect(inputs?.[0]?.note).toHaveLength(200);
+  });
+});
+
+describe('món ở mỗi điểm (itineraries.md 3.2, luật no-item khi lưu)', () => {
+  it('điểm chưa chọn món nào thì báo, chọn rồi thì thôi', () => {
+    expect(itemError(stop())).toBe('Chọn ít nhất một món ở điểm này (vé vào cửa cũng là một món).');
+    expect(itemError(stop({ items: [{ itemId: 'a', quantity: 0 }] }))).not.toBeNull();
+    expect(itemError(stop({ items: [{ itemId: 'a', quantity: 1 }] }))).toBeNull();
+  });
+
+  it('đếm điểm chưa có món trên mọi ngày, để không cho bấm Lưu', () => {
+    const fed = stop({ items: [{ itemId: 'a', quantity: 1 }] });
+    expect(stopsWithoutItem([[fed], []])).toBe(0);
+    expect(stopsWithoutItem([[fed, stop()], [stop({ key: 'k2' })]])).toBe(2);
+  });
+
+  it('điểm vừa thêm chưa có món, nên phải chọn trước khi lưu', () => {
+    const added = addStop([], { id: 'p001', typical_duration_min: 60 }, '08:00', 'k');
+    expect(stopsWithoutItem([added])).toBe(1);
   });
 });
 
