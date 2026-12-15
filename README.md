@@ -41,6 +41,8 @@ theo `apps/api/rust-toolchain.toml` (cùng bản với CI).
 
 ```bash
 pnpm install --frozen-lockfile
+(cd apps/api && rustup toolchain install)                 # toolchain 1.100.0 theo rust-toolchain.toml
+cargo fetch --locked --manifest-path apps/api/Cargo.toml  # tải sẵn crate Rust
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 pnpm dev            # web :3000, api :4000 (cargo run)
@@ -147,7 +149,16 @@ CI (`.github/workflows/ci.yml`) chạy **đúng các lệnh trên** (bốn lện
 `format` → `pnpm format:check`, `typecheck` → `pnpm typecheck`, `test` → `pnpm test`, cộng job `build` → `pnpm build` (web và api).
 Bốn job đầu là required check của `main`: PR đỏ thì không merge được.
 
-Clone mới, cài Node 20 + pnpm 10 + rustup (Rust 1.100.0 tự cài theo `rust-toolchain.toml`), chạy `pnpm install --frozen-lockfile` (như CI) rồi bốn lệnh kiểm tra là xanh; không cần `.env`.
+Clone mới, cài Node 20 + pnpm 10 + rustup, chạy `pnpm install --frozen-lockfile` (như CI) rồi bốn lệnh kiểm tra là xanh; không cần `.env`.
+`pnpm install` không tải toolchain Rust hay crate nào. Để chạy bốn lệnh kiểm tra khi đã ngắt mạng, cài đủ trước khi ngắt:
+
+```bash
+pnpm install --frozen-lockfile
+(cd apps/api && rustup toolchain install)  # hoặc: rustup toolchain install 1.100.0 --profile minimal -c clippy,rustfmt
+cargo fetch --locked --manifest-path apps/api/Cargo.toml
+# ngắt mạng, rồi:
+pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
+```
 
 ## Agent CLI
 

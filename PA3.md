@@ -162,7 +162,11 @@ it. The CLI stops waiting for the model at 90 s for one request and then ranks b
 ```bash
 git clone https://github.com/DuyITLOR/ai-travel-planner && cd ai-travel-planner
 git checkout pa3
-pnpm install --frozen-lockfile  # Node 20, pnpm 10, rustup (Rust 1.100.0 from rust-toolchain.toml)
+pnpm install --frozen-lockfile  # Node 20, pnpm 10, rustup
+# pnpm install fetches no Rust: install the toolchain of apps/api/rust-toolchain.toml (1.100.0)
+# and the crates now, then the four checks also run with the network off
+(cd apps/api && rustup toolchain install)  # or: rustup toolchain install 1.100.0 --profile minimal -c clippy,rustfmt
+cargo fetch --locked --manifest-path apps/api/Cargo.toml
 pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
 # the agent on a data folder and a requests file (writes plans.jsonl, tool-log.jsonl, usage.jsonl);
 # the model comes from LLM_GATEWAY_* (apps/api/.env), --no-model ranks by interests without one:
