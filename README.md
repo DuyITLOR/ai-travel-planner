@@ -166,12 +166,17 @@ pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
 Một lệnh, chạy từ thư mục gốc: nhận một thư mục dữ liệu và một file request, ghi `plans.jsonl`,
 `tool-log.jsonl` và `usage.jsonl` (token mỗi request) vào thư mục `--out`.
 
+Build một lần khi còn mạng (không tính vào thời gian chạy), rồi chạy binary đã build:
+
 ```bash
-cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
-  --data data --requests eval/dev-set/requests.jsonl --out runs/dev
+cargo build --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval
+./apps/api/target/release/agent_eval --data data --requests eval/dev-set/requests.jsonl --out runs/dev
 ```
 
-- Model lấy từ `LLM_GATEWAY_*` trong `apps/api/.env` (CLI tự tìm file này khi chạy từ thư mục gốc).
+- Model lấy từ `LLM_GATEWAY_BASE_URL`, `LLM_GATEWAY_MODEL`, `LLM_GATEWAY_API_KEY` trong env của process
+  (vd nạp `marking.env` bằng `set -a; . ./marking.env; set +a`); CLI còn đọc thêm `apps/api/.env` nếu có, nhưng
+  `dotenvy` không ghi đè biến đã đặt, nên giá trị trong env (của `marking.env`) luôn thắng.
+- The only model host for the held-out run is `generativelanguage.googleapis.com` (Gemini's OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`); see [`PA4.md`](PA4.md#model-host-the-held-out-run-must-reach).
 - Không có mạng hay key: thêm `--no-model`, địa điểm được xếp theo sở thích, không gọi model.
 - Chấm lại bằng eval của lớp: `node eval/eval.mjs --data data --requests eval/dev-set/requests.jsonl --plans runs/dev/plans.jsonl --tools runs/dev/tool-log.jsonl`.
   `eval-report.txt` của bản đang commit được chấm trong container `node:22-alpine` với repo gắn ở `/repo`, nên
