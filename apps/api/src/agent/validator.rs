@@ -232,8 +232,9 @@ pub fn check_with(
             ));
         }
 
+        let overlaps = latest_end.is_some_and(|busy_until| d.start < busy_until);
         if let Some(busy_until) = latest_end
-            && d.start < busy_until
+            && overlaps
         {
             violations.push(violation(
                 "overlap",
@@ -269,6 +270,25 @@ pub fn check_with(
         let travel = previous
             .as_ref()
             .and_then(|(prev_id, _)| data.minutes(prev_id, &place.id));
+        // No known route from the stop before: the ride cannot be checked, so the gap is not
+        // shown to be enough (section 4.5). An overlapping stop has no gap to ride in and is
+        // already `overlap`.
+        if let (Some((prev_id, _)), None) = (&previous, travel)
+            && !overlaps
+        {
+            let prev_name = data
+                .places
+                .get(prev_id)
+                .map_or(prev_id.as_str(), |p| p.name.as_str());
+            violations.push(violation(
+                "travel-too-long",
+                format!(
+                    "Không có thời gian đi xe máy từ {} tới {} trong dữ liệu, nên không kiểm được khoảng trống giữa hai điểm.",
+                    prev_name, place.name
+                ),
+                pid,
+            ));
+        }
         if let (Some((_, prev_end)), Some(minutes)) = (&previous, travel) {
             let gap = i64::from(d.start) - i64::from(*prev_end);
             if gap < minutes {
