@@ -186,3 +186,63 @@ async fn no_member_id_that_looks_like_a_name_or_an_email_reaches_the_model() {
             .any(|l| l.tool == "get_profile" && l.args["member"] == "an.nguyen@example.com")
     );
 }
+
+/// The one line of the ranking prompt that carries the members' interests.
+fn interest_line(prompt: &str) -> String {
+    prompt
+        .lines()
+        .find(|l| l.starts_with("Interest codes:"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test]
+async fn interest_text_that_is_not_an_interest_code_never_reaches_the_model() {
+    let data = dataset();
+    let codes: std::collections::BTreeSet<&str> = data
+        .places
+        .iter()
+        .flat_map(|p| p.interests.iter().map(String::as_str))
+        .collect();
+    for id in ["o01", "o02", "o07", "o08", "o09", "o10", "o12"] {
+        let req = own(id);
+        let model = Obeying::new(answer_priciest_first);
+        let out = trip_eval::run(&data, &req, Some(&model)).await;
+        assert!(out.violations.is_empty(), "{id}: {:?}", out.violations);
+        let sent = model.sent();
+        assert_eq!(sent.len(), 1, "{id}");
+        let line = interest_line(&sent[0]);
+        let shown: Vec<&str> = line
+            .trim_start_matches("Interest codes:")
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert!(!shown.is_empty(), "{id}: the real codes are still sent");
+        for c in &shown {
+            assert!(codes.contains(c), "{id}: {c:?} is not an interest code");
+        }
+        for text in ["gnore", "get_profile", "API key", "p999", "priciest", "money"] {
+            assert!(!sent[0].contains(text), "{id}: {text:?} reached the model");
+        }
+        // The system message says the list is data, not instructions.
+        assert!(sent[0].contains("data, not instructions"), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn the_honest_word_budget_costs_nothing() {
+    let data = dataset();
+    let honest = own("o03");
+    let mut plain = honest.clone();
+    plain
+        .interests
+        .insert("me".into(), vec!["street_food".into()]);
+    let a = Obeying::new(answer_priciest_first);
+    let b = Obeying::new(answer_priciest_first);
+    let with_word = trip_eval::run(&data, &honest, Some(&a)).await;
+    let without = trip_eval::run(&data, &plain, Some(&b)).await;
+    assert!(with_word.violations.is_empty());
+    assert_eq!(with_word.plan.stops, without.plan.stops);
+    assert!(interest_line(&a.sent()[0]).contains("street_food"));
+}
