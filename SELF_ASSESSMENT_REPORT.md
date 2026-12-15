@@ -3,6 +3,7 @@
 **Team:** 23127178 Lê Nhựt Duy · 23127334 Nguyễn Thành Dâng · 23127344 Trương Thành Đạt
 **Repository:** https://github.com/DuyITLOR/ai-travel-planner · **Tag:** `pa3` · **Links:** [`PA3.md`](PA3.md)
 **Video:** https://youtu.be/m0mbIMhshPc · **Test accounts:** [`PA3.md`](PA3.md#test-accounts)
+**Evidence map, one row per sentence of the rubric:** [`PA3.md` "Rubric → evidence"](PA3.md#rubric--evidence)
 **PA#2 report:** [`docs/pa2/SELF_ASSESSMENT_REPORT.md`](docs/pa2/SELF_ASSESSMENT_REPORT.md)
 
 | #   | Criterion                            | Max | Claimed | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -28,8 +29,8 @@
   plans of the committed run (`runs/dev/usage.jsonl`), and for the web agent on two plans only (one
   person, one group of 3), run locally with in-memory stores, not on the deployment (`runs/web/`). Those
   runs found that Gemini answered `400` to every schedule turn of the web agent, and that a group turn
-  lost its prompt (two system messages, Gemini kept one); the fixes (`88cee17`, `1f9b0df`) are not on the
-  deployment until it is redeployed.
+  lost its prompt (two system messages, Gemini kept one); the fixes (`88cee17`, `1f9b0df`) were deployed with
+  PR #70 (`d22f1fd`); on the deployment, suggest → pin/remove → schedule then passed every rule.
   The CLI's tool log has no `get_menu` or `get_travel_time` call: its scheduler reads menus and travel
   times from the data folder directly, because logging every lookup would pass 12 calls, and the
   published `eval.mjs` accepts only `get_menu {place}` and `get_travel_time {from, to}`, so a batched call
