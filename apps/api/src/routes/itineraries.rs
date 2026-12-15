@@ -307,6 +307,7 @@ async fn rains_on(state: &AppState, days: &[String]) -> Vec<Option<Rain>> {
     let briefing = Briefing {
         interests: None,
         weather: state.outlook().await,
+        ..Briefing::default()
     };
     days.iter().map(|day| briefing.rain(day)).collect()
 }

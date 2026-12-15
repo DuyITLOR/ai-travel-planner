@@ -7,7 +7,11 @@
 //! `selection`), answers `202` and runs the agent in the background. The `GET` checks have their
 //! own order: method, sign-in, id, database.
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     body::{Body, to_bytes},
@@ -37,11 +41,12 @@ use crate::{
         prompt_log::{Logged, TurnKind},
         run::{self, AgentError, TurnFailure},
         store::StoreError,
-        tools::Briefing,
+        tools::{Briefing, TRAVELLER_POSTS_READ},
         turns::TurnSlot,
     },
     auth::AuthUser,
     itineraries::model::tighten_to_trip,
+    posts::store::{FeedQuery, Filter},
     problem::{Problem, ProblemType},
     trips::{model::Trip, store::StoreError as TripStoreError},
 };
@@ -627,7 +632,29 @@ async fn briefing(state: &AppState, user: Uuid) -> Briefing {
             None
         }
     };
-    Briefing { interests, weather }
+    Briefing {
+        interests,
+        weather,
+        ..Briefing::default()
+    }
+}
+
+/// The places travellers posted about lately, for the suggest turn: the newest posts of the
+/// feed, counted by `agent::tools::traveller_posts`, which drops every promotional post. A feed
+/// that cannot be read leaves the count empty; the turn goes on without it.
+async fn traveller_posts(state: &AppState) -> BTreeMap<String, u32> {
+    let query = FeedQuery {
+        filter: Filter::All,
+        before: None,
+        limit: TRAVELLER_POSTS_READ,
+    };
+    match state.posts.feed(None, query).await {
+        Ok(posts) => crate::agent::tools::traveller_posts(&posts),
+        Err(e) => {
+            tracing::warn!(error = ?e, "the post feed could not be read for the agent");
+            BTreeMap::new()
+        }
+    }
 }
 
 /// What the background suggest turn works on, all read before the `202`.
@@ -658,7 +685,8 @@ async fn run_turn(
         tool_calls: budget.for_suggest().tool_calls.min(run::SUGGEST_TOOL_CALLS),
         started: tokio::time::Instant::now(),
     };
-    let briefing = briefing(&state, user).await;
+    let mut briefing = briefing(&state, user).await;
+    briefing.traveller_posts = traveller_posts(&state).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
         model.as_ref(),
