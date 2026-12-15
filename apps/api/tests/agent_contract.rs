@@ -4831,6 +4831,62 @@ async fn s4_1_a_group_turn_offers_with_the_trips_values_and_schedule_keeps_them(
     assert_eq!(cost["groupBudgetVnd"], 300_000, "{reply}");
 }
 
+#[test]
+fn s4_9_leading_system_messages_reach_the_gateway_as_one() {
+    let body = request_body(
+        "m",
+        &[
+            Message::System("prompt".into()),
+            Message::System("group".into()),
+            Message::User("u".into()),
+        ],
+        &[],
+    );
+    assert_eq!(
+        body["messages"],
+        json!([
+            { "role": "system", "content": "prompt\n\ngroup" },
+            { "role": "user", "content": "u" }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn s4_9_a_group_turn_sends_one_system_message_with_the_group_note() {
+    // Section 4.9: Gemini keeps only one system message, so the group note must be inside it.
+    let g = group().await;
+    let picks: Vec<Value> = ["p001", "p091", "p126"]
+        .iter()
+        .map(|id| json!({ "placeId": id, "score": 8, "reason": "Hợp với chuyến đi." }))
+        .collect();
+    let model = Scripted::with_fallback(
+        vec![says(json!({
+            "kind": "candidates", "text": "Mình chọn vài điểm.",
+            "request": trip("2026-12-05"), "candidates": picks
+        }))],
+        Some(say(example_answer())),
+    );
+    let app = app_group(&model, &g);
+    let t = turn(
+        &app,
+        with_trip(ask("Mai 5/12 đi 2 người, 9h tới 21h, mỗi người 500k"), g.id),
+    )
+    .await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    let body = request_body("m", &model.request(0), &[]);
+    let systems: Vec<&Value> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "system")
+        .collect();
+    assert_eq!(systems.len(), 1, "{body}");
+    assert_eq!(body["messages"][0]["role"], "system", "{body}");
+    let text = systems[0]["content"].as_str().unwrap();
+    assert!(text.contains("\"groupBudgetVnd\":300000"), "{text}");
+    assert!(text.len() > 1000, "the turn's own prompt is kept: {text}");
+}
+
 #[tokio::test]
 async fn s4_2_the_offers_trip_binds_a_schedule_without_trip_id() {
     let g = group().await;
