@@ -376,16 +376,19 @@ export function ItineraryWizard({
     try {
       const plans = tripDays(plan);
       const multi = plans.length > 1;
+      // Cuộc chat của từng ngày: Save kiểm tra điểm ghim của mọi ngày, không chỉ ngày đầu.
+      const chats = [...(trip?.done ?? []).map((d) => d.conversationId), offer.conversationId];
       const input: ItineraryInput = {
         title: defaultTitle(multi ? values.day : offer.request.day, plans.length),
         source: 'agent',
-        // Chuyến nhiều ngày: cuộc chat của ngày đầu; mỗi ngày còn lại nằm trong lịch sử Lập lịch.
-        conversationId: trip?.done[0]?.conversationId ?? offer.conversationId,
+        // Lịch nối với cuộc chat của ngày đầu; cuộc của mỗi ngày đi kèm ngày đó (`days[].conversationId`).
+        conversationId: chats[0] ?? offer.conversationId,
         tripId,
         origin: values.origin.trim() || null,
         // Mức tiền khi lưu là của cả chuyến: server so tổng mọi ngày với nó.
         request: multi ? tripRequest(values, offer.request.interests) : offer.request,
-        days: plans.map((p) => ({
+        days: plans.map((p, d) => ({
+          conversationId: chats[d] ?? null,
           stops: p.stops.map((s) => ({
             placeId: s.placeId,
             start: s.start,

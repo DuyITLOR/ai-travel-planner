@@ -209,21 +209,34 @@ async fn place_data(state: &AppState, ids: &[String]) -> Result<PlaceData, Probl
     Ok(PlaceData::new(places, menu, travel))
 }
 
-/// Section 3.2 "Điểm đã ghim": the pins of the body's conversation, read from the store (the
-/// caller's own conversation only), never from the body.
+/// Section 3.2 "Điểm đã ghim": the pins of every conversation of the body, `conversationId` then
+/// each `days[].conversationId`, read from the store (the caller's own conversations only), never
+/// from the body. Each pinned id once, in that order. No conversation: no pins.
 async fn pinned_of(
     state: &AppState,
     user: Uuid,
     input: &ItineraryInput,
 ) -> Result<Vec<String>, Problem> {
-    match input.conversation_id {
-        Some(conversation) => state
+    let mut conversations: Vec<Uuid> = input.conversation_id.into_iter().collect();
+    for id in &input.day_conversations {
+        if !conversations.contains(id) {
+            conversations.push(*id);
+        }
+    }
+    let mut pinned: Vec<String> = Vec::new();
+    for conversation in conversations {
+        let pins = state
             .itineraries
             .pinned_ids(user, conversation)
             .await
-            .map_err(to_problem),
-        None => Ok(Vec::new()),
+            .map_err(to_problem)?;
+        for id in pins {
+            if !pinned.contains(&id) {
+                pinned.push(id);
+            }
+        }
     }
+    Ok(pinned)
 }
 
 /// Step 8: the places of the itinerary and its pins, then the rules and the pins. An itinerary

@@ -111,6 +111,8 @@ impl Inner {
         input.conversation_id = input
             .conversation_id
             .filter(|c| self.conversations.get(c) == Some(&user));
+        // Read for the pins on Save only, never stored (contract section 3.2).
+        input.day_conversations.clear();
         input
     }
 

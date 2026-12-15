@@ -82,6 +82,9 @@ pub struct ItineraryInput {
     pub title: String,
     pub source: Source,
     pub conversation_id: Option<Uuid>,
+    /// `days[].conversationId`, in order of day, each once: read for the pins on Save only
+    /// (section 3.2 "Điểm đã ghim"), never stored.
+    pub day_conversations: Vec<Uuid>,
     /// The group it is saved into (section 3.2 "Lưu vào nhóm").
     pub trip_id: Option<Uuid>,
     pub origin: Option<String>,
@@ -302,10 +305,14 @@ fn parse_days(
     obj: &Map<String, Value>,
     min: usize,
     errors: &mut Vec<Value>,
-) -> (usize, Vec<StoredStop>) {
+) -> (usize, Vec<StoredStop>, Vec<Uuid>) {
     let days = match obj.get("days") {
         None | Some(Value::Null) => {
-            return (1, parse_stops(obj.get("stops"), min, "/stops", 0, errors));
+            return (
+                1,
+                parse_stops(obj.get("stops"), min, "/stops", 0, errors),
+                Vec::new(),
+            );
         }
         Some(Value::Array(days)) if (1..=DAYS_MAX).contains(&days.len()) => days,
         Some(_) => {
@@ -313,24 +320,38 @@ fn parse_days(
                 "/days",
                 &format!("must be an array of 1 to {DAYS_MAX} days"),
             ));
-            return (1, Vec::new());
+            return (1, Vec::new(), Vec::new());
         }
     };
     let mut out = Vec::new();
+    let mut conversations: Vec<Uuid> = Vec::new();
     for (d, day) in days.iter().enumerate() {
         let at = format!("/days/{d}");
         match day.as_object() {
-            Some(day) => out.extend(parse_stops(
-                day.get("stops"),
-                min,
-                &format!("{at}/stops"),
-                d,
-                errors,
-            )),
+            Some(day) => {
+                match day.get("conversationId") {
+                    None | Some(Value::Null) => {}
+                    Some(v) => match v.as_str().and_then(parse_conversation_id) {
+                        Some(id) if !conversations.contains(&id) => conversations.push(id),
+                        Some(_) => {}
+                        None => errors.push(field_error(
+                            &format!("{at}/conversationId"),
+                            "must be null or a UUID",
+                        )),
+                    },
+                }
+                out.extend(parse_stops(
+                    day.get("stops"),
+                    min,
+                    &format!("{at}/stops"),
+                    d,
+                    errors,
+                ));
+            }
             None => errors.push(field_error(&at, "must be an object with stops")),
         }
     }
-    (days.len(), out)
+    (days.len(), out, conversations)
 }
 
 /// The body of `POST /itineraries/check` (section 4.1): `request` and `days` (or `stops`).
@@ -345,7 +366,7 @@ pub fn parse_check(
             None
         }
     };
-    let (day_count, stops) = parse_days(obj, 0, &mut errors);
+    let (day_count, stops, _) = parse_days(obj, 0, &mut errors);
     match request {
         Some(request) if errors.is_empty() => Ok((request, day_count, stops)),
         _ => Err(errors),
@@ -409,13 +430,14 @@ pub fn parse_itinerary(obj: &Map<String, Value>) -> Result<ItineraryInput, Vec<V
         }
     };
 
-    let (day_count, stops) = parse_days(obj, 1, &mut errors);
+    let (day_count, stops, day_conversations) = parse_days(obj, 1, &mut errors);
 
     match (title, source, request) {
         (Some(title), Some(source), Some(request)) if errors.is_empty() => Ok(ItineraryInput {
             title,
             source,
             conversation_id,
+            day_conversations,
             trip_id,
             origin,
             request,

@@ -357,6 +357,7 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
             conversation_id: conversation
                 .map(|c| parse_uuid(&c, "conversation id"))
                 .transpose()?,
+            day_conversations: Vec::new(),
             trip_id: trip.map(|t| parse_uuid(t, "trip id")).transpose()?,
             origin,
             request: TripRequest {
