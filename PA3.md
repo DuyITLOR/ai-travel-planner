@@ -33,8 +33,10 @@ agent score, keep or drop places (confirmation 1), then review and press Save (c
 three accounts then see the plan under `/trips`. A plan whose cost per person is over 150,000 VND is
 refused with `422 plan-rejected` and never reaches the group.
 
-The agent calls `gemini-3.5-flash` on Google's free tier, which allows a small number of requests per
-day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video shows a full run.
+The deployed agent calls the model named by `LLM_GATEWAY_MODEL` in the server's environment, set to
+`gemini-3.5-flash-lite` on Google's free tier, the model of the committed dev run (`gemini-3.5-flash`
+answered `503` on every try during that run of December 14). The free tier allows a small number of
+requests per day. When the quota is spent the page says "Agent đang tạm nghỉ"; the video shows a full run.
 
 The group has exactly these four members. An earlier test group, "Ngao du bốn phương", also holds a
 teammate's own account with a cap of 1,000 VND, and v1 has no way to leave a group, so use "Nhóm chấm

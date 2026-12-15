@@ -29,8 +29,8 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Model and cost of one plan
 
-- Model: the web agent calls the model its server environment names (`LLM_GATEWAY_*`; the docs say
-  `gemini-3.5-flash`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
+- Model: the web agent calls the model its server environment names (`LLM_GATEWAY_MODEL`, set to
+  `gemini-3.5-flash-lite`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
   December 14, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
   `gemini-3.5-flash` answered `503` on every try that evening.
 - Tokens of one CLI plan, from `agent_eval`'s `usage.jsonl` of the committed run
