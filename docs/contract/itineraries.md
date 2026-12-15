@@ -217,6 +217,7 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
 | `origin`          | thiếu, `null`, hoặc chuỗi tối đa 120 ký tự; chuỗi rỗng sau khi cắt khoảng trắng là `null`                             | `/origin`                                      |
 | `request`         | bắt buộc; TripRequest với đúng luật của `docs/contract/agent.md` mục 3                                                | `/request/<trường>`                            |
 | `days`            | thiếu, `null`, hoặc mảng 1 tới 7 phần tử `{ "stops": [...] }`; mỗi `stops` theo đúng luật của `stops` bên dưới. Có `days` thì `stops` bị bỏ qua | `/days`, `/days/<d>/stops/<i>/...`               |
+| `days[].conversationId` | thiếu, `null`, hoặc UUID 36 ký tự: cuộc chat của Agent đã dựng ngày đó. Chỉ dùng cho "Điểm đã ghim" lúc lưu, không được lưu lại | `/days/<d>/conversationId` |
 | `stops`           | bắt buộc khi không có `days`, khi đó là lịch một ngày; mảng 1 tới 12 phần tử (`POST /itineraries/check` nhận từ 0)    | `/stops`                                       |
 | `stops[].placeId` | id địa điểm dạng `p` và ba chữ số                                                                                     | `/stops/<i>/placeId`                           |
 | `stops[].start`   | `HH:MM`                                                                                                               | `/stops/<i>/start`                             |
@@ -260,6 +261,17 @@ và lịch không được lưu (`422 plan-rejected`) ở `POST` cũng như `PUT
 ghim sau 2 vòng tự sửa không lưu được. Cuộc chat không có tin `selection`, hay `conversationId` không phải của
 người gọi (được lưu là `null`), thì không có điểm ghim nào. Luật này chỉ chạy lúc lưu: `check` (4.1) và lúc đọc
 (4.4) không có nó.
+
+Chuyến nhiều ngày có một cuộc chat cho mỗi ngày: server đọc điểm ghim như trên ở **mọi** cuộc được gửi, cả
+`conversationId` và từng `days[].conversationId` (một cuộc gửi nhiều lần chỉ đọc một lần), rồi gộp theo thứ tự
+`conversationId`, ngày 0, ngày 1, ... (một id ghim ở nhiều cuộc chỉ tính một lần). Mỗi id đã gộp phải có trong lịch,
+như trên. Cuộc không phải của người gọi không đóng góp điểm ghim nào.
+
+**Lịch không có cuộc chat.** Điểm ghim là một phần của cuộc chat với Agent (xác nhận 1 của
+`docs/contract/agent.md` 4.2), nên lịch không gửi cuộc chat nào (`conversationId` và mọi `days[].conversationId`
+thiếu hay `null`, ví dụ lịch người dùng tự lập, `source` `manual`) theo định nghĩa không có điểm ghim, và được lưu
+nếu qua bộ luật. Bỏ `conversationId` của một lịch Agent dựng không làm lịch đó lọt qua luật nào khác: mọi luật của
+mục 4 bước 8 vẫn chạy trên đúng các điểm dừng được gửi.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
 khác. Ngày ngoài 7 ngày dự báo, hoặc khi server không có dự báo (nguồn thời tiết lỗi), luật không chạy được cho
@@ -399,3 +411,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 13 Dec 2026 | Thêm `warnings` (RuleWarning của `docs/contract/agent.md` mục 3, không chặn lưu, không tính vào `complete`) trong Itinerary, ItineraryCheck và DayView. Ngày không có dự báo: mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (mục 3.2 "Luật mưa"). Client đọc dữ liệu cũ không có `warnings` là `[]`. |
 | 13 Dec 2026 | `POST /itineraries` có `tripId` thì bắt buộc `Idempotency-Key`; thiếu → `400 idempotency-key-missing` (bước 6 của mục 4). Lịch riêng không đổi: key vẫn tuỳ chọn. |
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) kiểm tra điểm đã ghim: `conversationId` là cuộc chat của người gọi thì mọi id trong `pinnedIds` của tin `selection` gần nhất phải có trong lịch, thiếu là vi phạm `pinned-missing` và `422 plan-rejected` (mục 3.2 "Điểm đã ghim"). Body không đổi. |
+| 15 Dec 2026 | Thêm `days[].conversationId` (tuỳ chọn, không lưu): lưu chuyến nhiều ngày kiểm tra điểm ghim của cuộc chat của **mọi** ngày, không chỉ ngày đầu. Lịch không có cuộc chat nào không có điểm ghim (mục 3.2 "Lịch không có cuộc chat"). Không breaking: trường tuỳ chọn mới. |
