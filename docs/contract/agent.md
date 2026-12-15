@@ -671,7 +671,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   server không chạy `get_travel_time` (nó cần 2–12 điểm và sẽ chỉ trả lỗi), nên chỉ có `get_menu` và
   `get_weather`. Prompt hệ thống của lượt nêu đúng các tool server đã chạy, theo thứ tự (dạng
   `Server đã gọi sẵn get_menu, get_weather`), và đúng số lần gọi tool model còn lại sau chúng (dạng
-  `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy.
+  `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy. Sau các lượt tool server tự chạy là **một tin
+  `user`** cố định, `Kết quả các lần gọi tool server chạy sẵn ở trên. Hãy xếp lịch.`: lần gọi tool do server
+  tạo không có chữ ký của model, và endpoint OpenAI-compat của Gemini trả `400` khi lượt hiện tại (sau tin
+  `user` cuối) có lần gọi tool như vậy, nên không có tin này thì mọi lượt 4.2 trên Gemini thành
+  `agent-unavailable`. Tin này không mang dữ liệu nào. Không chạy lần nào thì không có tin này.
 - Chạm giới hạn ở 4.2 (một lần gọi tool bị từ chối, hết thời gian hay hết vòng sửa) mà đã có bản lịch: tin
   `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached` là `true` và `warnings` ghi giới hạn đã chạm. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached`
   `true` (mục 4.1).
@@ -960,3 +964,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | `pinned-missing` cũng chạy khi lưu lịch có `conversationId` (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim"). |
 | 15 Dec 2026 | `travel-too-long` (4.5) cũng khi `travel_times` không có số phút giữa hai điểm liền nhau (trước đây không có vi phạm nào, nên lịch qua luật dù không biết đường đi); trừ điểm đã `overlap`. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client), như các thay đổi breaking ở trên. Ghi rõ điểm vắt qua giờ nghỉ trưa là `outside-opening-hours` (không đổi hành vi). `items` của một điểm vẫn có thể rỗng: không có luật nào cho điểm không chọn món (`docs/contract/itineraries.md` mục 3.2). |
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
+| 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
