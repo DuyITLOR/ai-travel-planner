@@ -212,7 +212,7 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
 | ----------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | `title`           | bắt buộc; chuỗi, sau khi cắt khoảng trắng hai đầu còn 1 tới 80 ký tự                                                  | `/title`                                       |
 | `source`          | `agent` hoặc `manual`; thiếu hay `null` là `manual`                                                                   | `/source`                                      |
-| `conversationId`  | thiếu, `null`, hoặc UUID 36 ký tự. Không phải một cuộc chat của người gọi thì được lưu là `null`                      | `/conversationId`                              |
+| `conversationId`  | thiếu, `null`, hoặc UUID 36 ký tự. Không phải một cuộc chat của người gọi thì được lưu là `null`. Là cuộc chat của người gọi thì các điểm đã ghim trong cuộc đó phải có trong lịch ("Điểm đã ghim" bên dưới) | `/conversationId`                              |
 | `tripId`          | thiếu, `null`, hoặc UUID 36 ký tự: lưu lịch vào nhóm này (xem "Lưu vào nhóm" bên dưới)                                | `/tripId`                                      |
 | `origin`          | thiếu, `null`, hoặc chuỗi tối đa 120 ký tự; chuỗi rỗng sau khi cắt khoảng trắng là `null`                             | `/origin`                                      |
 | `request`         | bắt buộc; TripRequest với đúng luật của `docs/contract/agent.md` mục 3                                                | `/request/<trường>`                            |
@@ -251,6 +251,15 @@ không bao giờ tới nhóm mà chưa qua bộ luật.
 chạy lại với số thành viên, `budgetVnd` và các cap **hiện tại** của nhóm. Có người vào nhóm, tổng ngân sách hay
 một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false`; người đã lưu sửa
 lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
+
+**Điểm đã ghim.** Có `conversationId` là một cuộc chat của người gọi thì server đọc `pinnedIds` của tin
+`selection` **gần nhất** trong cuộc đó (`docs/contract/agent.md` 4.2, 4.7), từ database, không từ body. Mỗi id
+đã ghim phải là `placeId` của ít nhất một điểm dừng của lịch (ngày nào cũng được); thiếu thì là vi phạm
+`pinned-missing` (`placeId` là điểm đó, không có `day`), xếp cuối `violations` theo thứ tự trong `pinnedIds`,
+và lịch không được lưu (`422 plan-rejected`) ở `POST` cũng như `PUT`. Như vậy một lịch mà Agent vẫn bỏ sót điểm
+ghim sau 2 vòng tự sửa không lưu được. Cuộc chat không có tin `selection`, hay `conversationId` không phải của
+người gọi (được lưu là `null`), thì không có điểm ghim nào. Luật này chỉ chạy lúc lưu: `check` (4.1) và lúc đọc
+(4.4) không có nó.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
 khác. Ngày ngoài 7 ngày dự báo, hoặc khi server không có dự báo (nguồn thời tiết lỗi), luật không chạy được cho
@@ -319,7 +328,8 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
    `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
    `422 idempotency-key-reused` (mục 4.2). Kiểm tra nhóm đi **trước**: người đã rời nhóm không nhận lại
    được lịch lưu vào nhóm đó.
-8. Bộ luật (`docs/contract/agent.md` 4.5) → `422 plan-rejected`
+8. Bộ luật (`docs/contract/agent.md` 4.5); chỉ 4.2 và 4.5: cả điểm đã ghim của cuộc chat (mục 3.2 "Điểm đã ghim")
+   → `422 plan-rejected`
 9. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
 
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
@@ -388,3 +398,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 13 Dec 2026 | `Idempotency-Key` cho `POST /itineraries`: bấm Lưu hai lần hay gửi lại request chỉ tạo một lịch; lỗi `idempotency-key-missing`, `idempotency-key-reused`. |
 | 13 Dec 2026 | Thêm `warnings` (RuleWarning của `docs/contract/agent.md` mục 3, không chặn lưu, không tính vào `complete`) trong Itinerary, ItineraryCheck và DayView. Ngày không có dự báo: mỗi điểm ngoài trời có cảnh báo `rain-unchecked` thay vì luật mưa lặng lẽ không chạy (mục 3.2 "Luật mưa"). Client đọc dữ liệu cũ không có `warnings` là `[]`. |
 | 13 Dec 2026 | `POST /itineraries` có `tripId` thì bắt buộc `Idempotency-Key`; thiếu → `400 idempotency-key-missing` (bước 6 của mục 4). Lịch riêng không đổi: key vẫn tuỳ chọn. |
+| 15 Dec 2026 | Lưu (`POST`, `PUT`) kiểm tra điểm đã ghim: `conversationId` là cuộc chat của người gọi thì mọi id trong `pinnedIds` của tin `selection` gần nhất phải có trong lịch, thiếu là vi phạm `pinned-missing` và `422 plan-rejected` (mục 3.2 "Điểm đã ghim"). Body không đổi. |
