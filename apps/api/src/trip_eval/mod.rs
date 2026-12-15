@@ -38,8 +38,9 @@ pub const MODEL_TIMEOUT: Duration = Duration::from_secs(40);
 pub const RUN_DEADLINE: Duration = Duration::from_secs(90);
 /// The pause before the second attempt of the ranking call.
 const RETRY_PAUSE: Duration = Duration::from_secs(5);
-/// The most candidates shown to the model, and the most ids read back.
-const MAX_SHOWN: usize = 150;
+/// The most candidates shown to the model (one search's answer, docs/contract/agent.md 4.9),
+/// and the most ids read back.
+const MAX_SHOWN: usize = tools::MAX_SEARCH_RESULTS;
 const MAX_ORDER: usize = 40;
 
 pub struct RunOutput {
@@ -66,7 +67,12 @@ fn prompt(req: &Request, interests: &[String], found: &[Found]) -> String {
         request::hhmm(req.to),
         req.per_member_limit()
     );
-    for f in found.iter().take(MAX_SHOWN) {
+    // Several searches (one per date) can find more than one search answers: show those that
+    // share the most interests.
+    for f in planner::rank_by_interests(found, interests)
+        .iter()
+        .take(MAX_SHOWN)
+    {
         s.push_str(&format!(
             "{} | {} | {} | {} | {} | {} | {}\n",
             f.id,
