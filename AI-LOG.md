@@ -31,15 +31,18 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 - Model: the web agent calls the model its server environment names (`LLM_GATEWAY_MODEL`, set to
   `gemini-3.5-flash-lite`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
-  December 14, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
-  `gemini-3.5-flash` answered `503` on every try that evening.
+  December 15, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
+  `gemini-3.5-flash` answered `503` on every try on the evening of December 14.
 - Tokens of one CLI plan, from `agent_eval`'s `usage.jsonl` of the committed run
   ([`runs/dev/usage.jsonl`](runs/dev/usage.jsonl)): 12 of 12 plans ranked by the model, one call each,
-  a mean of 5,222 input (4,806 to 5,507) and 155 output (63 to 243). Earlier, on 13/12/2026
+  a mean of 1,257 input (1,179 to 1,371) and 130 output (63 to 183), with at most 30 places in each
+  prompt. The run of December 14, whose prompts listed 131 to 149 of the 150 places, took 5,222 input
+  and 155 output on the same model. Earlier, on 13/12/2026
   ([`runs/tokens/`](runs/tokens/)): 5,078 input and 239 output on `gemini-3.5-flash` (3 plans answered;
   Google refused the rest with 503/429), 4,994 and 257 on a self-hosted `qwen3.6-27b` (12 plans).
-- Cost: (5,222 × US$0.30 + 155 × US$2.50) / 10⁶ = (1,566.6 + 387.5) / 10⁶ ≈ **US$0.0020 per plan** on
-  `gemini-3.5-flash-lite` at Google's listed price, about US$0.023 for the 12-request dev set. The
+- Cost: (1,257 × US$0.30 + 130 × US$2.50) / 10⁶ = (377.1 + 325.0) / 10⁶ ≈ **US$0.0007 per plan** on
+  `gemini-3.5-flash-lite` at Google's listed price, about US$0.0084 for the 12-request dev set
+  (15,088 input + 1,554 output tokens). The run of December 14 cost about US$0.0020 per plan. The
   December 13 measurement on `gemini-3.5-flash`: 5,078 × US$1.50 + 239 × US$9, divided by 10⁶ =
   US$0.0098 per plan, at the rates third-party trackers list (Google's own page no longer lists it). Our
   keys are on the free tier, so we pay nothing; Google allows `gemini-3.5-flash` 20 requests a day.
