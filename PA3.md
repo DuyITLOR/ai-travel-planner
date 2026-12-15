@@ -8,7 +8,7 @@ Submitted tag: `pa3`
 | What                     | Link                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Repository (public)      | https://github.com/DuyITLOR/ai-travel-planner                                                                                                                                                                                                                                                                                            |
-| Deployment               | https://ai-travel-planner.duyitlor.dev (same build: https://ai-travel-planner.139-99-43-0.sslip.io)                                                                                                                                                                                                                                      |
+| Deployment               | https://ai-travel-planner.duyitlor.dev (same build: https://ai-travel-planner.139-99-43-0.sslip.io); api https://ai-travel-api.duyitlor.dev (`/health` names the deployed commit)                                                                                                                                                        |
 | Agent CLI eval, dev set  | [`runs/dev/`](runs/dev/), the run of December 15, 2026 on `gemini-3.5-flash-lite`: `plans.jsonl`, `tool-log.jsonl`, `usage.jsonl`, `prompt-log.jsonl`, `eval-report.txt` (ends in `PASS`), `eval-summary.json`                                                                                                                           |
 | Web agent, real model    | [`runs/web/`](runs/web/), two plans through the web agent's routes on `gemini-3.5-flash-lite`, run locally with in-memory stores (not on the deployment), December 15, 2026: one person (`runs/web/`) and a group of 3 with the rain rule running (`runs/web/group/`), each with `summary.json`, `conversation.json`, `prompt-log.jsonl` |
 | Pull requests            | `git log --first-parent main`: every change reached `main` as a merge commit of a PR with the four required checks green                                                                                                                                                                                                                 |
@@ -302,8 +302,8 @@ with the pinned place in it and no dropped place. Tokens: 16,477 input + 1,181 o
 costs (16,477 × 0.30 + 1,181 × 2.50) / 10⁶ = (4,943.1 + 2,952.5) / 10⁶ ≈ **US$0.0079**, about 11 times a
 CLI plan. Its first attempt found a bug: Gemini answered `400` to every schedule turn, because the turn
 ended with tool calls the server made (no model signature); a fixed user message now closes them
-(contract agent.md 4.4 "Mở lượt 4.2", commits `3c2f909`, `7a61809`, `88cee17`). The deployment gets that
-fix only when it is redeployed.
+(contract agent.md 4.4 "Mở lượt 4.2", commits `3c2f909`, `7a61809`, `88cee17`). Deployed with PR #70
+(`d22f1fd`, CD on December 15).
 
 A second run measured a **group plan** ([`runs/web/group/`](runs/web/README.md#group-plan-group), same
 day and model, `web_agent_live --group`): a trip of 3 members in the in-memory trip store, each with a
@@ -315,8 +315,7 @@ rule with the group's limits (231,000 per person against the lowest cap of 300,0
 has an item. Tokens: 12,244 input + 921 output, so (12,244 × 0.30 + 921 × 2.50) / 10⁶ = (3,673.2 +
 2,302.5) / 10⁶ ≈ **US$0.0060**. Its first attempts found a bug: with a trip the server sent two system
 messages, Gemini kept only the group note, and the turn became a question; the leading system messages
-now go as one (agent.md 4.9, `e6430c4`, `75ec4b2`, `1f9b0df`), not on the deployment until it is
-redeployed.
+now go as one (agent.md 4.9, `e6430c4`, `75ec4b2`, `1f9b0df`), deployed with PR #70 (`d22f1fd`).
 
 ## History
 
