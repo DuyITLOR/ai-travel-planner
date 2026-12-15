@@ -197,6 +197,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # This job installs no pnpm; without this, setup-node v5 reads packageManager and looks for it.
+          package-manager-cache: false
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
