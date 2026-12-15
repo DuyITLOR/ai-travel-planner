@@ -22,7 +22,8 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
   ids and place data, interest codes of the travel profile, and the forecast. Never a name, an
   email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run (December
   14, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
-  `runs/dev/prompt-log.jsonl`.
+  `runs/dev/prompt-log.jsonl`. The local web-agent run of December 15 sent the requests in
+  `runs/web/prompt-log.jsonl`.
 - Prompts to Claude Code in PA#3 held our repository, the course documents and the published eval
   zip. Test accounts for local checks were created on the local Supabase with random passwords and
   deleted afterwards.
@@ -47,7 +48,11 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
   US$0.0098 per plan, at the rates third-party trackers list (Google's own page no longer lists it). Our
   keys are on the free tier, so we pay nothing; Google allows `gemini-3.5-flash` 20 requests a day.
 - The web agent makes more model calls per plan (suggest and schedule turns that share 12 tool calls
-  and 90 s in all), so a web plan costs more than a CLI plan. We did not measure it.
+  and 90 s in all), so a web plan costs more than a CLI plan. Measured on one plan, locally and not on
+  the deployment ([`runs/web/`](runs/web/README.md), December 15, 2026, `gemini-3.5-flash-lite`, the web
+  agent's own routes with in-memory stores, driven by `web_agent_live`): 5 model calls, 8 tool calls,
+  7.4 s, 16,477 input and 1,181 output tokens, so (16,477 × US$0.30 + 1,181 × US$2.50) / 10⁶ = (4,943.1 +
+  2,952.5) / 10⁶ ≈ **US$0.0079 per web plan**, about 11 times a CLI plan. One plan is one sample.
 
 ## Entries
 
@@ -877,4 +882,43 @@ Rejected: logging the CLI's menu and travel-time lookups as `get_menu` and `get_
 scheduler looks up a travel time for every candidate at every position and a menu for every stop it
 keeps (up to 12 stops in d04 and d10, which already use 10 and 7 calls), so honest logging would pass
 the limit of 12; logging only some of the lookups would make the tool log say less than the code did.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).
+
+## 2026-12-15 — a fourth grading: the web agent with the real model, the pins of every day
+
+Tool: Claude Code (Opus subagent).
+Asked for: fixes of a grading at 90/100, in priority order, each as contract, failing test, code: the
+CLI's tool log has no `get_menu` / `get_travel_time`; the web agent had no real-model measurement; Save
+skipped the pins when the body had no `conversationId` and the web sent only the first day's
+conversation; a stale test count in PA3.md.
+Changed: `web_agent_live` (`1c10d09`), a binary that serves the api's own router locally with the
+in-memory stores the contract tests inject (150 places of `data/`, chat history, an empty travel
+profile), a token signed with a secret made up for the run, and the real gateway from `LLM_GATEWAY_*`;
+it runs one plan over HTTP: suggest, confirmation 1 (six kept, one pinned, four dropped), schedule. No
+database, no deployment; `pnpm test` never runs it. Its first run found a real bug: every schedule turn
+ended in `agent-unavailable`, because Gemini's OpenAI-compatible endpoint answered `400` to a request
+whose current turn ended with the three tool calls the server seeds (they carry no signature of the
+model). A trial run with a user message after the seeded results completed, so a fixed message now
+closes that turn: contract `3c2f909` (agent.md 4.4 "Mở lượt 4.2"), failing test `7a61809` (0 messages
+after the seeded results, 1 expected), code `88cee17`. The committed run (`94101e1`, `runs/web/`,
+`gemini-3.5-flash-lite`): 5 model calls, 8 of 12 tool calls, 7.4 of 90 s, `limitReached` `false`, 0
+violations, the pinned place in the schedule and no dropped one; 16,477 input + 1,181 output tokens,
+about US$0.0079 per web plan. The prompt log, conversation and summary were checked for keys, tokens
+and email addresses before the commit: none. The deployment was not touched, so it gets the fix only
+when it is redeployed.
+Changed: Save reads the pins of every conversation of the body, `conversationId` and the new optional
+`days[].conversationId` (read on Save only, not stored, no migration); the web sends each day's
+conversation with that day. Contract `b7c8def` (itineraries.md 3.2), failing test `7926dcc` (4 of its 6
+tests failed: 201/200 instead of 422, 201 instead of 400), code `fe893ec`. The contract now says a plan
+with no conversation (one made by hand) has no pins by definition.
+Changed: PA3.md said 14 cases in `itineraries_in_trips_contract.rs`; it has 21.
+Rejected: routing the CLI scheduler's reads through batched `get_menu` / `get_travel_time` calls. The
+published `eval.mjs` (`TOOL_ARGS`) accepts `get_menu` with exactly `{place: string}` and
+`get_travel_time` with exactly `{from, to}`; a `placeIds` argument is "unknown argument", a
+`TOOL_STRUCTURE` error. Two such calls per plan would give 75 of 99 correct calls, 76%, under the 80%
+bar, and one call per lookup passes 12 calls (see the entry above).
+Rejected: refusing a Save of an agent plan without `conversationId`. A client can always send a plan
+as `manual`, so the rule would stop nothing; pins belong to a conversation, and every other rule of the
+validator still runs on the stops sent.
+Rejected: a test that calls the real model. The run is a binary started by hand, as the CLI eval is.
 By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).

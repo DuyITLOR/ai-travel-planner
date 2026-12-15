@@ -192,7 +192,7 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   trong `apps/api/.env`). Model của bản eval PA#3 đang commit (`runs/dev/`, 15/12/2026): **`gemini-3.5-flash-lite`** qua endpoint
   OpenAI-compatible của Google (`https://generativelanguage.googleapis.com/v1beta/openai`), free tier; tối 14/12
   `gemini-3.5-flash` trả `503` (quá tải) ở mọi lần thử. Bản deploy đọc model từ `LLM_GATEWAY_MODEL` trong env của server, đặt là
-  `gemini-3.5-flash-lite` (cùng model với bản eval); token và chi phí chỉ đo trên Agent CLI, không đo trên bản deploy. Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
+  `gemini-3.5-flash-lite` (cùng model với bản eval); token và chi phí đo trên Agent CLI và trên Agent của web chạy **local** (không đo trên bản deploy, xem dưới). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
   được với cùng code.
 - Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
 - `AGENT_PROMPT_LOG` (tuỳ chọn, mặc định tắt): đường dẫn một file; khi đặt, api và Agent CLI nối mỗi request gửi tới
@@ -220,6 +220,20 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   cho 1M token vào và US$2.50 cho 1M token ra, nên một lịch trình tốn (1.257 × 0.30 + 130 × 2.50) / 10⁶ =
   (377,1 + 325) / 10⁶ ≈ **US$0.0007**; cả 12 request của dev set (15.088 token vào + 1.554 token ra) khoảng
   US$0.0084. Bản chạy 14/12, khi prompt còn liệt kê gần cả 150 điểm: 5.222 + 155 token, khoảng US$0.0020.
+- Agent của web (các route `/agent/suggest`, `/agent/schedule`) đo với model thật, chạy **local** chứ không trên bản
+  deploy: [`web_agent_live`](apps/api/src/bin/web_agent_live.rs) dựng đúng router của api với các store trong bộ nhớ
+  (như contract test) và 150 điểm của `data/`, rồi chạy một kế hoạch qua HTTP: lượt đề xuất, xác nhận 1 (giữ 6 điểm,
+  ghim 1, bỏ 4), lượt xếp lịch. Lần chạy 15/12/2026 trên `gemini-3.5-flash-lite` ([`runs/web/`](runs/web/README.md)):
+  5 lần gọi model, 8/12 lần gọi tool, 7,4/90 giây, `limitReached` `false`, lịch qua luật, có điểm ghim, không có điểm
+  đã bỏ; **16.477 token vào + 1.181 token ra**, tức (16.477 × 0.30 + 1.181 × 2.50) / 10⁶ = (4.943,1 + 2.952,5) / 10⁶
+  ≈ **US$0.0079 cho một lịch trình trên web**. `pnpm test` không chạy lệnh này (test không gọi model):
+
+  ```bash
+  rm -f runs/web/prompt-log.jsonl
+  LLM_GATEWAY_MODEL=gemini-3.5-flash-lite AGENT_PROMPT_LOG=runs/web/prompt-log.jsonl \
+    cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin web_agent_live -- --data data --out runs/web
+  ```
+
 - Lần đo ngày 13/12/2026 với `gemini-3.5-flash` (3/12 request có trả lời, prompt còn liệt kê gần cả 150
   điểm): trung bình 5.078 token vào + 239 token ra. Giá US$1.50 cho 1M token vào và US$9 cho 1M token ra (mức các trang theo dõi giá bên thứ ba liệt kê
   ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
