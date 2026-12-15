@@ -16,6 +16,18 @@
 //! and `conversation.json` (the conversation as `GET /agent/conversations/{id}` answers it) to
 //! `--out`. Model: `LLM_GATEWAY_*` as for the api (`apps/api/.env` is loaded when present).
 //!
+//! `--group` makes it a group plan instead (`runs/web/group/`): a trip of 3 members in the in-memory
+//! trip store, each with a cap and the interests of their travel profile, the turns sent with its
+//! `tripId`, and the frozen forecast of `data/weather.json` behind `get_weather` and the rain rule,
+//! read on December 15, 2026 so the trip day is inside the 7 days of the rule:
+//!
+//! ```text
+//! rm -f runs/web/group/prompt-log.jsonl
+//! LLM_GATEWAY_MODEL=gemini-3.5-flash-lite AGENT_PROMPT_LOG=runs/web/group/prompt-log.jsonl \
+//!   cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin web_agent_live -- \
+//!   --data data --out runs/web/group --group
+//! ```
+//!
 //! Never run by `pnpm test`: it is a binary, and the tests call no model.
 
 use std::{
@@ -44,6 +56,12 @@ use atp_api::{
     },
     db::Db,
     travel_profile::store::InMemoryTravelProfileStore,
+    travel_profile::{model::TravelProfileInput, store::TravelProfileStore},
+    trips::{
+        model::NewTrip,
+        store::{InMemoryTripStore, TripStore},
+    },
+    weather::{saigon_today, source::FixedWeatherSource},
 };
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde::Deserialize;
@@ -53,6 +71,19 @@ use uuid::Uuid;
 /// What the user types: a day, hours, people, a budget and interests; no name, no email.
 const ASK: &str = "Thứ bảy 19/12/2026 đi 3 người, từ 9h tới 18h, mỗi người tối đa 400k, \
 thích bảo tàng, cà phê và ăn vặt";
+/// The group plan: the members' size, total and caps come from the trip, not from this text.
+const ASK_GROUP: &str = "Thứ bảy 19/12/2026 nhóm mình 3 người đi chơi từ 9h tới 18h, mỗi người tối đa 400k, \
+thích bảo tàng, cà phê và ăn vặt";
+/// The trip of the group plan: its total, and each member's cap and travel-profile interests, the
+/// caller first. No name of a member reaches the model (contract 4.9).
+const GROUP_BUDGET_VND: i64 = 850_000;
+const MEMBERS: [(i64, &[&str]); 3] = [
+    (350_000, &["history", "cafe"]),
+    (300_000, &["street_food", "cafe"]),
+    (400_000, &["history", "local_life"]),
+];
+/// "Now" for the frozen forecast: 09:00 on December 15, 2026 in Ho Chi Minh City.
+const FORECAST_NOW: &str = "2026-12-15T02:00:00Z";
 /// Confirmation 1: how many candidates the user keeps, and which of them (0-based) is pinned.
 const KEEP: usize = 6;
 const PIN_AT: usize = 4;
@@ -128,6 +159,53 @@ fn places(dir: &std::path::Path) -> anyhow::Result<InMemoryPlaceStore> {
     })
 }
 
+/// `data/weather.json` as Open-Meteo answers (the shape `weather::parse_forecast` reads): the
+/// hourly rain of each frozen day. The file has no sky, temperature or rain amount, so the weather
+/// code is one the api does not know (its summary is "Không rõ") and the measures are `null`. The
+/// api keeps 14 days from today: the days after the file's last one are filled with the same
+/// unknown code and no hourly series; they are 8 days ahead or more, where the rain rule never runs.
+fn frozen_forecast(dir: &std::path::Path, today: chrono::NaiveDate) -> anyhow::Result<Vec<u8>> {
+    let file: Value = read(dir, "weather.json")?;
+    let frozen = file["days"]
+        .as_object()
+        .context("weather.json: no `days`")?;
+    let (mut time, mut max, mut hours, mut rain) = (vec![], vec![], vec![], vec![]);
+    for day in today.iter_days().take(16) {
+        let key = day.format("%Y-%m-%d").to_string();
+        match frozen.get(&key).and_then(|d| d["rain"].as_array()) {
+            Some(by_hour) => {
+                max.push(
+                    by_hour
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .max()
+                        .map_or(Value::Null, Value::from),
+                );
+                for (h, p) in by_hour.iter().enumerate() {
+                    hours.push(format!("{key}T{h:02}:00"));
+                    rain.push(p.clone());
+                }
+            }
+            None => max.push(Value::Null),
+        }
+        time.push(key);
+    }
+    let n = time.len();
+    Ok(json!({
+        "daily": {
+            "time": time,
+            "weather_code": vec![-1; n],
+            "precipitation_probability_max": max,
+            "precipitation_sum": vec![Value::Null; n],
+            "temperature_2m_max": vec![Value::Null; n],
+            "temperature_2m_min": vec![Value::Null; n],
+        },
+        "hourly": { "time": hours, "precipitation_probability": rain },
+    })
+    .to_string()
+    .into_bytes())
+}
+
 struct Client {
     http: reqwest::Client,
     base: String,
@@ -193,13 +271,17 @@ async fn main() -> anyhow::Result<()> {
     }
     let mut data = PathBuf::from("data");
     let mut out = PathBuf::from("runs/web");
+    let mut group = false;
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         match flag.as_str() {
             "--data" => data = it.next().context("--data needs a value")?.into(),
             "--out" => out = it.next().context("--out needs a value")?.into(),
+            "--group" => group = true,
             other => {
-                bail!("unknown option {other}\nusage: web_agent_live [--data DIR] [--out DIR]")
+                bail!(
+                    "unknown option {other}\nusage: web_agent_live [--data DIR] [--out DIR] [--group]"
+                )
             }
         }
     }
@@ -229,12 +311,74 @@ async fn main() -> anyhow::Result<()> {
         .with_places(Arc::new(places(&data)?))
         .with_auth(JwtVerifier::new(Some(&secret)))
         .with_conversations(Arc::new(InMemoryConversationStore::new(Mode::Working)))
-        .with_travel_profiles(profiles)
+        .with_travel_profiles(profiles.clone())
         .with_model(model.clone())
         .with_agent_planner(agent_planner_from_env())
         .with_agent_context_tokens(agent_context_tokens_from_env());
     if let Some(path) = agent_prompt_log_from_env() {
         state = state.with_prompt_log(path);
+    }
+    // The group plan: a trip of `MEMBERS`, the caller its owner, and the frozen forecast.
+    let mut trip_id: Option<Uuid> = None;
+    if group {
+        let trips = Arc::new(InMemoryTripStore::default());
+        let users: Vec<Uuid> = std::iter::once(user)
+            .chain((1..MEMBERS.len()).map(|_| Uuid::new_v4()))
+            .collect();
+        for (i, (u, (_, interests))) in users.iter().zip(MEMBERS).enumerate() {
+            trips.insert_account(*u, &format!("Thành viên {}", i + 1));
+            profiles.insert_account(*u);
+            profiles
+                .put(
+                    *u,
+                    TravelProfileInput {
+                        interests: interests.to_vec(),
+                        pace: None,
+                        daily_budget: None,
+                        free_times: vec![],
+                    },
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("travel profile: {e:?}"))?;
+        }
+        let trip = trips
+            .create(
+                user,
+                NewTrip {
+                    name: "Nhóm cuối tuần".into(),
+                    budget_vnd: GROUP_BUDGET_VND,
+                },
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("trip: {e:?}"))?;
+        let invite = trips
+            .new_invite(user, trip.id)
+            .await
+            .map_err(|e| anyhow::anyhow!("invite: {e:?}"))?
+            .invite
+            .context("no invite")?;
+        for u in &users[1..] {
+            trips
+                .join(*u, invite.token.clone())
+                .await
+                .map_err(|e| anyhow::anyhow!("join: {e:?}"))?;
+        }
+        for (u, (cap, _)) in users.iter().zip(MEMBERS) {
+            trips
+                .set_cap(*u, trip.id, *u, Some(cap))
+                .await
+                .map_err(|e| anyhow::anyhow!("cap: {e:?}"))?;
+        }
+        let now: chrono::DateTime<chrono::Utc> = FORECAST_NOW.parse()?;
+        let today = saigon_today(now);
+        let source = FixedWeatherSource::new(Ok(frozen_forecast(&data, today)?))
+            // weather.json: "no Vietnamese public holiday falls on these dates".
+            .with_holidays(2026, Ok(b"[]".to_vec()))
+            .with_holidays(2027, Ok(b"[]".to_vec()));
+        state = state
+            .with_trips(trips)
+            .with_weather(Arc::new(source), Arc::new(move || now));
+        trip_id = Some(trip.id);
     }
     let config = Config {
         port: 0,
@@ -260,12 +404,12 @@ async fn main() -> anyhow::Result<()> {
 
     let started_at = chrono::Utc::now();
     let wall = Instant::now();
-    let sent = client
-        .post(
-            "/agent/suggest",
-            &json!({ "messages": [{ "role": "user", "text": ASK }] }),
-        )
-        .await?;
+    let ask = if group { ASK_GROUP } else { ASK };
+    let mut body = json!({ "messages": [{ "role": "user", "text": ask }] });
+    if let Some(id) = trip_id {
+        body["tripId"] = json!(id);
+    }
+    let sent = client.post("/agent/suggest", &body).await?;
     let conv = sent["conversationId"]
         .as_str()
         .context("no conversationId")?
@@ -332,7 +476,15 @@ async fn main() -> anyhow::Result<()> {
         "startedAt": started_at.to_rfc3339(),
         "model": model_name,
         "planner": agent_planner_from_env(),
-        "ask": ASK,
+        "ask": ask,
+        "group": trip_id.map(|_| json!({
+            "members": MEMBERS.len(),
+            "budgetVnd": GROUP_BUDGET_VND,
+            "capsVnd": MEMBERS.iter().map(|m| m.0).collect::<Vec<_>>(),
+            "interests": MEMBERS.iter().map(|m| m.1).collect::<Vec<_>>(),
+            "forecast": "data/weather.json, read at 2026-12-15 09:00 (UTC+7)",
+        })),
+        "request": suggest["payload"]["request"],
         "suggest": turn(&suggest),
         "offered": offered,
         "selection": { "placeIds": kept, "pinnedIds": pinned, "droppedIds": dropped },
@@ -346,6 +498,8 @@ async fn main() -> anyhow::Result<()> {
         "complete": reply["complete"],
         "violations": reply["violations"],
         "ruleWarnings": reply["ruleWarnings"].as_array().map_or(0, Vec::len),
+        "ruleWarningCodes": reply["ruleWarnings"].as_array().map(|w| w.iter().map(|x| x["rule"].clone()).collect::<Vec<_>>()),
+        "everyStopHasAnItem": reply["stops"].as_array().is_some_and(|s| s.iter().all(|x| x["items"].as_array().is_some_and(|i| !i.is_empty()))),
         "cost": reply["cost"],
         "pinnedInSchedule": pinned.iter().all(|p| in_schedule.contains(p)),
         "droppedNotInSchedule": dropped.iter().all(|d| !in_schedule.contains(d)),
