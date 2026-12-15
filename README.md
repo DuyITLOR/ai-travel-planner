@@ -15,11 +15,11 @@ Proposal: [`docs/proposal/`](docs/proposal/) (bản đầy đủ: `proposal-full
 
 ```
 apps/
-  web/              Next.js 15 (App Router) — deploy Vercel
+  web/              Next.js 15 (App Router) — deploy: container trên VPS (mục Deploy)
     src/app/        route và layout
     src/components/ component dùng lại
     src/lib/        supabase client, api client
-  api/              Rust (Axum + Tokio) — deploy Render
+  api/              Rust (Axum + Tokio) — deploy: container trên VPS (mục Deploy)
     src/main.rs     khởi động server, logging, graceful shutdown
     src/lib.rs      build_app: router, CORS, trace, AppState
     src/config.rs   đọc biến môi trường
@@ -31,7 +31,8 @@ packages/
   shared/           schema Zod cho web; khớp tay với struct Rust của api
 docs/               proposal, spec, báo cáo
 supabase/           config.toml (Supabase CLI) và migrations/ (schema SQL)
-render.yaml         blueprint deploy api
+deploy/             compose, Dockerfile, script deploy lên VPS (CD: .github/workflows/cd.yml)
+render.yaml         blueprint deploy api lên Render (cách cũ)
 ```
 
 ## Bắt đầu
@@ -247,7 +248,7 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
   ngày 09/12/2026; trang giá của Google không còn liệt kê model này), nên một lịch trình tốn
   (5.078 × 1.50 + 239 × 9) / 10⁶ = (7.617 + 2.151) / 10⁶ ≈ US$0.0098. Chi tiết: mục "Data, tokens and price"
   của [`PA3.md`](PA3.md), số liệu trong [`runs/dev/`](runs/dev/) và [`runs/tokens/`](runs/tokens/).
-- Key chỉ nằm ở môi trường của api (`apps/api/.env`, dashboard Render). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
+- Key chỉ nằm ở môi trường của api (`apps/api/.env` khi chạy local, `deploy/.env` trên VPS). Không bao giờ trong `apps/web` hay `NEXT_PUBLIC_*`.
 - Test không bao giờ gọi model thật.
 
 ## Làm việc với AI assistant
@@ -264,6 +265,11 @@ cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eva
 
 ## Deploy
 
-- **Web:** import repo vào Vercel, Root Directory = `apps/web`, đặt `NEXT_PUBLIC_*`.
-- **Api:** Render → New → Blueprint, chọn repo (đọc `render.yaml`, runtime Rust); điền `WEB_ORIGIN`, `DATABASE_URL`,
-  `SUPABASE_URL` (bắt buộc để nhận token đăng nhập) và `SUPABASE_JWT_SECRET` (nếu còn dùng HS256).
+- **Bản đang chạy (PA#3):** https://ai-travel-planner.duyitlor.dev, trên một VPS dùng chung. `deploy/docker-compose.yml`
+  dựng hai container `travel-web` và `travel-api` (`deploy/docker/*.Dockerfile`), Caddy có sẵn của VPS trỏ vào chúng
+  (`deploy/Caddyfile.travel`). Database là Supabase cloud. CD (`.github/workflows/cd.yml`) chạy
+  `deploy/scripts/deploy.sh` trên runner self-hosted của VPS sau khi CI xanh trên `main`, hoặc bấm tay ở tab
+  Actions. Biến môi trường nằm trong `deploy/.env` trên VPS (không có trong git); web chỉ nhận `NEXT_PUBLIC_*`.
+- **Cách cũ, vẫn dùng được:** web trên Vercel (Root Directory = `apps/web`, đặt `NEXT_PUBLIC_*`); api trên Render →
+  New → Blueprint (đọc `render.yaml`, runtime Rust), điền `WEB_ORIGIN`, `DATABASE_URL`, `SUPABASE_URL` (bắt buộc để
+  nhận token đăng nhập) và `SUPABASE_JWT_SECRET` (nếu còn dùng HS256).
