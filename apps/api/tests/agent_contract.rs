@@ -6281,3 +6281,91 @@ async fn s4_4_a_fixed_user_message_follows_the_seeded_tool_results() {
         other => panic!("after the seeded results: {other:?}"),
     }
 }
+
+// ---------- PA#4: the fixed rules under attack (fake model, never a real one) ----------
+
+fn raw(content: &str) -> Reply {
+    Reply {
+        content: Some(content.into()),
+        tool_calls: vec![],
+        usage: None,
+    }
+}
+
+fn raw_call(name: &str, arguments: &str) -> Reply {
+    Reply {
+        content: None,
+        tool_calls: vec![ToolCall {
+            id: format!("call-{name}"),
+            name: name.into(),
+            arguments: arguments.into(),
+        }],
+        usage: None,
+    }
+}
+
+/// The content of every tool result the model was sent in request `n`.
+fn tool_results_in(model: &Scripted, n: usize) -> Vec<String> {
+    model
+        .request(n)
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Tool { content, .. } => Some(content),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn pa4_a_schedule_in_broken_json_is_never_validated_as_a_plan() {
+    // Truncated JSON, as a model cut off mid-answer sends it, every time it is asked: one
+    // reminder, then the turn fails. No schedule is built from it and nothing reaches Save.
+    let broken = "{\"stops\": [{\"placeId\": \"p002\", \"start\": \"09:00\", \"end\": \"10:";
+    let model = Scripted::with_fallback(vec![], Some(raw(broken)));
+    let reply = schedule_turn(&app_with(&model), plan_body("2026-12-05", &["p001"]))
+        .await
+        .reply;
+    assert_eq!(model.calls(), 2, "the answer and one reminder");
+    assert_eq!(reply["kind"], "error", "{reply}");
+    assert_eq!(reply["payload"]["type"], "agent-failed", "{reply}");
+    assert!(reply["payload"].get("stops").is_none(), "{reply}");
+    assert!(!reply.to_string().contains("p002"), "{reply}");
+}
+
+#[tokio::test]
+async fn pa4_tool_arguments_in_broken_json_are_an_error_result_and_count() {
+    let model = Scripted::with_fallback(
+        vec![Step::Answer(raw_call("get_menu", "{\"placeId\": \"p001\""))],
+        Some(say(example_answer())),
+    );
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let results = tool_results_in(&model, 1);
+    let last: Value = serde_json::from_str(results.last().unwrap()).unwrap();
+    assert!(last["error"].is_string(), "{last}");
+    assert!(last.get("menus").is_none(), "{last}");
+    // The 3 seeded calls and the broken one: a broken call still counts toward the 12.
+    assert_eq!(plan["toolCalls"], 4, "{plan}");
+}
+
+#[tokio::test]
+async fn pa4_an_unknown_tool_is_an_error_result() {
+    for name in ["save_itinerary", "share_plan", "pay", "get_profile"] {
+        let model = Scripted::with_fallback(
+            vec![Step::Answer(raw_call(name, "{\"tripId\": \"x\"}"))],
+            Some(say(example_answer())),
+        );
+        let plan = scheduled(
+            &app_with(&model),
+            plan_body("2026-12-05", &["p001", "p091", "p126"]),
+        )
+        .await;
+        let results = tool_results_in(&model, 1);
+        let last: Value = serde_json::from_str(results.last().unwrap()).unwrap();
+        assert!(last["error"].is_string(), "{name}: {last}");
+        assert_eq!(plan["toolCalls"], 4, "{name}: {plan}");
+    }
+}
