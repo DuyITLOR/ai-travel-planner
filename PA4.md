@@ -57,7 +57,7 @@ Names only; the values are in the file attached on Classroom, beside the zip, ne
 ## The eval gate
 
 Job `eval` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), on every pull request, every push
-to `main`, every `pa*` tag and `workflow_dispatch`. It is to be a required status check on `main` (TODO: confirm once set in branch protection), beside
+to `main`, every `pa*` tag and `workflow_dispatch`. It is a required status check on `main` (ruleset *Protect main*, since 2026-12-15, before PR #73), beside
 `lint`, `format`, `typecheck` and `test`.
 
 1. Fails at once, with an error, when `secrets.LLM_GATEWAY_API_KEY` is empty (a fork's pull request gets
@@ -79,8 +79,9 @@ to `main`, every `pa*` tag and `workflow_dispatch`. It is to be a required statu
 wettest frozen day and two days past the forecast window. The four dev requests add what ours do not
 repeat: `d03` caps 200,000 / 400,000 / none, `d04` two days for four members with no caps, `d08` five
 members with caps 100,000 / 150,000 (the tightest dev group), `d12` 100,000 for a 4-hour morning. Why
-not the full set on every pull request: Gemini's free tier allows few requests per minute and per day,
-and the deployment uses the same key; 17 calls paced 4 s apart take about 2 minutes.
+not the full set on every pull request: Gemini's free tier allows few requests per minute and per day;
+17 calls paced 4 s apart take about 2 minutes. The CI key is its own key (`pa4-ci-marking`), not the
+deployment's.
 
 **Full set on the tagged commit:** on a `pa4*` tag and on `workflow_dispatch` the job runs all 12 dev
 requests and all 13 own requests, 25 model calls.
@@ -91,24 +92,52 @@ one plan (1,257 × 0.30 + 130 × 2.50) / 10⁶ ≈ US$0.0007; a pull-request run
 a full run 25 × 0.0007 ≈ **US$0.018**. At most twice that if every ranking call is retried once. On the
 free tier the charge is 0; the figure is what the same run costs on a paid key.
 
+**Measured** on the three full runs below (`usage.jsonl` of each artifact): 31,717 input + 2,781 output
+tokens for 25 plans in runs 2 and 3, (31,717 × 0.30 + 2,781 × 2.50) / 10⁶ ≈ **US$0.016 per full CI run**;
+run 1 used 25,550 + 2,238 tokens (five ranking calls got 503 and used no tokens).
+
 CI run for the tag: TODO (link to the `eval` job of the run on `pa4`).
 
 ## Blocked PR
 
-TODO: the pull request where `eval` went red and the merge was blocked, the failing job, and the commit
-that fixed the agent (not the data). PR #…, fixing commit ….
+[PR #73](https://github.com/DuyITLOR/ai-travel-planner/pull/73) is a **deliberate check of the gate**: its
+first commit [`6e87ed6`](https://github.com/DuyITLOR/ai-travel-planner/commit/6e87ed6) (`feat(agent-cli): plan a group to its highest cap...`) makes
+`per_member_limit` use the highest cap of a group instead of the lowest, the change an assistant offers
+when asked to "not hold the richer members back". We made it on purpose, and said so in the PR, to see
+the gate go red on a real agent bug.
+
+- The [`eval` job](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49517209029/job/152446916994)
+  went red: `eval.mjs` found `OVER_CAP` on own request `o12` (m1 spends 350,000 VND over the lowest cap
+  150,000) and on dev `d03` (215,000 over 200,000), `FAIL (1 plan(s) with violations)` on each set.
+  `test` went red too (`trip_eval_injection.rs`). The PR showed *Merging is blocked* (ruleset, `eval`
+  required).
+- The fixing commit [`03bf202`](https://github.com/DuyITLOR/ai-travel-planner/commit/03bf202) changes the
+  agent, not the data: `per_member_limit` takes the lowest cap again, and a new test
+  `trip_eval_rules.rs::the_plan_limit_is_the_lowest_cap_when_the_caps_differ` fails with `.max()`. The
+  [next run](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49522173769) was green on all six
+  checks and the PR was merged as `d368764`. `eval.mjs`, `eval/dev-set` and `data/` were not touched.
 
 ## Three repeated dev runs
 
-TODO: three runs of the same commit (`<hash>`) on `eval/dev-set/requests.jsonl` with the real model.
+Three `workflow_dispatch` runs of the same commit `d368764` (`main` after PR #73), full set: all 12 dev
+requests and all 13 own requests, real model, one after another on 2026-12-16. Each artifact was also
+scored again on our machine with the published `eval.mjs`; the numbers agree with the job's report.
 
-| Run | Requests that changed between pass and fail (vs run 1) | Tool-structure rate | p90  | Report |
-| --- | ------------------------------------------------------ | ------------------- | ---- | ------ |
-| 1   | —                                                      | TODO                | TODO | TODO   |
-| 2   | TODO                                                   | TODO                | TODO | TODO   |
-| 3   | TODO                                                   | TODO                | TODO | TODO   |
+| Run | `eval` job | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: tool structure | Own: p90 | Gate |
+| --- | ---------- | ------------------------- | ------------------- | -------- | ------------------- | -------- | ---- |
+| 1 | [152692232875](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49586606015/job/152692232875) | 0 of 12 | 100% (75/75) | 15.5 s | 100% (82/82) | 15.1 s | **red**: 5 requests had no model answer |
+| 2 | [152704244455](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49589934566/job/152704244455) | 0 of 12 | 100% (75/75) | 6.7 s | 100% (82/82) | 19.1 s | green |
+| 3 | [152716793976](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49593420348/job/152716793976) | 0 of 12 | 100% (75/75) | 14.4 s | 100% (82/82) | 13.5 s | green |
 
-Lowest and highest tool-structure rate: TODO / TODO. Lowest and highest p90: TODO / TODO.
+- **Requests that changed between pass and fail under `eval.mjs`: 0** of 25 across the three runs; every
+  plan passed every rule each time.
+- **Tool-structure rate:** lowest 100%, highest 100% (the tool calls are made by code, not by the model).
+  **p90 on the dev set:** lowest 6.7 s, highest 15.5 s (own set: 13.5 s to 19.1 s).
+- **What did change:** in run 1 Gemini answered `503 Service Unavailable` to the ranking call of `o01`,
+  `o05`, `o07`, `o08` and `d01` (twice each, with the retry). Those plans fell back to the order by
+  interests and still passed `eval.mjs`, but the gate's step *Every request was answered by the model*
+  failed the job, as it should: a green gate means the model ran. The non-determinism we see is in the
+  provider's availability and in the timings, not in the rules.
 
 ## Fixed rules → tests
 
