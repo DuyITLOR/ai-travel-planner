@@ -9,6 +9,11 @@
 # systemd unit capped at 1.8 GB RAM / 1.5 CPU with CARGO_BUILD_JOBS=1. A pull request from a fork
 # never reaches that machine: it runs on a GitHub-hosted runner instead (the repo is public), and
 # fork runs also need a maintainer's approval (Settings → Actions → all outside collaborators).
+#
+# `eval` (PA#4 gate) runs the agent command with the REAL model on requests, writes the plans and
+# the tool log inside the job (never the committed runs/), then scores them with the published
+# eval/eval.mjs and data/. Any nonzero exit fails the job. See PA4.md "The eval gate" for the subset
+# and the cost of one run.
 name: CI
 
 on:
@@ -16,6 +21,7 @@ on:
   push:
     branches: [main]
     tags: ['pa*']
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -149,3 +155,127 @@ jobs:
           workspaces: apps/api
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+
+  # The eval gate. On a pull request and a push to main: all 13 own requests (eval/own) plus 4 dev
+  # requests, d03 (caps 200,000 / 400,000 / none), d04 (two days, group of 4, no caps), d08 (five
+  # members, caps 100,000 / 150,000) and d12 (100,000 for a 4-hour morning): every money rule and the
+  # multi-day path, 17 model calls. On a `pa4*` tag and workflow_dispatch: the full dev set (12) and
+  # all own requests (13), 25 model calls.
+  # Cost at gemini-3.5-flash-lite prices (US$0.30 / 1M in, US$2.50 / 1M out; PA3 measured 1,257 in +
+  # 130 out per plan, about US$0.0007): about US$0.012 a PR run, US$0.018 a full run; at most twice
+  # that if every ranking call is retried once. --pace keeps it under the free tier's requests per
+  # minute. The key is the repository secret LLM_GATEWAY_API_KEY, never a file. A fork's pull
+  # request gets no secrets: the job then fails with an error, it never passes without the model.
+  eval:
+    name: eval
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","travel"]') }}
+    timeout-minutes: 60
+    env:
+      LLM_GATEWAY_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai
+      LLM_GATEWAY_MODEL: gemini-3.5-flash-lite
+      EVAL_PACE: '4'
+      EVAL_FULL: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/pa4') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: The model key is available
+        env:
+          LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
+        run: |
+          if [ -z "$LLM_GATEWAY_API_KEY" ]; then
+            echo "::error title=eval gate::secrets.LLM_GATEWAY_API_KEY is not available (a pull request from a fork gets no secrets). The gate cannot run the real model, so it fails instead of passing."
+            exit 1
+          fi
+      # Full history, to compare eval/ and data/ with the commit that holds the published copies.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=$HOME/.cache/travel-target" >> "$GITHUB_ENV"
+      # eval.mjs needs Node 22 or later (eval/README.md); the rest of the repo stays on .nvmrc.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          # This job installs no pnpm; without this, setup-node v5 reads packageManager and looks for it.
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          workspaces: apps/api
+      # 60dae77 is main at the pa3 tag: eval/ as published on December 10, data/ as the product
+      # owners published it. A change to either fails the gate here, before any model call.
+      - name: The eval and the data are the published ones
+        run: git diff --exit-code 60dae77 -- eval/eval.mjs eval/dev-set data
+      - name: Build the agent command
+        run: cargo build --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval
+      - name: Choose the dev requests
+        run: |
+          mkdir -p out/own out/dev
+          if [ "$EVAL_FULL" = "true" ]; then
+            cp eval/dev-set/requests.jsonl out/dev/requests.jsonl
+            want=12
+          else
+            grep -E '"id":"(d03|d04|d08|d12)"' eval/dev-set/requests.jsonl > out/dev/requests.jsonl
+            want=4
+          fi
+          got=$(grep -c . out/dev/requests.jsonl)
+          echo "dev requests: $got (full: $EVAL_FULL)"
+          test "$got" -eq "$want"
+      - name: Run the agent on our own requests, real model
+        env:
+          LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
+          AGENT_PROMPT_LOG: out/own/prompt-log.jsonl
+        run: |
+          cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
+            --require-model --pace "$EVAL_PACE" \
+            --data data --requests eval/own/requests.jsonl --out out/own
+      - name: Run the agent on the dev requests, real model
+        env:
+          LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
+          AGENT_PROMPT_LOG: out/dev/prompt-log.jsonl
+        run: |
+          cargo run --manifest-path apps/api/Cargo.toml --release --locked --bin agent_eval -- \
+            --require-model --pace "$EVAL_PACE" \
+            --data data --requests out/dev/requests.jsonl --out out/dev
+      # A ranking call that failed falls back to interests and still passes the rules; the gate is
+      # about the model, so every request must have had a model answer (prompt tokens reported).
+      - name: Every request was answered by the model
+        run: |
+          node -e '
+            const fs = require("fs");
+            let bad = 0;
+            for (const set of ["own", "dev"]) {
+              const want = fs.readFileSync(set === "own" ? "eval/own/requests.jsonl" : "out/dev/requests.jsonl", "utf8").split("\n").filter(Boolean).length;
+              const lines = fs.readFileSync(`out/${set}/usage.jsonl`, "utf8").split("\n").filter(Boolean).map(JSON.parse);
+              if (lines.length !== want) { console.error(`${set}: ${lines.length} usage lines, ${want} requests`); bad++; }
+              for (const u of lines) {
+                console.log(`${set} ${u.requestId}: ${u.modelCalls} call(s), ${u.promptTokens} + ${u.completionTokens} tokens`);
+                if (!(u.promptTokens > 0)) { console.error(`${set} ${u.requestId}: no model answer`); bad++; }
+              }
+            }
+            process.exit(bad ? 1 : 0);
+          '
+      - name: eval.mjs on our own requests
+        run: |
+          set -o pipefail
+          node eval/eval.mjs --data data --requests eval/own/requests.jsonl \
+            --plans out/own/plans.jsonl --tools out/own/tool-log.jsonl \
+            --json out/own/eval-summary.json | tee out/own/eval-report.txt
+      - name: eval.mjs on the dev requests
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          node eval/eval.mjs --data data --requests out/dev/requests.jsonl \
+            --plans out/dev/plans.jsonl --tools out/dev/tool-log.jsonl \
+            --json out/dev/eval-summary.json | tee out/dev/eval-report.txt
+      - name: Upload plans, tool logs and eval reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: warn

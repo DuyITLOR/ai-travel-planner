@@ -346,6 +346,38 @@ async fn s3_2_the_lowest_cap_binds_every_member() {
     assert!(w.itineraries.is_empty());
 }
 
+/// PA#4 human gate: a schedule the agent made and the user then changed is validated again at
+/// Save. The body says `source: agent`, which buys nothing: the edit that breaks the lowest cap
+/// is refused and nothing reaches the group; the same schedule within the cap is saved.
+#[tokio::test]
+async fn pa4_an_agent_schedule_edited_by_the_user_is_validated_again_at_save() {
+    let w = world(10_000_000).await;
+    w.trips
+        .set_cap(MINH, w.trip, MINH, Some(100_000))
+        .await
+        .unwrap();
+    // As the agent left it: 95 000 đ a person (one of p001-a, one of p002-a), within 100 000 đ.
+    let mut agent = example(Some(w.trip));
+    agent["source"] = json!("agent");
+    agent["stops"][0]["items"][0]["quantity"] = json!(1);
+    // The user raised p001-a to 2 in review: 105 000 đ a person, over MINH's cap.
+    let mut edited = agent.clone();
+    edited["stops"][0]["items"][0]["quantity"] = json!(2);
+
+    let res = save(&w, LINH, edited).await;
+    assert_problem(&res, ProblemType::PlanRejected);
+    assert!(
+        rules(&res).contains(&"over-budget".to_string()),
+        "{}",
+        res.json
+    );
+    assert!(w.itineraries.is_empty(), "the edit never reached the group");
+
+    let res = save(&w, LINH, agent).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["source"], "agent");
+}
+
 #[tokio::test]
 async fn s3_2_a_saved_trip_itinerary_carries_the_group_limits() {
     let w = world(1_000_000).await;

@@ -1503,4 +1503,37 @@ mod tests {
             assert_error(&scheduled("validate_plan", &args), &args);
         }
     }
+
+    /// PA#4 (human gate): the agent has no tool that writes, shares or pays. Every tool it is
+    /// offered reads the data or works out a figure, and any other name is an error in both turns.
+    #[tokio::test]
+    async fn no_tool_writes_shares_or_pays_and_any_other_name_is_an_error() {
+        const READ_OR_COMPUTE: [&str; 7] = [
+            "get_profile",
+            "search_places",
+            "get_menu",
+            "get_travel_time",
+            "get_weather",
+            "compute_cost",
+            "validate_plan",
+        ];
+        for spec in suggest_specs().iter().chain(schedule_specs().iter()) {
+            let name = spec["function"]["name"].as_str().unwrap();
+            assert!(READ_OR_COMPUTE.contains(&name), "{name} is offered");
+        }
+        for name in [
+            "save_itinerary",
+            "share_plan",
+            "pay",
+            "book_table",
+            "send_email",
+            "delete_itinerary",
+            "update_trip",
+            "set_cap",
+        ] {
+            let args = json!({ "tripId": "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22" });
+            assert_error(&suggested(name, &args).await, &json!(name));
+            assert_error(&scheduled(name, &args), &json!(name));
+        }
+    }
 }
