@@ -312,42 +312,58 @@ impl ToolChoice {
 
 /// The `messages` array of a `/chat/completions` request. The prompt log (`agent::prompt_log`,
 /// contract section 4.9) writes the same array, so what it shows is what the gateway gets.
+///
+/// The leading system messages (the turn's prompt, then the group note) go as one, joined by a
+/// blank line: Gemini's OpenAI-compatible endpoint keeps only one system message (section 4.9).
 pub fn messages_json(messages: &[Message]) -> Vec<Value> {
-    messages
+    let lead = messages
         .iter()
-        .map(|m| match m {
-            Message::System(text) => json!({ "role": "system", "content": text }),
-            Message::User(text) => json!({ "role": "user", "content": text }),
-            Message::Assistant {
-                content,
-                tool_calls,
-            } => {
-                let mut v = json!({ "role": "assistant", "content": content });
-                // Some gateways refuse an empty `tool_calls` array.
-                if !tool_calls.is_empty()
-                    && let Some(obj) = v.as_object_mut()
-                {
-                    obj.insert(
-                        "tool_calls".into(),
-                        tool_calls
-                            .iter()
-                            .map(|c| {
-                                json!({
-                                    "id": c.id,
-                                    "type": "function",
-                                    "function": { "name": c.name, "arguments": c.arguments },
-                                })
+        .take_while(|m| matches!(m, Message::System(_)))
+        .count();
+    let mut out = Vec::with_capacity(messages.len());
+    if lead > 0 {
+        let joined: Vec<&str> = messages[..lead]
+            .iter()
+            .filter_map(|m| match m {
+                Message::System(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        out.push(json!({ "role": "system", "content": joined.join("\n\n") }));
+    }
+    out.extend(messages[lead..].iter().map(|m| match m {
+        Message::System(text) => json!({ "role": "system", "content": text }),
+        Message::User(text) => json!({ "role": "user", "content": text }),
+        Message::Assistant {
+            content,
+            tool_calls,
+        } => {
+            let mut v = json!({ "role": "assistant", "content": content });
+            // Some gateways refuse an empty `tool_calls` array.
+            if !tool_calls.is_empty()
+                && let Some(obj) = v.as_object_mut()
+            {
+                obj.insert(
+                    "tool_calls".into(),
+                    tool_calls
+                        .iter()
+                        .map(|c| {
+                            json!({
+                                "id": c.id,
+                                "type": "function",
+                                "function": { "name": c.name, "arguments": c.arguments },
                             })
-                            .collect(),
-                    );
-                }
-                v
+                        })
+                        .collect(),
+                );
             }
-            Message::Tool { call_id, content } => {
-                json!({ "role": "tool", "tool_call_id": call_id, "content": content })
-            }
-        })
-        .collect()
+            v
+        }
+        Message::Tool { call_id, content } => {
+            json!({ "role": "tool", "tool_call_id": call_id, "content": content })
+        }
+    }));
+    out
 }
 
 /// The top-level `usage` of a chat completion. A gateway that leaves it out, or sends it
