@@ -1,0 +1,77 @@
+{
+  "ask": "Thứ bảy 19/12/2026 đi 3 người, từ 9h tới 18h, mỗi người tối đa 400k, thích bảo tàng, cà phê và ăn vặt",
+  "callsWithoutUsage": 0,
+  "complete": true,
+  "completionTokens": 1181,
+  "cost": {
+    "budgetPerPersonVnd": 400000,
+    "people": 3,
+    "perPersonVnd": 231000,
+    "totalVnd": 693000
+  },
+  "droppedNotInSchedule": true,
+  "everyStopWasKept": true,
+  "model": "gemini-3.5-flash-lite",
+  "modelCalls": 5,
+  "offered": [
+    "p001",
+    "p126",
+    "p091",
+    "p002",
+    "p004",
+    "p005",
+    "p127",
+    "p128",
+    "p092",
+    "p093"
+  ],
+  "pinnedInSchedule": true,
+  "plan": {
+    "limitReached": false,
+    "seconds": 7.442,
+    "toolCalls": 8
+  },
+  "planner": true,
+  "promptTokens": 16477,
+  "ruleWarnings": 1,
+  "schedule": {
+    "kind": "schedule",
+    "limitReached": false,
+    "seconds": 4.596,
+    "toolCalls": 5
+  },
+  "selection": {
+    "droppedIds": [
+      "p127",
+      "p128",
+      "p092",
+      "p093"
+    ],
+    "pinnedIds": [
+      "p004"
+    ],
+    "placeIds": [
+      "p001",
+      "p126",
+      "p091",
+      "p002",
+      "p004",
+      "p005"
+    ]
+  },
+  "startedAt": "2026-12-15T03:17:24.148204+00:00",
+  "stops": [
+    "p004",
+    "p001",
+    "p091",
+    "p126"
+  ],
+  "suggest": {
+    "kind": "candidates",
+    "limitReached": false,
+    "seconds": 2.846,
+    "toolCalls": 3
+  },
+  "violations": [],
+  "wallSeconds": 8.045
+}

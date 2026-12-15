@@ -67,6 +67,9 @@ pub trait ItineraryStore: Send + Sync {
     /// Replaces the whole itinerary; `created_at` stays.
     fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary>;
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()>;
+    /// `pinnedIds` of the latest `selection` message of `conversation` (contract section 3.2
+    /// "Điểm đã ghim"); none when it has no such message or is not the caller's.
+    fn pinned_ids(&self, user: Uuid, conversation: Uuid) -> StoreFuture<'_, Vec<String>>;
 }
 
 /// Itineraries kept in memory, for tests. Follows the rules of
@@ -82,6 +85,9 @@ struct Inner {
     accounts: HashSet<Uuid>,
     /// Conversations and their owners, for `conversation_id`.
     conversations: HashMap<Uuid, Uuid>,
+    /// The `pinnedIds` of each conversation's latest `selection` message (contract section 3.2
+    /// "Điểm đã ghim"), as `agent_messages` holds them.
+    pins: HashMap<Uuid, Vec<String>>,
     /// Members of each trip, as `trip_members` holds them.
     trip_members: HashMap<Uuid, HashSet<Uuid>>,
     itineraries: HashMap<Uuid, (Uuid, Itinerary)>,
@@ -105,6 +111,8 @@ impl Inner {
         input.conversation_id = input
             .conversation_id
             .filter(|c| self.conversations.get(c) == Some(&user));
+        // Read for the pins on Save only, never stored (contract section 3.2).
+        input.day_conversations.clear();
         input
     }
 
@@ -168,6 +176,15 @@ impl InMemoryItineraryStore {
     /// Registers an agent conversation of `user`.
     pub fn insert_conversation(&self, user: Uuid, conversation: Uuid) {
         self.lock().conversations.insert(conversation, user);
+    }
+
+    /// Records a `selection` message in `conversation` with these `pinnedIds`; it becomes the
+    /// conversation's latest one.
+    pub fn insert_selection(&self, conversation: Uuid, pinned: &[&str]) {
+        self.lock().pins.insert(
+            conversation,
+            pinned.iter().map(|id| (*id).to_string()).collect(),
+        );
     }
 
     pub fn len(&self) -> usize {
@@ -285,6 +302,16 @@ impl ItineraryStore for InMemoryItineraryStore {
             inner.itineraries.insert(id, (user, itinerary.clone()));
             Ok(itinerary)
         })
+    }
+
+    fn pinned_ids(&self, user: Uuid, conversation: Uuid) -> StoreFuture<'_, Vec<String>> {
+        let inner = self.lock();
+        let pins = if inner.conversations.get(&conversation) == Some(&user) {
+            inner.pins.get(&conversation).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Box::pin(async move { Ok(pins) })
     }
 
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()> {

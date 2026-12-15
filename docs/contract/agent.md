@@ -671,7 +671,11 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   server không chạy `get_travel_time` (nó cần 2–12 điểm và sẽ chỉ trả lỗi), nên chỉ có `get_menu` và
   `get_weather`. Prompt hệ thống của lượt nêu đúng các tool server đã chạy, theo thứ tự (dạng
   `Server đã gọi sẵn get_menu, get_weather`), và đúng số lần gọi tool model còn lại sau chúng (dạng
-  `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy.
+  `còn <n> lần gọi tool`); không chạy lần nào thì nói vậy. Sau các lượt tool server tự chạy là **một tin
+  `user`** cố định, `Kết quả các lần gọi tool server chạy sẵn ở trên. Hãy xếp lịch.`: lần gọi tool do server
+  tạo không có chữ ký của model, và endpoint OpenAI-compat của Gemini trả `400` khi lượt hiện tại (sau tin
+  `user` cuối) có lần gọi tool như vậy, nên không có tin này thì mọi lượt 4.2 trên Gemini thành
+  `agent-unavailable`. Tin này không mang dữ liệu nào. Không chạy lần nào thì không có tin này.
 - Chạm giới hạn ở 4.2 (một lần gọi tool bị từ chối, hết thời gian hay hết vòng sửa) mà đã có bản lịch: tin
   `schedule` với bản tốt nhất (ít vi phạm nhất), `limitReached` là `true` và `warnings` ghi giới hạn đã chạm. Chạm giới hạn ở 4.1: tin `candidates` với `limitReached`
   `true` (mục 4.1).
@@ -715,16 +719,23 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 | `unknown-item`          | model chọn một món không thuộc điểm đó. Món đó bị bỏ khỏi `items`                                             |
 | `outside-trip-window`   | điểm bắt đầu trước `request.start`, kết thúc sau `request.end`, hoặc `end` không sau `start`                 |
 | `overlap`               | điểm bắt đầu trước khi điểm trước kết thúc (chạm nhau thì được)                                              |
-| `outside-opening-hours` | khoảng `start`–`end` của điểm không nằm trọn trong một khung mở cửa của ngày đó (`opening_hours`, khung qua nửa đêm như `["17:00","26:00"]` tính tới 02:00 hôm sau) |
-| `travel-too-long`       | khoảng trống giữa hai điểm liền nhau ngắn hơn `travel_times.minutes`. Bằng đúng thì được                      |
+| `outside-opening-hours` | khoảng `start`–`end` của điểm không nằm trọn trong một khung mở cửa của ngày đó (`opening_hours`, khung qua nửa đêm như `["17:00","26:00"]` tính tới 02:00 hôm sau). Điểm vắt qua giờ nghỉ trưa (vd `10:00`–`14:00` khi mở `07:00`–`11:30` và `13:30`–`17:00`) không nằm trọn trong khung nào nên là vi phạm |
+| `travel-too-long`       | khoảng trống giữa hai điểm liền nhau ngắn hơn `travel_times.minutes`. Bằng đúng thì được. `travel_times` không có số phút từ điểm trước tới điểm này (không biết đường đi) cũng là vi phạm này, trừ khi điểm đã là `overlap` (không có khoảng trống nào để đi). Cùng một điểm hai lần liền nhau là 0 phút |
 | `rain-outdoor`          | điểm ngoài trời (`indoor_outdoor` = `outdoor`) mà trong khoảng `start`–`end` có giờ khả năng mưa **trên 60%**. Chỉ xét khi `day` nằm trong 7 ngày dự báo kể từ hôm nay (giờ Việt Nam) và server có dự báo. Không có dự báo (ngày ngoài 7 ngày, hoặc nguồn thời tiết lỗi) thì không có vi phạm này, nhưng mỗi điểm ngoài trời có một cảnh báo `rain-unchecked` (RuleWarning, mục 3) với `placeId` là điểm đó; điểm trong nhà thì không. Nguồn không có số theo giờ thì dùng số cao nhất của ngày cho mọi giờ |
 | `over-budget`           | `cost.perPersonVnd` lớn hơn `cost.budgetPerPersonVnd` (mức mỗi người hiệu lực, mục 3). Bằng thì được          |
 | `over-group-budget`     | request có `groupBudgetVnd` và `cost.totalVnd` lớn hơn nó. Bằng thì được                                      |
-| `pinned-missing`        | chỉ `/agent/schedule`: một id trong `pinnedIds` của request không có trong `stops`. `placeId` là điểm đó. Lịch đã lưu (`/itineraries`) không mang ghim nên không có luật này |
+| `no-item`               | chỉ lúc lưu lịch (`POST`/`PUT /itineraries`): một điểm dừng có `items` thiếu hay rỗng (`docs/contract/itineraries.md` mục 3.2 "Món ở mỗi điểm"). Lịch Agent dựng không có vi phạm này: xem "Món ở mỗi điểm" dưới bảng |
+| `pinned-missing`        | `/agent/schedule`: một id trong `pinnedIds` của request không có trong `stops`. `placeId` là điểm đó. Lưu lịch (`POST`/`PUT /itineraries`) có `conversationId` cũng chạy luật này với `pinnedIds` của tin `selection` gần nhất của cuộc chat (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim") |
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
 `travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
 `pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch.
+
+**Món ở mỗi điểm.** Một điểm dừng của lịch Agent (câu trả lời cuối, `validate_plan`, lịch server tự xếp) mà model
+không chọn món nào thì server thêm **một món rẻ nhất** của điểm đó trong `menu_items` (giá bằng nhau thì món
+đứng trước trong dữ liệu), `quantity` 1, **trước** khi chạy bộ luật, nên tiền của món đó tính vào `cost` và
+`over-budget` như mọi món. Món do code chọn từ dữ liệu, không phải model. Như vậy mọi lịch Agent dựng đều lưu được
+mà không vướng `no-item`.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -874,9 +885,23 @@ chữ không phải kết quả tool, và kết quả tool.
   phút đi xe máy giữa hai điểm của nó, khả năng mưa của một giờ trong đó hay số tiền vượt; ngoài vòng sửa
   không câu nhắc nào mang dữ liệu điểm.
 
+Mỗi request có **đúng một** tin `system`, là tin đầu tiên: prompt hệ thống của lượt, rồi (lượt có nhóm, ở 4.1
+và ở bước lập kế hoạch) câu báo nhóm, cách nhau một dòng trống. Endpoint OpenAI-compatible của Gemini chỉ giữ
+một tin `system`: lần chạy nhóm ngày 15 Dec 2026 gửi hai tin, bước lập kế hoạch chỉ còn 159 token đầu vào
+(mất prompt) và model trả sai định dạng hai lần, nên lượt nhóm thành câu hỏi.
+
 **Dữ liệu điểm** (giờ mở cửa, món, giá, phút đi đường, thời tiết) chỉ tới model qua **kết quả tool** của
 4.4, kể cả các lần gọi server tự chạy (lượt tìm của bước lập kế hoạch, ba lần gọi khi mở lượt 4.2), và
 lời vi phạm của vòng sửa nói trên. Hồ sơ chỉ tới model qua `get_profile` (`interests`, `visitedPlaceIds`).
+
+**Agent CLI (`turn` `eval`, `apps/api/src/bin/agent_eval.rs`)** chạy theo kiến trúc dự phòng của brief
+(mục 5): code gọi tool theo thứ tự cố định, model chỉ xếp hạng. Tin của người dùng là mã sở thích, số
+ngày, khung giờ, mức chi mỗi người và **kết quả của các lần `search_places`** của request đó, tối đa **30**
+điểm, mỗi điểm một dòng (mã, tên, loại, quận, trong nhà/ngoài trời, mã sở thích, giá món rẻ nhất), không
+bao giờ cả 150 điểm. `search_places` của CLI chỉ trả điểm đủ điều kiện ứng viên, mở cửa ngày đó trong
+khung giờ, có món rẻ nhất không quá mức chi mỗi người của request, xếp theo số sở thích chung với các
+thành viên (lấy từ request, như phiên, không từ tham số), nhiều trước; tối đa 30 điểm mỗi lần gọi. Tham
+số ghi vào tool log vẫn chỉ là `date` của `eval/README.md`.
 
 Không bao giờ có: tên hiển thị, email, số điện thoại, id người dùng (`sub` của token), claim nào khác của
 token, id cuộc chat, tên hay email thành viên nhóm. Server không đọc tên hay email để gửi; chỉ chữ người
@@ -948,3 +973,9 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | `limitReached` (mục 3, 4.1, 4.4) chỉ `true` khi một giới hạn thật sự chạm: một lần gọi tool bị từ chối (vượt phần còn lại trong lượt, trả ở lượt không có tool, hay lần server tự chạy khi mở 4.2 không còn phần), hết thời gian, hết vòng sửa, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối rồi trả lời là `false`. Ở lượt không có tool model vẫn được sửa lịch theo vòng sửa. Trước đây `limitReached` bật ngay khi số lần gọi bằng mức trần, nên một lượt 4.1 bình thường dùng đủ 7 lần và lượt 4.2 bình thường dùng đủ 5 lần đều bị cảnh báo đỏ. |
 | 14 Dec 2026 | Phần thời gian (4.4): lượt 4.1 của kế hoạch có 65 giây, lượt 4.2 giữ 25 giây (trước đây 50 và 40); lần gọi lập kế hoạch dùng tối đa 3/5 thời gian còn lại của lượt (trước đây 1/3, tức khoảng 17 giây, ít hơn một lần gọi model đo được nên bước lập kế hoạch hay bị bỏ). Hết 65 giây ở 4.1 khi chưa biết `request` mà đã tìm được điểm thì trả tin `question` với `limitReached` kết thúc kế hoạch, thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 65 giây. Chia 7 và 5 lần gọi tool không đổi. |
 | 14 Dec 2026 | Thêm `toolCalls`, `seconds` trong `payload` của tin `error` (tin cũ đọc là `0`, `0`); chúng tính vào kế hoạch (4.4) như các tin khác. Trước đây tin `error` không ghi gì, nên một lượt tốn lần gọi tool rồi lỗi được thử lại với trọn phần cũ. Thêm bước 6a và lỗi `409 turn-in-progress` (problem type mới): gửi vào một cuộc khi lượt trước của nó chưa xong bị chặn, vì phần kế hoạch được đọc trước `202` nên hai request song song từng cùng nhận trọn phần còn lại. Trước đây gửi tiếp khi lượt trước chưa xong không bị chặn. |
+| 15 Dec 2026 | `pinned-missing` cũng chạy khi lưu lịch có `conversationId` (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim"). |
+| 15 Dec 2026 | `travel-too-long` (4.5) cũng khi `travel_times` không có số phút giữa hai điểm liền nhau (trước đây không có vi phạm nào, nên lịch qua luật dù không biết đường đi); trừ điểm đã `overlap`. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client), như các thay đổi breaking ở trên. Ghi rõ điểm vắt qua giờ nghỉ trưa là `outside-opening-hours` (không đổi hành vi). `items` của một điểm vẫn có thể rỗng: không có luật nào cho điểm không chọn món (`docs/contract/itineraries.md` mục 3.2). |
+| 15 Dec 2026 | Điểm dừng không có món: lúc lưu là vi phạm `no-item` (`docs/contract/itineraries.md` 3.2 "Món ở mỗi điểm"); trong lịch Agent, server thêm một món rẻ nhất của điểm đó, số lượng 1, trước khi chạy bộ luật (4.5 "Món ở mỗi điểm"). Thay cho câu "`items` của một điểm vẫn có thể rỗng" ở dòng trên. |
+| 15 Dec 2026 | Mỗi request tới gateway có đúng một tin `system` (4.9): câu báo nhóm nằm trong tin đó, sau prompt, không còn là tin `system` thứ hai mà Gemini bỏ đi. Không đổi gì với client. |
+| 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
+| 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |

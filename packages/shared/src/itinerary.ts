@@ -167,7 +167,9 @@ export type ItineraryInput = {
   tripId: string | null;
   origin: string | null;
   request: TripRequest;
-  days: { stops: ItineraryStopInput[] }[];
+  /** `conversationId` of a day: the agent chat that built it, read on Save for its pins only
+   * (section 3.2 "Điểm đã ghim"); not stored. */
+  days: { conversationId?: string | null; stops: ItineraryStopInput[] }[];
 };
 
 /** Section 2 of the contract: every problem type, its status, title and extra member. */

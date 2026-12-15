@@ -121,6 +121,19 @@ export function stopError(stop: DraftStop): string | null {
   return null;
 }
 
+/** Câu báo điểm chưa chọn món nào, hoặc `null`. Lúc lưu, điểm như vậy là vi phạm `no-item`
+ * (docs/contract/itineraries.md 3.2 "Món ở mỗi điểm"); `check` không báo luật này nên màn
+ * xếp thủ công tự báo và không cho bấm Lưu. */
+export function itemError(stop: DraftStop): string | null {
+  return stop.items.some((i) => i.quantity > 0)
+    ? null
+    : 'Chọn ít nhất một món ở điểm này (vé vào cửa cũng là một món).';
+}
+
+/** Số điểm chưa chọn món trên mọi ngày của bản nháp. */
+export const stopsWithoutItem = (days: DraftStop[][]) =>
+  days.reduce((n, day) => n + day.filter((s) => itemError(s) !== null).length, 0);
+
 /** Mọi ngày của bản nháp thành `days` của ItineraryInput (mục 3.2); `null` khi còn dòng sai. */
 export function toDayInputs(days: DraftStop[][]): ItineraryStopInput[][] | null {
   const out: ItineraryStopInput[][] = [];

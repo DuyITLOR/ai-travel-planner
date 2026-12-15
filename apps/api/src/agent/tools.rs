@@ -940,10 +940,37 @@ impl ScheduleContext<'_> {
         v
     }
 
+    /// Section 4.5 "Món ở mỗi điểm": a stop of a chosen place that the model left with no item
+    /// gets the place's cheapest item, quantity 1, so a schedule never holds a stop that Save
+    /// refuses as `no-item`. The item comes from the data, as in the server's own schedule.
+    fn with_an_item(&self, draft: &[DraftStop]) -> Vec<DraftStop> {
+        draft
+            .iter()
+            .map(|s| {
+                let mut s = s.clone();
+                if s.items.is_empty()
+                    && self.allowed.contains(&s.place_id)
+                    && let Some(m) = self
+                        .data
+                        .menus
+                        .get(&s.place_id)
+                        .and_then(|menu| menu.iter().min_by_key(|m| m.price_vnd))
+                {
+                    s.items.push(DraftItem {
+                        item_id: m.item_id.clone(),
+                        quantity: 1,
+                    });
+                }
+                s
+            })
+            .collect()
+    }
+
     /// Section 4.5 on a draft, with the trip day's rain when the forecast covers it.
     pub fn check(&self, draft: &[DraftStop]) -> Checked {
         let rain = self.briefing.rain(&self.request.day);
-        let mut checked = check_with(self.request, draft, self.allowed, self.data, rain.as_ref());
+        let draft = self.with_an_item(draft);
+        let mut checked = check_with(self.request, &draft, self.allowed, self.data, rain.as_ref());
         // Last in `violations`, in the order of `pinnedIds` (section 4.5).
         for id in self.pinned {
             if checked.stops.iter().any(|s| &s.place_id == id) {

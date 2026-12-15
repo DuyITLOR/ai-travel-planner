@@ -15,6 +15,8 @@ use crate::agent::model::{MenuItem, Place, parse_day};
 
 /// At most this many tool calls in one run (eval `TOOL_LIMIT`).
 pub const MAX_TOOL_CALLS: usize = 12;
+/// At most this many places in one `search_places` answer (docs/contract/agent.md 4.9).
+pub const MAX_SEARCH_RESULTS: usize = 30;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,12 +77,19 @@ impl<'a> Tools<'a> {
         self.req.interests.get(member).cloned().unwrap_or_default()
     }
 
-    /// Candidate places, open on `date` inside the requested hours when a date is given.
+    /// Candidate places for this trip, at most `MAX_SEARCH_RESULTS`: open on `date` inside the
+    /// requested hours when a date is given, with a cheapest item within the per-member budget,
+    /// most interests shared with the members first (then the order of the data). The interests
+    /// and the budget come from the request, as from a session, never from the arguments; the
+    /// log holds only the eval's `date`.
     pub fn search_places(&mut self, date: Option<&str>) -> Vec<Found> {
         let args = date.map_or_else(|| json!({}), |d| json!({ "date": d }));
         self.record("search_places", args);
         let day = date.and_then(parse_day);
-        self.data
+        let limit = self.req.per_member_limit();
+        let interests = self.req.all_interests();
+        let mut out: Vec<Found> = self
+            .data
             .places
             .iter()
             .filter(|p| self.data.is_candidate(p))
@@ -93,7 +102,13 @@ impl<'a> Tools<'a> {
                 })
             })
             .map(|p| found(p, self.data.menu(&p.id)))
-            .collect()
+            .filter(|f| f.cheapest_vnd <= limit)
+            .collect();
+        out.sort_by_key(|f| {
+            std::cmp::Reverse(f.interests.iter().filter(|c| interests.contains(c)).count())
+        });
+        out.truncate(MAX_SEARCH_RESULTS);
+        out
     }
 
     /// The menu of a place, cheapest first.

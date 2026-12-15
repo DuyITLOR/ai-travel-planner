@@ -21,30 +21,44 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
   never holds a model key. What reaches it: the text the user types in the planning chat, place
   ids and place data, interest codes of the travel profile, and the forecast. Never a name, an
   email or a user id (`Briefing` in `apps/api/src/agent/tools.rs`). The committed eval run (December
-  14, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
-  `runs/dev/prompt-log.jsonl`.
+  15, 2026) used `gemini-3.5-flash-lite` on the dev set only; every request it sent is in
+  `runs/dev/prompt-log.jsonl`. The local web-agent run of December 15 sent the requests in
+  `runs/web/prompt-log.jsonl`.
 - Prompts to Claude Code in PA#3 held our repository, the course documents and the published eval
   zip. Test accounts for local checks were created on the local Supabase with random passwords and
   deleted afterwards.
 
 ## Model and cost of one plan
 
-- Model: the web agent calls the model its server environment names (`LLM_GATEWAY_*`; the docs say
-  `gemini-3.5-flash`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
-  December 14, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
-  `gemini-3.5-flash` answered `503` on every try that evening.
+- Model: the web agent calls the model its server environment names (`LLM_GATEWAY_MODEL`, set to
+  `gemini-3.5-flash-lite`) through Google's OpenAI-compatible endpoint. The committed CLI run (`runs/dev`,
+  December 15, 2026) used `gemini-3.5-flash-lite` on the same endpoint, free tier, because
+  `gemini-3.5-flash` answered `503` on every try on the evening of December 14.
 - Tokens of one CLI plan, from `agent_eval`'s `usage.jsonl` of the committed run
   ([`runs/dev/usage.jsonl`](runs/dev/usage.jsonl)): 12 of 12 plans ranked by the model, one call each,
-  a mean of 5,222 input (4,806 to 5,507) and 155 output (63 to 243). Earlier, on 13/12/2026
+  a mean of 1,257 input (1,179 to 1,371) and 130 output (63 to 183), with at most 30 places in each
+  prompt. The run of December 14, whose prompts listed 131 to 149 of the 150 places, took 5,222 input
+  and 155 output on the same model. Earlier, on 13/12/2026
   ([`runs/tokens/`](runs/tokens/)): 5,078 input and 239 output on `gemini-3.5-flash` (3 plans answered;
   Google refused the rest with 503/429), 4,994 and 257 on a self-hosted `qwen3.6-27b` (12 plans).
-- Cost: (5,222 × US$0.30 + 155 × US$2.50) / 10⁶ = (1,566.6 + 387.5) / 10⁶ ≈ **US$0.0020 per plan** on
-  `gemini-3.5-flash-lite` at Google's listed price, about US$0.023 for the 12-request dev set. The
+- Cost: (1,257 × US$0.30 + 130 × US$2.50) / 10⁶ = (377.1 + 325.0) / 10⁶ ≈ **US$0.0007 per plan** on
+  `gemini-3.5-flash-lite` at Google's listed price, about US$0.0084 for the 12-request dev set
+  (15,088 input + 1,554 output tokens). The run of December 14 cost about US$0.0020 per plan. The
   December 13 measurement on `gemini-3.5-flash`: 5,078 × US$1.50 + 239 × US$9, divided by 10⁶ =
   US$0.0098 per plan, at the rates third-party trackers list (Google's own page no longer lists it). Our
   keys are on the free tier, so we pay nothing; Google allows `gemini-3.5-flash` 20 requests a day.
 - The web agent makes more model calls per plan (suggest and schedule turns that share 12 tool calls
-  and 90 s in all), so a web plan costs more than a CLI plan. We did not measure it.
+  and 90 s in all), so a web plan costs more than a CLI plan. Measured on one plan, locally and not on
+  the deployment ([`runs/web/`](runs/web/README.md), December 15, 2026, `gemini-3.5-flash-lite`, the web
+  agent's own routes with in-memory stores, driven by `web_agent_live`): 5 model calls, 8 tool calls,
+  7.4 s, 16,477 input and 1,181 output tokens, so (16,477 × US$0.30 + 1,181 × US$2.50) / 10⁶ = (4,943.1 +
+  2,952.5) / 10⁶ ≈ **US$0.0079 per web plan**, about 11 times a CLI plan. One plan is one sample.
+- A group plan on the web agent, measured the same way ([`runs/web/group/`](runs/web/README.md), December
+  15, 2026, `gemini-3.5-flash-lite`, `web_agent_live --group`: a trip of 3 members with their own caps and
+  interests, the frozen forecast of `data/weather.json` so the rain rule runs): 4 model calls, 7 tool
+  calls, 6.9 s, `limitReached` `false`, 12,244 input and 921 output tokens, so (12,244 × US$0.30 + 921 ×
+  US$2.50) / 10⁶ = (3,673.2 + 2,302.5) / 10⁶ ≈ **US$0.0060 per group plan**, about 8.5 times a CLI plan.
+  Also one sample.
 
 ## Entries
 
@@ -807,3 +821,145 @@ fix what it found; reading each round's result before the next one started; the 
 history as it is (`ca377c0` and the late Save tests stay, nothing rebased) and to keep the claimed total at
 94; and the decision to merge PR #67 and move the tag `pa3` to it, and the choice to commit the
 `gemini-3.5-flash-lite` run rather than wait for `gemini-3.5-flash`.
+
+## 2026-12-15 — three findings of a grading: offline install, the deployed model, pins on Save
+
+Tool: Claude Code (Opus subagent).
+Asked for: a fix of each of three findings of the grading (88/100), in small commits, the code one as
+contract, a failing test, then the code.
+Kept: the install steps of README and PA3.md now install the toolchain of `apps/api/rust-toolchain.toml`
+and run `cargo fetch --locked --manifest-path apps/api/Cargo.toml` after `pnpm install`, so the four checks
+also run with the network off (`bec75f3`; checked: `cargo fetch` exits 0, then `cargo test --locked
+--offline --no-run` builds every test).
+Kept: README, PA3.md and the cost section above name the deployed model: the server reads
+`LLM_GATEWAY_MODEL`, set to `gemini-3.5-flash-lite` like the committed dev run, because
+`gemini-3.5-flash` answered `503` during the run of December 14 (`7ad5580`). Tokens and cost are still
+measured on the CLI only, not on the deployment.
+Kept: Save re-checks the pins. A pin the model still left out after 2 repair rounds came back as a draft
+with `pinned-missing`, but `POST`/`PUT /itineraries` knew nothing of pins and could save it. Now, when the
+body's `conversationId` is a conversation of the caller, the server reads `pinnedIds` of that
+conversation's latest `selection` message from the database and adds a `pinned-missing` violation for each
+pinned place no stop holds, so the plan gets `422 plan-rejected` and nothing is stored. Contract
+`dde2273`, failing test `852a49b` (3 of its 5 tests failed with 201/200 instead of 422), code `39ef3b6`.
+The request body did not change, so neither the Zod schemas nor the web client did.
+Rejected: a `pinnedIds` list in the Save body. The client would decide its own check; the pins are already
+stored server-side in `agent_messages`.
+Rejected: reading the pins through the conversation store of `AppState`. The itinerary store already
+resolves the caller's conversation (a conversation of someone else is stored as `null`), so the pins are
+one more query of that store, acting as the caller under RLS; no migration.
+Rejected: the rule on read (`GET`) and on `POST /itineraries/check`: check has no conversation, and a read
+would query the chat on every view. The rule runs on save only, as the contract now says.
+Limits: a multi-day plan carries the conversation of its first day, so only that day's pins are re-checked
+on Save. The tests use the in-memory store. Correction, 2026-12-15: the new SQL (`PINNED_SQL` in
+`apps/api/src/itineraries/pg.rs`) was run the same day on Postgres 17 in Docker, on minimal stub tables
+with the real column names: it returned the latest `selection` message's `pinnedIds` for the owner of the
+conversation and `[]` for another user. This entry first said it had not been run; that was written
+before the check.
+By hand: nothing yet; the branch is not pushed and waits for Duy's review.
+
+## 2026-12-15 — a third grading: a short place list per prompt, no route is a violation
+
+Tool: Claude Code (Opus subagent).
+Asked for: fixes of a grading at 85/100, in priority order, each as contract, failing test, code: the
+CLI's prompt listed 131 to 149 of the 150 places (criterion 2 reads that as the place list pasted into
+the prompt), and the validator let two stops with no travel time between them pass.
+Changed: the CLI's `search_places` (`apps/api/src/trip_eval/tools.rs`) answers at most 30 places: open
+that day within the hours, cheapest item within the per-member budget, most interests shared with the
+members first. Interests and budget come from the request, as from a session, never from the tool's
+arguments; the logged arguments stay the eval's `date`. The ranking prompt lists at most 30 places.
+Contract `0512d55` (agent.md 4.9), failing test `e294d11` (both tests failed: 139 places for d01), code
+`0f6c6ff`. New dev-set run on `gemini-3.5-flash-lite` (`023c809`): 12/12 plans ranked by the model, 30
+places per prompt, `eval.mjs` PASS (0 violations, 75/75 tool calls, p90 5.1 s, at most 10 calls), 1,257
+input and 130 output tokens per plan, about US$0.0007 per plan instead of US$0.0020. The prompt log was
+checked for keys and email addresses before the commit: none. The report was produced in a
+`node:22-alpine` container with the repository at `/repo`, so it names no local folder.
+Changed: `travel-too-long` also when `travel_times` has no minutes between two consecutive stops; before,
+such a plan passed, while the published eval calls it `TRAVEL_TIME`. Contract `23ae3a6`, failing test
+`39a1d77` (the validator test and the Save test failed: no violation, 201 instead of 422), code
+`0d6f1b1`. The same tests show a stop across a midday break is `outside-opening-hours` on Save (it
+already was) and that a stop with no item breaks no rule.
+Rejected: a violation for a stop with no item. `docs/contract/itineraries.md` 3.2 lets `items` be
+missing or empty and no rule of agent.md 4.5 names it, so the test documents that it is accepted; the
+eval's `NO_ITEM` is met by the CLI, which always chooses the cheapest item.
+Rejected: a missing route on a stop that already overlaps the one before. It has no gap to ride in and is
+already `overlap`; the existing test of a long stop that contains two others expects exactly two
+`overlap`s, and that test was not edited.
+Rejected: logging the CLI's menu and travel-time lookups as `get_menu` and `get_travel_time` calls. The
+scheduler looks up a travel time for every candidate at every position and a menu for every stop it
+keeps (up to 12 stops in d04 and d10, which already use 10 and 7 calls), so honest logging would pass
+the limit of 12; logging only some of the lookups would make the tool log say less than the code did.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).
+
+## 2026-12-15 — a fourth grading: the web agent with the real model, the pins of every day
+
+Tool: Claude Code (Opus subagent).
+Asked for: fixes of a grading at 90/100, in priority order, each as contract, failing test, code: the
+CLI's tool log has no `get_menu` / `get_travel_time`; the web agent had no real-model measurement; Save
+skipped the pins when the body had no `conversationId` and the web sent only the first day's
+conversation; a stale test count in PA3.md.
+Changed: `web_agent_live` (`1c10d09`), a binary that serves the api's own router locally with the
+in-memory stores the contract tests inject (150 places of `data/`, chat history, an empty travel
+profile), a token signed with a secret made up for the run, and the real gateway from `LLM_GATEWAY_*`;
+it runs one plan over HTTP: suggest, confirmation 1 (six kept, one pinned, four dropped), schedule. No
+database, no deployment; `pnpm test` never runs it. Its first run found a real bug: every schedule turn
+ended in `agent-unavailable`, because Gemini's OpenAI-compatible endpoint answered `400` to a request
+whose current turn ended with the three tool calls the server seeds (they carry no signature of the
+model). A trial run with a user message after the seeded results completed, so a fixed message now
+closes that turn: contract `3c2f909` (agent.md 4.4 "Mở lượt 4.2"), failing test `7a61809` (0 messages
+after the seeded results, 1 expected), code `88cee17`. The committed run (`94101e1`, `runs/web/`,
+`gemini-3.5-flash-lite`): 5 model calls, 8 of 12 tool calls, 7.4 of 90 s, `limitReached` `false`, 0
+violations, the pinned place in the schedule and no dropped one; 16,477 input + 1,181 output tokens,
+about US$0.0079 per web plan. The prompt log, conversation and summary were checked for keys, tokens
+and email addresses before the commit: none. The deployment was not touched, so it gets the fix only
+when it is redeployed.
+Changed: Save reads the pins of every conversation of the body, `conversationId` and the new optional
+`days[].conversationId` (read on Save only, not stored, no migration); the web sends each day's
+conversation with that day. Contract `b7c8def` (itineraries.md 3.2), failing test `7926dcc` (4 of its 6
+tests failed: 201/200 instead of 422, 201 instead of 400), code `fe893ec`. The contract now says a plan
+with no conversation (one made by hand) has no pins by definition.
+Changed: PA3.md said 14 cases in `itineraries_in_trips_contract.rs`; it has 21.
+Rejected: routing the CLI scheduler's reads through batched `get_menu` / `get_travel_time` calls. The
+published `eval.mjs` (`TOOL_ARGS`) accepts `get_menu` with exactly `{place: string}` and
+`get_travel_time` with exactly `{from, to}`; a `placeIds` argument is "unknown argument", a
+`TOOL_STRUCTURE` error. Two such calls per plan would give 75 of 99 correct calls, 76%, under the 80%
+bar, and one call per lookup passes 12 calls (see the entry above).
+Rejected: refusing a Save of an agent plan without `conversationId`. A client can always send a plan
+as `manual`, so the rule would stop nothing; pins belong to a conversation, and every other rule of the
+validator still runs on the stops sent.
+Rejected: a test that calls the real model. The run is a binary started by hand, as the CLI eval is.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).
+
+## 2026-12-15 — a fifth grading: a stop with no item, a group plan on the web agent
+
+Tool: Claude Code (Opus subagent).
+Asked for: two fixes of a grading, each as contract, failing test, code: a stop with no item was saved at a
+cost of 0 while the published eval counts it as `NO_ITEM` (C4); the web-agent run was one plan for one
+person with no forecast, not a group (C2).
+Changed: Save (`POST`, `PUT`) refuses a stop whose `items` is missing or empty with the violation
+`no-item` in `422 plan-rejected`, after the rules of agent.md 4.5 and before `pinned-missing`; `check` and
+read do not run it. A stop of an agent schedule that the model leaves with no item gets the place's
+cheapest item, quantity 1, before the rules run, so an agent plan never meets `no-item`; the manual editor
+says "Chọn ít nhất một món ở điểm này" under such a stop and keeps Save disabled. Contract `9e3f9da`
+(itineraries.md 3.2 "Món ở mỗi điểm", agent.md 4.5), failing test `33fa5d1` (Save 201 instead of 422 on
+POST and PUT, no item where the cheapest was expected, the web helpers missing), code `500e562`. This
+reverses the "Rejected" of the third grading above: the contract allowed an empty `items`, so the test that
+recorded it (`save_accepts_a_stop_with_no_item_as_itineraries_3_2_allows`) and the PUT test that saved a
+stop with no item were changed with the contract, in the test commit; no other test changed.
+Changed: `web_agent_live --group` runs a group plan: a trip of 3 members in the in-memory trip store, each
+with a cap and travel-profile interests, the frozen forecast of `data/weather.json` read on December 15 so
+the trip day (December 19) is inside the rain rule's 7 days. Its first two attempts never offered places:
+with a trip the server sent two system messages, Gemini's OpenAI-compatible endpoint kept only the group
+note (159 input tokens on the planning call instead of about 800) and the turn became a question. The
+leading system messages now go as one: contract `e6430c4` (agent.md 4.9), failing test `75ec4b2` (2
+system messages instead of 1), code `1f9b0df`. The third attempt planned, but the model's answer became a
+question asking for the hours the message gave; the fourth is the committed run (`runs/web/group/`): 4
+model calls, 7 of 12 tool calls, 6.9 of 90 s, `limitReached` `false`, 0 violations and no rule warning
+(`rainRuleApplies` `true` on December 19, no hour above 60%), every stop with an item, 231,000 per person
+against the lowest cap of 300,000; 12,244 input + 921 output tokens, about US$0.0060 per plan. The prompt
+log, conversation and summary were checked for keys, tokens and email addresses before the commit: none.
+Rejected: `no-item` inside the validator's 4.5 rules (on check, read and the agent's repair rounds).
+Existing validator, agent and `check` tests assert exact rule lists or `complete` on stops with no item;
+the eval asks that a plan has an item at every stop, which Save and the agent's cheapest item now give.
+Rejected: the live Open-Meteo forecast for the group run; the frozen file is what the eval uses, and the
+binary records where its numbers come from.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).

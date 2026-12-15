@@ -1340,6 +1340,26 @@ async fn s4_5_unknown_places_and_items_are_dropped_and_reported() {
 }
 
 #[tokio::test]
+async fn s4_5_a_stop_with_no_item_gets_the_cheapest_item_of_the_place() {
+    // Section 4.5 "Món ở mỗi điểm": p001's cheapest is p001-m3 (0đ), p091's is p091-m2 (35.000đ).
+    let model = Scripted::new(vec![says(json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [] },
+        { "placeId": "p091", "start": "13:00", "end": "13:45" }
+    ]}))]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091"]),
+    )
+    .await;
+    assert_eq!(plan["stops"][0]["items"][0]["itemId"], "p001-m3", "{plan}");
+    assert_eq!(plan["stops"][0]["items"][0]["quantity"], 1);
+    assert_eq!(plan["stops"][1]["items"][0]["itemId"], "p091-m2", "{plan}");
+    assert_eq!(plan["stops"][1]["items"].as_array().unwrap().len(), 1);
+    // Its price counts like any item's.
+    assert_eq!(plan["cost"]["perPersonVnd"], 35_000);
+}
+
+#[tokio::test]
 async fn s4_5_closed_place_gets_repaired_once() {
     // 2026-12-07 is a Monday: p002 is closed (`"mon": []`).
     let closed = json!({ "stops": [
@@ -4811,6 +4831,62 @@ async fn s4_1_a_group_turn_offers_with_the_trips_values_and_schedule_keeps_them(
     assert_eq!(cost["groupBudgetVnd"], 300_000, "{reply}");
 }
 
+#[test]
+fn s4_9_leading_system_messages_reach_the_gateway_as_one() {
+    let body = request_body(
+        "m",
+        &[
+            Message::System("prompt".into()),
+            Message::System("group".into()),
+            Message::User("u".into()),
+        ],
+        &[],
+    );
+    assert_eq!(
+        body["messages"],
+        json!([
+            { "role": "system", "content": "prompt\n\ngroup" },
+            { "role": "user", "content": "u" }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn s4_9_a_group_turn_sends_one_system_message_with_the_group_note() {
+    // Section 4.9: Gemini keeps only one system message, so the group note must be inside it.
+    let g = group().await;
+    let picks: Vec<Value> = ["p001", "p091", "p126"]
+        .iter()
+        .map(|id| json!({ "placeId": id, "score": 8, "reason": "Hợp với chuyến đi." }))
+        .collect();
+    let model = Scripted::with_fallback(
+        vec![says(json!({
+            "kind": "candidates", "text": "Mình chọn vài điểm.",
+            "request": trip("2026-12-05"), "candidates": picks
+        }))],
+        Some(say(example_answer())),
+    );
+    let app = app_group(&model, &g);
+    let t = turn(
+        &app,
+        with_trip(ask("Mai 5/12 đi 2 người, 9h tới 21h, mỗi người 500k"), g.id),
+    )
+    .await;
+    assert_eq!(t.reply["kind"], "candidates", "{}", t.reply);
+    let body = request_body("m", &model.request(0), &[]);
+    let systems: Vec<&Value> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "system")
+        .collect();
+    assert_eq!(systems.len(), 1, "{body}");
+    assert_eq!(body["messages"][0]["role"], "system", "{body}");
+    let text = systems[0]["content"].as_str().unwrap();
+    assert!(text.contains("\"groupBudgetVnd\":300000"), "{text}");
+    assert!(text.len() > 1000, "the turn's own prompt is kept: {text}");
+}
+
 #[tokio::test]
 async fn s4_2_the_offers_trip_binds_a_schedule_without_trip_id() {
     let g = group().await;
@@ -6166,4 +6242,42 @@ async fn s4_4_the_schedule_prompt_names_the_seeded_calls_and_the_calls_left() {
     assert!(!prompt.contains("get_travel_time, get_weather"), "{prompt}");
     assert!(prompt.contains("còn 0 lần gọi tool"), "{prompt}");
     assert!(!prompt.contains("Ba lần"), "{prompt}");
+}
+
+// ---------- 4.4 "Mở lượt 4.2": a user message closes the seeded turn ----------
+
+/// The fixed message of section 4.4 "Mở lượt 4.2" that follows the seeded tool results, read
+/// from the contract.
+fn seed_closing_message() -> String {
+    let text = contract();
+    let start = text
+        .find("Sau các lượt tool server tự chạy là **một tin")
+        .expect("section 4.4 names the message after the seeded calls");
+    let rest = &text[start..];
+    let open = rest.find("cố định, `").expect("the message is quoted") + "cố định, `".len();
+    let close = rest[open..].find('`').expect("the quote closes");
+    rest[open..open + close].to_string()
+}
+
+#[tokio::test]
+async fn s4_4_a_fixed_user_message_follows_the_seeded_tool_results() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let first = model.request(0);
+    // Gemini answers 400 when the current turn holds a tool call the model did not make: the
+    // last message of the first schedule request is a user message, after every seeded result.
+    let last_tool = first
+        .iter()
+        .rposition(|m| matches!(m, Message::Tool { .. }))
+        .expect("the seeded tool results");
+    let after: Vec<&Message> = first[last_tool + 1..].iter().collect();
+    assert_eq!(after.len(), 1, "{first:?}");
+    match after[0] {
+        Message::User(text) => assert_eq!(text, &seed_closing_message()),
+        other => panic!("after the seeded results: {other:?}"),
+    }
 }
