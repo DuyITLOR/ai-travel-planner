@@ -1187,6 +1187,9 @@ fn seed_calls(ids: &[String]) -> Vec<(&'static str, Value)> {
     calls
 }
 
+/// The user message after the seeded tool results (section 4.4 "Mở lượt 4.2"). No data.
+const SEED_CLOSING: &str = "Kết quả các lần gọi tool server chạy sẵn ở trên. Hãy xếp lịch.";
+
 /// Runs at most `budget` of the seeded calls through the schedule tools, as real calls, and
 /// writes them as one assistant turn with its tool results, the shape the model already reads.
 /// Returns the messages and the names of the calls run (they count toward the limit).
@@ -1223,6 +1226,10 @@ fn seed_schedule(
             content: ctx.run(&call.name, &args).result.to_string(),
         });
     }
+    // Tool calls the server made carry no signature of the model, and Gemini's OpenAI-compat
+    // endpoint answers 400 when the current turn (after the last user message) holds one: a
+    // fixed user message closes the seeded turn (section 4.4 "Mở lượt 4.2").
+    out.push(Message::User(SEED_CLOSING.into()));
     (out, names)
 }
 
