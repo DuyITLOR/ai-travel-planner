@@ -117,16 +117,26 @@ struct Args {
     requests: PathBuf,
     out: PathBuf,
     no_model: bool,
+    /// Fail at once when `LLM_GATEWAY_*` is not set, instead of ranking by interests (CI's gate).
+    require_model: bool,
+    /// Seconds to wait between two requests, to stay under a free tier's requests per minute.
+    /// Not part of any plan's `seconds`: the clock of a request starts after the pause.
+    pace: Duration,
 }
 
-fn args() -> anyhow::Result<Args> {
+const USAGE: &str = "usage: agent_eval [--data DIR] [--requests FILE] [--out DIR] [--no-model] \
+[--require-model] [--pace SECONDS]";
+
+fn parse_args(raw: impl IntoIterator<Item = String>) -> anyhow::Result<Args> {
     let mut a = Args {
         data: "../../data".into(),
         requests: "../../eval/dev-set/requests.jsonl".into(),
         out: "../../runs/dev".into(),
         no_model: false,
+        require_model: false,
+        pace: Duration::ZERO,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = raw.into_iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().with_context(|| format!("{flag} needs a value"));
         match flag.as_str() {
@@ -134,10 +144,21 @@ fn args() -> anyhow::Result<Args> {
             "--requests" => a.requests = value()?.into(),
             "--out" => a.out = value()?.into(),
             "--no-model" => a.no_model = true,
-            other => bail!(
-                "unknown option {other}\nusage: agent_eval [--data DIR] [--requests FILE] [--out DIR] [--no-model]"
-            ),
+            "--require-model" => a.require_model = true,
+            "--pace" => {
+                let v = value()?;
+                let secs: f64 = v
+                    .parse()
+                    .ok()
+                    .filter(|s: &f64| s.is_finite() && (0.0..=120.0).contains(s))
+                    .with_context(|| format!("--pace {v:?}: seconds between 0 and 120"))?;
+                a.pace = Duration::from_secs_f64(secs);
+            }
+            other => bail!("unknown option {other}\n{USAGE}"),
         }
+    }
+    if a.no_model && a.require_model {
+        bail!("--no-model and --require-model cannot both be given\n{USAGE}");
     }
     Ok(a)
 }
@@ -150,7 +171,7 @@ async fn main() -> anyhow::Result<()> {
     }
     // reqwest is built without a default TLS provider; a second install is a no-op error.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let args = args()?;
+    let args = parse_args(std::env::args().skip(1))?;
 
     let data = Dataset::load(&args.data)?;
     let text = fs::read_to_string(&args.requests)
@@ -166,6 +187,11 @@ async fn main() -> anyhow::Result<()> {
         (false, Some(cfg)) => {
             eprintln!("model: {}", cfg.model);
             Some(Counting::new(Box::new(GatewayModel::from_config(&cfg)?)))
+        }
+        (false, None) if args.require_model => {
+            bail!(
+                "--require-model: LLM_GATEWAY_BASE_URL, LLM_GATEWAY_API_KEY and LLM_GATEWAY_MODEL must be set"
+            )
         }
         (false, None) => {
             eprintln!("LLM_GATEWAY_* is not set: ranking by interests only");
@@ -190,7 +216,10 @@ async fn main() -> anyhow::Result<()> {
     let mut total = Spent::default();
 
     let mut failed = 0;
-    for req in &requests {
+    for (i, req) in requests.iter().enumerate() {
+        if i > 0 && !args.pace.is_zero() {
+            tokio::time::sleep(args.pace).await;
+        }
         let clock = Instant::now();
         let before = model.as_ref().map(Counting::spent).unwrap_or_default();
         let logged = model
@@ -257,4 +286,39 @@ async fn main() -> anyhow::Result<()> {
         total.calls, total.without_usage, total.prompt, total.completion
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> anyhow::Result<Args> {
+        parse_args(args.iter().map(|s| (*s).to_string()))
+    }
+
+    #[test]
+    fn pace_and_require_model_are_read() {
+        let a = parse(&["--require-model", "--pace", "4.5", "--out", "x"]).unwrap();
+        assert!(a.require_model && !a.no_model);
+        assert_eq!(a.pace, Duration::from_millis(4500));
+        assert_eq!(a.out, PathBuf::from("x"));
+        let d = parse(&[]).unwrap();
+        assert!(!d.require_model);
+        assert_eq!(d.pace, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_bad_pace_or_both_model_flags_are_refused() {
+        for bad in [
+            &["--pace", "-1"][..],
+            &["--pace", "abc"],
+            &["--pace", "121"],
+            &["--pace", "NaN"],
+            &["--pace"],
+            &["--no-model", "--require-model"],
+            &["--bogus"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
 }
