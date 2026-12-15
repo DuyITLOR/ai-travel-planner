@@ -67,6 +67,9 @@ pub trait ItineraryStore: Send + Sync {
     /// Replaces the whole itinerary; `created_at` stays.
     fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary>;
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()>;
+    /// `pinnedIds` of the latest `selection` message of `conversation` (contract section 3.2
+    /// "Điểm đã ghim"); none when it has no such message or is not the caller's.
+    fn pinned_ids(&self, user: Uuid, conversation: Uuid) -> StoreFuture<'_, Vec<String>>;
 }
 
 /// Itineraries kept in memory, for tests. Follows the rules of
@@ -297,6 +300,16 @@ impl ItineraryStore for InMemoryItineraryStore {
             inner.itineraries.insert(id, (user, itinerary.clone()));
             Ok(itinerary)
         })
+    }
+
+    fn pinned_ids(&self, user: Uuid, conversation: Uuid) -> StoreFuture<'_, Vec<String>> {
+        let inner = self.lock();
+        let pins = if inner.conversations.get(&conversation) == Some(&user) {
+            inner.pins.get(&conversation).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Box::pin(async move { Ok(pins) })
     }
 
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()> {

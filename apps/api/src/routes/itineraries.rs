@@ -24,7 +24,7 @@ use crate::{
     itineraries::{
         model::{
             CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, apply_trip, check_trip,
-            fold_budget, parse_check, parse_itinerary, place_ids, trip_dates,
+            fold_budget, parse_check, parse_itinerary, pinned_missing, place_ids, trip_dates,
         },
         store::{SaveKey, StoreError},
     },
@@ -209,13 +209,58 @@ async fn place_data(state: &AppState, ids: &[String]) -> Result<PlaceData, Probl
     Ok(PlaceData::new(places, menu, travel))
 }
 
-/// 8. An itinerary that breaks a rule is never saved.
+/// Section 3.2 "Điểm đã ghim": the pins of the body's conversation, read from the store (the
+/// caller's own conversation only), never from the body.
+async fn pinned_of(
+    state: &AppState,
+    user: Uuid,
+    input: &ItineraryInput,
+) -> Result<Vec<String>, Problem> {
+    match input.conversation_id {
+        Some(conversation) => state
+            .itineraries
+            .pinned_ids(user, conversation)
+            .await
+            .map_err(to_problem),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Step 8: the places of the itinerary and its pins, then the rules and the pins. An itinerary
+/// that breaks a rule or leaves out a pinned place is never saved. The place data is handed back
+/// for the response.
+async fn check_save(
+    state: &AppState,
+    user: Uuid,
+    input: &ItineraryInput,
+) -> Result<(PlaceData, Vec<Option<Rain>>), Problem> {
+    let pinned = pinned_of(state, user, input).await?;
+    let mut ids = input.place_ids();
+    ids.extend(
+        pinned
+            .iter()
+            .filter(|id| !ids.contains(id))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    let data = place_data(state, &ids).await?;
+    let rains = rains_on(state, &input.dates()).await;
+    reject_violations(input, &pinned, &data, &rains)?;
+    Ok((data, rains))
+}
+
+/// 8. An itinerary that breaks a rule, or holds no stop at a pinned place, is never saved.
 fn reject_violations(
     input: &ItineraryInput,
+    pinned: &[String],
     data: &PlaceData,
     rains: &[Option<Rain>],
 ) -> Result<(), Problem> {
-    let checked = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+    let mut checked = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+    // Last in `violations`, in the order of `pinnedIds` (docs/contract/agent.md section 4.5).
+    checked
+        .violations
+        .extend(pinned_missing(pinned, &input.stops, data));
     if checked.violations.is_empty() {
         return Ok(());
     }
@@ -317,10 +362,8 @@ async fn handle_create(
     {
         return created(&state, user, saved, true).await;
     }
-    // 8. The rules.
-    let data = place_data(&state, &input.place_ids()).await?;
-    let rains = rains_on(&state, &input.dates()).await;
-    reject_violations(&input, &data, &rains)?;
+    // 8. The rules and the pins of the conversation.
+    check_save(&state, user, &input).await?;
     // 9. Write; the store finds out whether the account has a `profiles` row.
     let saved = match state
         .itineraries
@@ -447,10 +490,8 @@ async fn handle_replace(
         return Err(not_found());
     }
     let input = with_trip_limits(&state, user, input).await?;
-    // 8. The rules.
-    let data = place_data(&state, &input.place_ids()).await?;
-    let rains = rains_on(&state, &input.dates()).await;
-    reject_violations(&input, &data, &rains)?;
+    // 8. The rules and the pins of the conversation.
+    let (data, rains) = check_save(&state, user, &input).await?;
     // 9. Write; the store checks the owner again in the same statement.
     let saved = state
         .itineraries

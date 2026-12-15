@@ -488,6 +488,32 @@ fn on_day(list: &[Violation], day: Option<&str>) -> Vec<TripViolation> {
         .collect()
 }
 
+/// Section 3.2 "Điểm đã ghim": a `pinned-missing` violation, without a day, for each id of
+/// `pinned` that no stop holds, in the order of `pinned`. `data` names the place when it holds it.
+pub fn pinned_missing(
+    pinned: &[String],
+    stops: &[StoredStop],
+    data: &PlaceData,
+) -> Vec<TripViolation> {
+    pinned
+        .iter()
+        .filter(|id| !stops.iter().any(|s| &s.place_id == *id))
+        .map(|id| {
+            let name = data.places.get(id).map_or(id.as_str(), |p| p.name.as_str());
+            TripViolation {
+                violation: Violation {
+                    rule: "pinned-missing",
+                    message: format!("{name} đã được ghim nhưng chưa có trong lịch."),
+                    place_id: Some(id.clone()),
+                    amount_vnd: None,
+                    limit_vnd: None,
+                },
+                day: None,
+            }
+        })
+        .collect()
+}
+
 /// The rules of section 3.2 on every day of a trip. `rains[d]` is day `d`'s hourly rain, when
 /// the forecast covers it. One day runs the agent's rules unchanged. More days run the rules
 /// day by day without a budget, then compare the sum of all days with the trip's amounts.

@@ -211,6 +211,17 @@ const LIST_TRIP_SQL: &str = list_sql!(
 const DELETE_SQL: &str =
     "delete from public.itineraries where id = $1::uuid and user_id = $2::uuid";
 
+/// `$1` conversation, `$2` caller: `pinnedIds` of the conversation's latest `selection` message
+/// as JSON text, `[]` when there is none or the conversation is not the caller's (contract
+/// section 3.2 "Điểm đã ghim").
+const PINNED_SQL: &str = "select coalesce((
+       select m.payload -> 'pinnedIds'
+         from public.agent_messages m
+         join public.agent_conversations c on c.id = m.conversation_id
+        where m.conversation_id = $1::uuid and c.user_id = $2::uuid and m.kind = 'selection'
+        order by m.id desc
+        limit 1), '[]'::jsonb)::text";
+
 /// Id, `created_at`, `updated_at`, and the conversation that was kept.
 type WrittenRow = (String, String, String, Option<String>);
 type GetRow = (
@@ -589,6 +600,22 @@ impl ItineraryStore for PgItineraryStore {
             } else {
                 Ok(())
             }
+        })
+    }
+
+    fn pinned_ids(&self, user: Uuid, conversation: Uuid) -> StoreFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
+            let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
+            let text: String = sqlx::query_scalar(PINNED_SQL)
+                .bind(conversation.to_string())
+                .bind(user.to_string())
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            serde_json::from_str(&text)
+                .map_err(|e| StoreError::Internal(format!("decoding pinnedIds: {e}")))
         })
     }
 }
