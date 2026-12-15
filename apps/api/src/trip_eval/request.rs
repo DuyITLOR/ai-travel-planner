@@ -134,7 +134,7 @@ impl Request {
                 caps.iter()
                     .flatten()
                     .copied()
-                    .max()
+                    .min()
                     .map_or(share, |c| c.min(share))
             }
         }
