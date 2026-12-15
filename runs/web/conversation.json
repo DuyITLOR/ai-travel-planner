@@ -1,0 +1,266 @@
+{
+  "id": "fddb2041-68f7-4d93-85ae-ca3782516884",
+  "messages": [
+    {
+      "contextTokens": null,
+      "createdAt": "2026-12-05T00:00:00.002Z",
+      "id": 1,
+      "kind": "text",
+      "payload": null,
+      "role": "user",
+      "text": "Thứ bảy 19/12/2026 đi 3 người, từ 9h tới 18h, mỗi người tối đa 400k, thích bảo tàng, cà phê và ăn vặt"
+    },
+    {
+      "contextTokens": 4117,
+      "createdAt": "2026-12-05T00:00:00.003Z",
+      "id": 2,
+      "kind": "candidates",
+      "payload": {
+        "candidates": [
+          {
+            "category": "museum",
+            "district": "Quận 3",
+            "indoorOutdoor": "indoor",
+            "name": "Bảo tàng Chứng tích Chiến tranh",
+            "placeId": "p001",
+            "reason": "bảo tàng lịch sử trong nhà rất hợp sở thích tìm hiểu văn hóa",
+            "score": 10,
+            "ticketPriceVnd": 60000
+          },
+          {
+            "category": "cafe",
+            "district": "Quận 3",
+            "indoorOutdoor": "indoor",
+            "name": "Cà phê Vợt Cheo Leo",
+            "placeId": "p126",
+            "reason": "quán cà phê vợt lâu đời mang đậm nét văn hóa địa phương",
+            "score": 10,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "street_food",
+            "district": "Quận 1",
+            "indoorOutdoor": "outdoor",
+            "name": "Bánh mì Huỳnh Hoa",
+            "placeId": "p091",
+            "reason": "tiệm bánh mì nổi tiếng rất hợp để thưởng thức ăn vặt",
+            "score": 10,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "museum",
+            "district": "Quận 1",
+            "indoorOutdoor": "indoor",
+            "name": "Bảo tàng Lịch sử Thành phố Hồ Chí Minh",
+            "placeId": "p002",
+            "reason": "bảo tàng kiến trúc và lịch sử đặc sắc ở trung tâm",
+            "score": 9,
+            "ticketPriceVnd": 60000
+          },
+          {
+            "category": "museum",
+            "district": "Quận 1",
+            "indoorOutdoor": "indoor",
+            "name": "Bảo tàng Thành phố Hồ Chí Minh",
+            "placeId": "p004",
+            "reason": "bảo tàng trong nhà trưng bày nhiều hiện vật giá trị",
+            "score": 9,
+            "ticketPriceVnd": 60000
+          },
+          {
+            "category": "museum",
+            "district": "Quận 3",
+            "indoorOutdoor": "indoor",
+            "name": "Bảo tàng Phụ nữ Nam Bộ",
+            "placeId": "p005",
+            "reason": "bảo tàng văn hóa phụ nữ nam bộ không gian trong nhà yên tĩnh",
+            "score": 9,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "cafe",
+            "district": "Quận 3",
+            "indoorOutdoor": "indoor",
+            "name": "Là Việt Coffee - Bà Huyện Thanh Quan",
+            "placeId": "p127",
+            "reason": "quán cà phê không gian rộng rãi hiện đại và ấm cúng",
+            "score": 9,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "cafe",
+            "district": "Quận 1",
+            "indoorOutdoor": "indoor",
+            "name": "Cộng Cà Phê - Hai Bà Trưng",
+            "placeId": "p128",
+            "reason": "cà phê phong cách bao cấp độc đáo ngay trung tâm",
+            "score": 9,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "street_food",
+            "district": "Quận 1",
+            "indoorOutdoor": "outdoor",
+            "name": "Bánh mì Bảy Hổ",
+            "placeId": "p092",
+            "reason": "tiệm bánh mì lâu đời lý tưởng cho bữa ăn vặt nhanh gọn",
+            "score": 9,
+            "ticketPriceVnd": 0
+          },
+          {
+            "category": "street_food",
+            "district": "Quận 1",
+            "indoorOutdoor": "indoor",
+            "name": "Bánh xèo 46A Đinh Công Tráng",
+            "placeId": "p093",
+            "reason": "quán ăn truyền thống với món bánh xèo đặc trưng hấp dẫn",
+            "score": 9,
+            "ticketPriceVnd": 0
+          }
+        ],
+        "limitReached": false,
+        "request": {
+          "budgetPerPersonVnd": 400000,
+          "day": "2026-12-19",
+          "end": "18:00",
+          "interests": [
+            "bảo tàng",
+            "cà phê",
+            "ăn vặt"
+          ],
+          "people": 3,
+          "start": "09:00"
+        },
+        "seconds": 2.846,
+        "toolCalls": 3,
+        "warnings": []
+      },
+      "role": "assistant",
+      "text": "dưới đây là các địa điểm phù hợp với sở thích bảo tàng, cà phê và ăn vặt cho chuyến đi của bạn"
+    },
+    {
+      "contextTokens": null,
+      "createdAt": "2026-12-05T00:00:00.004Z",
+      "id": 3,
+      "kind": "selection",
+      "payload": {
+        "droppedIds": [
+          "p127",
+          "p128",
+          "p092",
+          "p093"
+        ],
+        "pinnedIds": [
+          "p004"
+        ],
+        "placeIds": [
+          "p001",
+          "p126",
+          "p091",
+          "p002",
+          "p004",
+          "p005"
+        ]
+      },
+      "role": "user",
+      "text": "Xếp lịch với 6 điểm: Bảo tàng Chứng tích Chiến tranh, Cà phê Vợt Cheo Leo, Bánh mì Huỳnh Hoa, Bảo tàng Lịch sử Thành phố Hồ Chí Minh, Bảo tàng Thành phố Hồ Chí Minh và 1 điểm khác. Ghim 1 điểm. Bỏ 4 điểm."
+    },
+    {
+      "contextTokens": null,
+      "createdAt": "2026-12-05T00:00:00.005Z",
+      "id": 4,
+      "kind": "schedule",
+      "payload": {
+        "complete": true,
+        "cost": {
+          "budgetPerPersonVnd": 400000,
+          "people": 3,
+          "perPersonVnd": 231000,
+          "totalVnd": 693000
+        },
+        "limitReached": false,
+        "ruleWarnings": [
+          {
+            "message": "Chưa có dự báo thời tiết cho ngày 2026-12-19: chưa kiểm tra mưa ở Bánh mì Huỳnh Hoa (điểm ngoài trời).",
+            "placeId": "p091",
+            "rule": "rain-unchecked"
+          }
+        ],
+        "seconds": 4.596,
+        "stops": [
+          {
+            "costPerPersonVnd": 60000,
+            "end": "10:30",
+            "items": [
+              {
+                "itemId": "p004-m1",
+                "name": "Vé tham quan (người lớn)",
+                "quantity": 1,
+                "unitPriceVnd": 60000
+              }
+            ],
+            "name": "Bảo tàng Thành phố Hồ Chí Minh",
+            "placeId": "p004",
+            "start": "09:00",
+            "travelMinutesFromPrevious": null
+          },
+          {
+            "costPerPersonVnd": 60000,
+            "end": "12:00",
+            "items": [
+              {
+                "itemId": "p001-m1",
+                "name": "Vé thông thường (người lớn)",
+                "quantity": 1,
+                "unitPriceVnd": 60000
+              }
+            ],
+            "name": "Bảo tàng Chứng tích Chiến tranh",
+            "placeId": "p001",
+            "start": "10:38",
+            "travelMinutesFromPrevious": 8
+          },
+          {
+            "costPerPersonVnd": 78000,
+            "end": "13:00",
+            "items": [
+              {
+                "itemId": "p091-m1",
+                "name": "Bánh mì Huynh Hoa trứ danh",
+                "quantity": 1,
+                "unitPriceVnd": 78000
+              }
+            ],
+            "name": "Bánh mì Huỳnh Hoa",
+            "placeId": "p091",
+            "start": "12:08",
+            "travelMinutesFromPrevious": 8
+          },
+          {
+            "costPerPersonVnd": 33000,
+            "end": "14:00",
+            "items": [
+              {
+                "itemId": "p126-m4",
+                "name": "Cà phê sữa đá",
+                "quantity": 1,
+                "unitPriceVnd": 33000
+              }
+            ],
+            "name": "Cà phê Vợt Cheo Leo",
+            "placeId": "p126",
+            "start": "13:08",
+            "travelMinutesFromPrevious": 8
+          }
+        ],
+        "text": "Lịch 4 điểm, mỗi người khoảng 231.000đ.",
+        "toolCalls": 5,
+        "violations": [],
+        "warnings": []
+      },
+      "role": "assistant",
+      "text": "Lịch 4 điểm, mỗi người khoảng 231.000đ."
+    }
+  ],
+  "title": "Thứ bảy 19/12/2026 đi 3 người, từ 9h tới 18h, mỗi người tối đa 400k, thích bảo t"
+}
