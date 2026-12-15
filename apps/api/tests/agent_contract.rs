@@ -6167,3 +6167,41 @@ async fn s4_4_the_schedule_prompt_names_the_seeded_calls_and_the_calls_left() {
     assert!(prompt.contains("còn 0 lần gọi tool"), "{prompt}");
     assert!(!prompt.contains("Ba lần"), "{prompt}");
 }
+
+// ---------- 4.4 "Mở lượt 4.2": a user message closes the seeded turn ----------
+
+/// The fixed message of section 4.4 "Mở lượt 4.2" that follows the seeded tool results, read
+/// from the contract.
+fn seed_closing_message() -> String {
+    let text = contract();
+    let start = text
+        .find("Sau các lượt tool server tự chạy là **một tin")
+        .expect("section 4.4 names the message after the seeded calls");
+    let rest = &text[start..];
+    let open = rest.find("cố định, `").expect("the message is quoted") + "cố định, `".len();
+    let close = rest[open..].find('`').expect("the quote closes");
+    rest[open..open + close].to_string()
+}
+
+#[tokio::test]
+async fn s4_4_a_fixed_user_message_follows_the_seeded_tool_results() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let first = model.request(0);
+    // Gemini answers 400 when the current turn holds a tool call the model did not make: the
+    // last message of the first schedule request is a user message, after every seeded result.
+    let last_tool = first
+        .iter()
+        .rposition(|m| matches!(m, Message::Tool { .. }))
+        .expect("the seeded tool results");
+    let after: Vec<&Message> = first[last_tool + 1..].iter().collect();
+    assert_eq!(after.len(), 1, "{first:?}");
+    match after[0] {
+        Message::User(text) => assert_eq!(text, &seed_closing_message()),
+        other => panic!("after the seeded results: {other:?}"),
+    }
+}
