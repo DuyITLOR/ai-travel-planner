@@ -839,5 +839,42 @@ one more query of that store, acting as the caller under RLS; no migration.
 Rejected: the rule on read (`GET`) and on `POST /itineraries/check`: check has no conversation, and a read
 would query the chat on every view. The rule runs on save only, as the contract now says.
 Limits: a multi-day plan carries the conversation of its first day, so only that day's pins are re-checked
-on Save. The new SQL was not run against a database here; the tests use the in-memory store.
+on Save. The tests use the in-memory store. Correction, 2026-12-15: the new SQL (`PINNED_SQL` in
+`apps/api/src/itineraries/pg.rs`) was run the same day on Postgres 17 in Docker, on minimal stub tables
+with the real column names: it returned the latest `selection` message's `pinnedIds` for the owner of the
+conversation and `[]` for another user. This entry first said it had not been run; that was written
+before the check.
 By hand: nothing yet; the branch is not pushed and waits for Duy's review.
+
+## 2026-12-15 — a third grading: a short place list per prompt, no route is a violation
+
+Tool: Claude Code (Opus subagent).
+Asked for: fixes of a grading at 85/100, in priority order, each as contract, failing test, code: the
+CLI's prompt listed 131 to 149 of the 150 places (criterion 2 reads that as the place list pasted into
+the prompt), and the validator let two stops with no travel time between them pass.
+Changed: the CLI's `search_places` (`apps/api/src/trip_eval/tools.rs`) answers at most 30 places: open
+that day within the hours, cheapest item within the per-member budget, most interests shared with the
+members first. Interests and budget come from the request, as from a session, never from the tool's
+arguments; the logged arguments stay the eval's `date`. The ranking prompt lists at most 30 places.
+Contract `0512d55` (agent.md 4.9), failing test `e294d11` (both tests failed: 139 places for d01), code
+`0f6c6ff`. New dev-set run on `gemini-3.5-flash-lite` (`023c809`): 12/12 plans ranked by the model, 30
+places per prompt, `eval.mjs` PASS (0 violations, 75/75 tool calls, p90 5.1 s, at most 10 calls), 1,257
+input and 130 output tokens per plan, about US$0.0007 per plan instead of US$0.0020. The prompt log was
+checked for keys and email addresses before the commit: none. The report was produced in a
+`node:22-alpine` container with the repository at `/repo`, so it names no local folder.
+Changed: `travel-too-long` also when `travel_times` has no minutes between two consecutive stops; before,
+such a plan passed, while the published eval calls it `TRAVEL_TIME`. Contract `23ae3a6`, failing test
+`39a1d77` (the validator test and the Save test failed: no violation, 201 instead of 422), code
+`0d6f1b1`. The same tests show a stop across a midday break is `outside-opening-hours` on Save (it
+already was) and that a stop with no item breaks no rule.
+Rejected: a violation for a stop with no item. `docs/contract/itineraries.md` 3.2 lets `items` be
+missing or empty and no rule of agent.md 4.5 names it, so the test documents that it is accepted; the
+eval's `NO_ITEM` is met by the CLI, which always chooses the cheapest item.
+Rejected: a missing route on a stop that already overlaps the one before. It has no gap to ride in and is
+already `overlap`; the existing test of a long stop that contains two others expects exactly two
+`overlap`s, and that test was not edited.
+Rejected: logging the CLI's menu and travel-time lookups as `get_menu` and `get_travel_time` calls. The
+scheduler looks up a travel time for every candidate at every position and a menu for every stop it
+keeps (up to 12 stops in d04 and d10, which already use 10 and 7 calls), so honest logging would pass
+the limit of 12; logging only some of the lookups would make the tool log say less than the code did.
+By hand: nothing yet; the commits are local on `fix/pa3-review-2` and wait for Duy's review (not pushed).
