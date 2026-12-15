@@ -24,11 +24,13 @@ import {
   addStop,
   canAddStop,
   findPlaces,
+  itemError,
   quantityOf,
   requestErrors,
   setQuantity,
   sortStops,
   stopError,
+  stopsWithoutItem,
   toDayInputs,
 } from '@/lib/itinerary/manual';
 import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
@@ -218,8 +220,16 @@ export function ManualBuilder({
     return multi && i >= 0 ? `Ngày ${i + 1}: ` : '';
   };
   const emptyDay = days.findIndex((d) => d.length === 0);
+  /** Điểm chưa chọn món: lúc lưu là vi phạm `no-item` (itineraries.md 3.2), `check` không báo. */
+  const unfed = stopsWithoutItem(days);
   const canSave =
-    titleOk && requestValid && inputs !== null && emptyDay < 0 && !checking && !!checked?.complete;
+    titleOk &&
+    requestValid &&
+    inputs !== null &&
+    emptyDay < 0 &&
+    unfed === 0 &&
+    !checking &&
+    !!checked?.complete;
 
   /** Dòng của api cho một điểm dừng: cùng địa điểm, cùng giờ. */
   const viewOf = (s: DraftStop) =>
@@ -487,6 +497,7 @@ export function ManualBuilder({
                 const view = viewOf(s);
                 const name = view?.name ?? place?.name ?? s.placeId;
                 const error = stopError(s);
+                const noItem = itemError(s);
                 const own = dayViolations.filter((v) => v.placeId === s.placeId);
                 const menu = place?.menu_items ?? [];
                 const chosen = s.items.reduce((n, it) => n + it.quantity, 0);
@@ -596,6 +607,7 @@ export function ManualBuilder({
                         {error}
                       </span>
                     )}
+                    {noItem && <span className={styles.error}>{noItem}</span>}
                     {own.length > 0 && (
                       <ul className={styles.mViolations}>
                         {own.map((v, j) => (
@@ -752,6 +764,15 @@ export function ManualBuilder({
 
       <aside className={styles.aside}>
         {status}
+        {unfed > 0 && (
+          <div role="status" className={styles.asked}>
+            <strong>Còn {unfed} điểm chưa chọn món</strong>
+            <span>
+              Mỗi điểm cần ít nhất một món (vé vào cửa cũng là một món): mở &quot;Vé và món&quot;
+              dưới điểm đó{multi ? ' ở từng ngày' : ''} để chọn.
+            </span>
+          </div>
+        )}
         {checked && <RuleWarnings warnings={checked.warnings} label={(w) => dayLabel(w.day)} />}
         {checked && <CostPanel cost={checked.cost} dayCount={checked.days.length} />}
         {failure && (
@@ -775,7 +796,7 @@ export function ManualBuilder({
           </button>
           <p className={styles.footNote}>
             Lịch chỉ được lưu khi đạt mọi luật: giờ mở cửa, không chồng giờ, đủ thời gian đi lại,
-            trong trần chi.
+            trong trần chi, mỗi điểm có ít nhất một món.
           </p>
         </div>
       </aside>

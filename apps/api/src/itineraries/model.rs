@@ -536,6 +536,41 @@ pub fn pinned_missing(
         .collect()
 }
 
+/// Section 3.2 "Món ở mỗi điểm": a `no-item` violation for each stop whose `items` is missing
+/// or empty, in the order of the stops (day, then time), with the day on a trip of more than
+/// one day. Only Save runs it, before `pinned-missing`.
+pub fn no_item(
+    request: &TripRequest,
+    day_count: usize,
+    stops: &[StoredStop],
+    data: &PlaceData,
+) -> Vec<TripViolation> {
+    let dates = trip_dates(&request.day, day_count);
+    let mut empty: Vec<&StoredStop> = stops.iter().filter(|s| s.items.is_empty()).collect();
+    empty.sort_by_key(|s| (s.day, s.start, s.end));
+    empty
+        .into_iter()
+        .map(|s| {
+            let name = data
+                .places
+                .get(&s.place_id)
+                .map_or(s.place_id.as_str(), |p| p.name.as_str());
+            TripViolation {
+                violation: Violation {
+                    rule: "no-item",
+                    message: format!(
+                        "{name} chưa có món nào: chọn ít nhất một món (vé vào cửa cũng là một món)."
+                    ),
+                    place_id: Some(s.place_id.clone()),
+                    amount_vnd: None,
+                    limit_vnd: None,
+                },
+                day: (day_count > 1).then(|| dates.get(s.day).cloned()).flatten(),
+            }
+        })
+        .collect()
+}
+
 /// The rules of section 3.2 on every day of a trip. `rains[d]` is day `d`'s hourly rain, when
 /// the forecast covers it. One day runs the agent's rules unchanged. More days run the rules
 /// day by day without a budget, then compare the sum of all days with the trip's amounts.

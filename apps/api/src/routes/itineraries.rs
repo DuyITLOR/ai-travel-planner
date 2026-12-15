@@ -24,7 +24,8 @@ use crate::{
     itineraries::{
         model::{
             CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, apply_trip, check_trip,
-            fold_budget, parse_check, parse_itinerary, pinned_missing, place_ids, trip_dates,
+            fold_budget, no_item, parse_check, parse_itinerary, pinned_missing, place_ids,
+            trip_dates,
         },
         store::{SaveKey, StoreError},
     },
@@ -270,6 +271,10 @@ fn reject_violations(
     rains: &[Option<Rain>],
 ) -> Result<(), Problem> {
     let mut checked = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+    // A stop with no item (section 3.2 "Món ở mỗi điểm"), in stop order.
+    checked
+        .violations
+        .extend(no_item(&input.request, input.day_count, &input.stops, data));
     // Last in `violations`, in the order of `pinnedIds` (docs/contract/agent.md section 4.5).
     checked
         .violations
