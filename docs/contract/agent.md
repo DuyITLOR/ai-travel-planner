@@ -883,10 +883,15 @@ chữ không phải kết quả tool, và kết quả tool.
   giây), nhắc sai định dạng, báo hết lượt gọi tool, và ở vòng sửa của 4.2 danh sách vi phạm của bộ luật
   4.5 trên chính bản lịch model vừa trả. Câu của một vi phạm có thể nêu tên điểm, giờ trong bản lịch đó,
   phút đi xe máy giữa hai điểm của nó, khả năng mưa của một giờ trong đó hay số tiền vượt; ngoài vòng sửa
-  không câu nhắc nào mang dữ liệu điểm.
+  không câu nhắc nào mang dữ liệu điểm;
+- ở vòng tool của 4.1, câu báo bài đăng của du khách (khi có): `placeId` → số bài trong 100 bài mới nhất của
+  feed (`docs/contract/posts.md`) gắn điểm đó, tối đa 10 điểm, nhiều trước. **Bài `promo` không bao giờ được
+  đếm** (lọc ở `agent::tools::traveller_posts`), và chữ, ảnh hay tác giả của bài không bao giờ tới model: chỉ
+  mã điểm và con số. Không đọc được feed thì không có câu báo, lượt vẫn chạy.
 
 Mỗi request có **đúng một** tin `system`, là tin đầu tiên: prompt hệ thống của lượt, rồi (lượt có nhóm, ở 4.1
-và ở bước lập kế hoạch) câu báo nhóm, cách nhau một dòng trống. Endpoint OpenAI-compatible của Gemini chỉ giữ
+và ở bước lập kế hoạch) câu báo nhóm, rồi (ở 4.1, khi có) câu báo bài đăng của du khách, cách nhau một dòng
+trống. Endpoint OpenAI-compatible của Gemini chỉ giữ
 một tin `system`: lần chạy nhóm ngày 15 Dec 2026 gửi hai tin, bước lập kế hoạch chỉ còn 159 token đầu vào
 (mất prompt) và model trả sai định dạng hai lần, nên lượt nhóm thành câu hỏi.
 
@@ -979,3 +984,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | Mỗi request tới gateway có đúng một tin `system` (4.9): câu báo nhóm nằm trong tin đó, sau prompt, không còn là tin `system` thứ hai mà Gemini bỏ đi. Không đổi gì với client. |
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
+| 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
