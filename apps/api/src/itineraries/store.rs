@@ -82,6 +82,9 @@ struct Inner {
     accounts: HashSet<Uuid>,
     /// Conversations and their owners, for `conversation_id`.
     conversations: HashMap<Uuid, Uuid>,
+    /// The `pinnedIds` of each conversation's latest `selection` message (contract section 3.2
+    /// "Điểm đã ghim"), as `agent_messages` holds them.
+    pins: HashMap<Uuid, Vec<String>>,
     /// Members of each trip, as `trip_members` holds them.
     trip_members: HashMap<Uuid, HashSet<Uuid>>,
     itineraries: HashMap<Uuid, (Uuid, Itinerary)>,
@@ -168,6 +171,15 @@ impl InMemoryItineraryStore {
     /// Registers an agent conversation of `user`.
     pub fn insert_conversation(&self, user: Uuid, conversation: Uuid) {
         self.lock().conversations.insert(conversation, user);
+    }
+
+    /// Records a `selection` message in `conversation` with these `pinnedIds`; it becomes the
+    /// conversation's latest one.
+    pub fn insert_selection(&self, conversation: Uuid, pinned: &[&str]) {
+        self.lock().pins.insert(
+            conversation,
+            pinned.iter().map(|id| (*id).to_string()).collect(),
+        );
     }
 
     pub fn len(&self) -> usize {
