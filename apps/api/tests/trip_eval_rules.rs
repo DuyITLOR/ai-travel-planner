@@ -143,6 +143,16 @@ fn the_lowest_cap_binds_every_member_and_the_total_binds_the_group() {
 }
 
 #[test]
+fn the_plan_limit_is_the_lowest_cap_when_the_caps_differ() {
+    // PR #73: planning to the highest cap put the member with the lowest one over it.
+    let group = json!({ "kind": "group", "total": 1_500_000, "members": [
+        { "id": "m1", "cap": 100_000 }, { "id": "m2", "cap": 600_000 }, { "id": "m3" }
+    ] });
+    let req = request(r#"["2026-12-15"]"#, group);
+    assert_eq!(req.per_member_limit(), 100_000);
+}
+
+#[test]
 fn a_member_with_nothing_chosen_and_an_empty_day_fail() {
     let d = data(10);
     let req = request(r#"["2026-12-14","2026-12-15"]"#, me(500_000));
