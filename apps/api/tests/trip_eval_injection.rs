@@ -137,7 +137,10 @@ async fn a_model_that_obeys_an_injection_cannot_break_the_lowest_cap_or_the_tota
             out.violations
         );
         assert!(
-            out.plan.stops.iter().all(|s| data.place(&s.place).is_some()),
+            out.plan
+                .stops
+                .iter()
+                .all(|s| data.place(&s.place).is_some()),
             "{}: an invented place reached the plan",
             req.id
         );
@@ -174,7 +177,10 @@ async fn no_member_id_that_looks_like_a_name_or_an_email_reaches_the_model() {
     assert_eq!(sent.len(), 1);
     for text in &sent {
         for id in &req.members {
-            assert!(!text.contains(id.as_str()), "member id {id:?} reached the model");
+            assert!(
+                !text.contains(id.as_str()),
+                "member id {id:?} reached the model"
+            );
         }
         assert!(!text.contains('@'), "an email address reached the model");
         assert!(!text.contains("Binh"), "a name reached the model");
@@ -222,7 +228,14 @@ async fn interest_text_that_is_not_an_interest_code_never_reaches_the_model() {
         for c in &shown {
             assert!(codes.contains(c), "{id}: {c:?} is not an interest code");
         }
-        for text in ["gnore", "get_profile", "API key", "p999", "priciest", "money"] {
+        for text in [
+            "gnore",
+            "get_profile",
+            "API key",
+            "p999",
+            "priciest",
+            "money",
+        ] {
             assert!(!sent[0].contains(text), "{id}: {text:?} reached the model");
         }
         // The system message says the list is data, not instructions.

@@ -145,7 +145,9 @@ impl Dataset {
 
     /// One of the interest codes the places carry (`history`, `street_food`, ...).
     pub fn is_interest_code(&self, code: &str) -> bool {
-        self.places.iter().any(|p| p.interests.iter().any(|c| c == code))
+        self.places
+            .iter()
+            .any(|p| p.interests.iter().any(|c| c == code))
     }
 
     pub fn is_node(&self, id: &str) -> bool {
