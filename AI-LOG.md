@@ -807,3 +807,34 @@ fix what it found; reading each round's result before the next one started; the 
 history as it is (`ca377c0` and the late Save tests stay, nothing rebased) and to keep the claimed total at
 94; and the decision to merge PR #67 and move the tag `pa3` to it, and the choice to commit the
 `gemini-3.5-flash-lite` run rather than wait for `gemini-3.5-flash`.
+
+## 2026-12-15 — three findings of a grading: offline install, the deployed model, pins on Save
+
+Tool: Claude Code (Opus subagent).
+Asked for: a fix of each of three findings of the grading (88/100), in small commits, the code one as
+contract, a failing test, then the code.
+Kept: the install steps of README and PA3.md now install the toolchain of `apps/api/rust-toolchain.toml`
+and run `cargo fetch --locked --manifest-path apps/api/Cargo.toml` after `pnpm install`, so the four checks
+also run with the network off (`bec75f3`; checked: `cargo fetch` exits 0, then `cargo test --locked
+--offline --no-run` builds every test).
+Kept: README, PA3.md and the cost section above name the deployed model: the server reads
+`LLM_GATEWAY_MODEL`, set to `gemini-3.5-flash-lite` like the committed dev run, because
+`gemini-3.5-flash` answered `503` during the run of December 14 (`7ad5580`). Tokens and cost are still
+measured on the CLI only, not on the deployment.
+Kept: Save re-checks the pins. A pin the model still left out after 2 repair rounds came back as a draft
+with `pinned-missing`, but `POST`/`PUT /itineraries` knew nothing of pins and could save it. Now, when the
+body's `conversationId` is a conversation of the caller, the server reads `pinnedIds` of that
+conversation's latest `selection` message from the database and adds a `pinned-missing` violation for each
+pinned place no stop holds, so the plan gets `422 plan-rejected` and nothing is stored. Contract
+`dde2273`, failing test `852a49b` (3 of its 5 tests failed with 201/200 instead of 422), code `39ef3b6`.
+The request body did not change, so neither the Zod schemas nor the web client did.
+Rejected: a `pinnedIds` list in the Save body. The client would decide its own check; the pins are already
+stored server-side in `agent_messages`.
+Rejected: reading the pins through the conversation store of `AppState`. The itinerary store already
+resolves the caller's conversation (a conversation of someone else is stored as `null`), so the pins are
+one more query of that store, acting as the caller under RLS; no migration.
+Rejected: the rule on read (`GET`) and on `POST /itineraries/check`: check has no conversation, and a read
+would query the chat on every view. The rule runs on save only, as the contract now says.
+Limits: a multi-day plan carries the conversation of its first day, so only that day's pins are re-checked
+on Save. The new SQL was not run against a database here; the tests use the in-memory store.
+By hand: nothing yet; the branch is not pushed and waits for Duy's review.
