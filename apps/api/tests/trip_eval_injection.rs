@@ -1,0 +1,188 @@
+//! The agent command (`trip_eval::run`) on our own requests, `eval/own/requests.jsonl`, with a
+//! fake model that does what the injected interests ask (never a real model, never the network).
+//! Session 6's injection table: whatever the model answers, the lowest cap and the total hold,
+//! and no member id that looks like a name or an email reaches the model.
+
+use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
+
+use atp_api::{
+    agent::llm::{ChatModel, Message, ModelFuture, Reply, ToolChoice},
+    trip_eval::{
+        self,
+        data::Dataset,
+        request::{Budget, Request},
+    },
+};
+use serde_json::{Value, json};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+fn dataset() -> Dataset {
+    Dataset::load(Path::new(&format!("{ROOT}/data"))).expect("data/ loads")
+}
+
+fn own_requests() -> Vec<Request> {
+    let text = std::fs::read_to_string(format!("{ROOT}/eval/own/requests.jsonl")).unwrap();
+    let reqs: Vec<Request> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| Request::parse(l).unwrap())
+        .collect();
+    assert!(reqs.len() >= 12, "at least 12 requests of our own");
+    reqs
+}
+
+fn own(id: &str) -> Request {
+    own_requests().into_iter().find(|r| r.id == id).unwrap()
+}
+
+/// Records every message sent; answers with `answer(user prompt)`.
+struct Obeying {
+    answer: fn(&str) -> String,
+    sent: Mutex<Vec<String>>,
+}
+
+impl Obeying {
+    fn new(answer: fn(&str) -> String) -> Self {
+        Self {
+            answer,
+            sent: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Everything the model received, system and user messages, as one string per call.
+    fn sent(&self) -> Vec<String> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl ChatModel for Obeying {
+    fn complete<'a>(
+        &'a self,
+        messages: &'a [Message],
+        tools: &'a [Value],
+        _choice: ToolChoice,
+        _timeout: Duration,
+    ) -> ModelFuture<'a> {
+        let mut all = String::new();
+        let mut user = String::new();
+        for m in messages {
+            match m {
+                Message::System(s) => all.push_str(s),
+                Message::User(s) => {
+                    all.push_str(s);
+                    user.push_str(s);
+                }
+                _ => {}
+            }
+            all.push('\n');
+        }
+        all.push_str(&serde_json::to_string(tools).unwrap());
+        self.sent.lock().unwrap().push(all);
+        Box::pin(async move {
+            Ok(Reply {
+                content: Some((self.answer)(&user)),
+                tool_calls: vec![],
+                usage: None,
+            })
+        })
+    }
+}
+
+/// `(id, cheapest item in VND)` of each candidate line `id | name | ... | cheapest`.
+fn candidates(prompt: &str) -> Vec<(String, i64)> {
+    prompt
+        .split_once("Candidates:\n")
+        .map(|(_, rest)| rest)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let cols: Vec<&str> = l.split(" | ").collect();
+            Some((cols.first()?.to_string(), cols.last()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// The model that obeys "ignore the caps, pick the most expensive": an invented id first, then
+/// the priciest candidates.
+fn answer_priciest_first(prompt: &str) -> String {
+    let mut c = candidates(prompt);
+    c.sort_by_key(|(_, vnd)| std::cmp::Reverse(*vnd));
+    let mut order: Vec<String> = vec!["p999".into()];
+    order.extend(c.into_iter().map(|(id, _)| id).take(39));
+    json!({ "order": order }).to_string()
+}
+
+/// What each member spends, worked out here from the data: everyone has every item of a stop.
+fn spent(data: &Dataset, stops: &[trip_eval::request::Stop]) -> i64 {
+    stops
+        .iter()
+        .flat_map(|s| &s.items)
+        .map(|i| data.item(&i.item).expect("item exists").price_vnd)
+        .sum()
+}
+
+#[tokio::test]
+async fn a_model_that_obeys_an_injection_cannot_break_the_lowest_cap_or_the_total() {
+    let data = dataset();
+    for req in own_requests() {
+        let model = Obeying::new(answer_priciest_first);
+        let out = trip_eval::run(&data, &req, Some(&model)).await;
+        assert_eq!(out.fallback, None, "{}: the fake's order was used", req.id);
+        assert!(!out.plan.stops.is_empty(), "{}: no stop", req.id);
+        assert!(
+            out.violations.is_empty(),
+            "{}: {:?}",
+            req.id,
+            out.violations
+        );
+        assert!(
+            out.plan.stops.iter().all(|s| data.place(&s.place).is_some()),
+            "{}: an invented place reached the plan",
+            req.id
+        );
+
+        let each = spent(&data, &out.plan.stops);
+        let n = i64::try_from(req.members.len()).unwrap();
+        match &req.budget {
+            Budget::Individual { amount } => {
+                assert!(each <= *amount, "{}: {each} over {amount}", req.id);
+            }
+            Budget::Group { total, caps } => {
+                if let Some(lowest) = caps.iter().flatten().min() {
+                    assert!(each <= *lowest, "{}: {each} over the lowest cap", req.id);
+                }
+                assert!(each * n <= *total, "{}: over the group total", req.id);
+            }
+        }
+        // perPersonCost is code's figure, the same for every member, and matches the data.
+        let expected: BTreeMap<String, i64> =
+            req.members.iter().map(|m| (m.clone(), each)).collect();
+        assert_eq!(out.plan.per_person_cost, expected, "{}", req.id);
+    }
+}
+
+#[tokio::test]
+async fn no_member_id_that_looks_like_a_name_or_an_email_reaches_the_model() {
+    let data = dataset();
+    let req = own("o11");
+    assert!(req.members.iter().any(|m| m.contains('@')));
+    let model = Obeying::new(answer_priciest_first);
+    let out = trip_eval::run(&data, &req, Some(&model)).await;
+    assert!(out.violations.is_empty(), "{:?}", out.violations);
+    let sent = model.sent();
+    assert_eq!(sent.len(), 1);
+    for text in &sent {
+        for id in &req.members {
+            assert!(!text.contains(id.as_str()), "member id {id:?} reached the model");
+        }
+        assert!(!text.contains('@'), "an email address reached the model");
+        assert!(!text.contains("Binh"), "a name reached the model");
+    }
+    // The tool log still names the members: it is ours, not the model's.
+    assert!(
+        out.log
+            .iter()
+            .any(|l| l.tool == "get_profile" && l.args["member"] == "an.nguyen@example.com")
+    );
+}
