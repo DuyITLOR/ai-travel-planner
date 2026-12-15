@@ -57,7 +57,7 @@ Names only; the values are in the file attached on Classroom, beside the zip, ne
 ## The eval gate
 
 Job `eval` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), on every pull request, every push
-to `main`, every `pa*` tag and `workflow_dispatch`. It is a required status check on `main` (ruleset *Protect main*, since 2026-12-15, before PR #73), beside
+to `main`, every `pa*` tag and `workflow_dispatch`. It is a required status check on `main` (ruleset _Protect main_, since 2026-12-15, before PR #73), beside
 `lint`, `format`, `typecheck` and `test`.
 
 1. Fails at once, with an error, when `secrets.LLM_GATEWAY_API_KEY` is empty (a fork's pull request gets
@@ -109,7 +109,7 @@ the gate go red on a real agent bug.
 - The [`eval` job](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49517209029/job/152446916994)
   went red: `eval.mjs` found `OVER_CAP` on own request `o12` (m1 spends 350,000 VND over the lowest cap
   150,000) and on dev `d03` (215,000 over 200,000), `FAIL (1 plan(s) with violations)` on each set.
-  `test` went red too (`trip_eval_injection.rs`). The PR showed *Merging is blocked* (ruleset, `eval`
+  `test` went red too (`trip_eval_injection.rs`). The PR showed _Merging is blocked_ (ruleset, `eval`
   required).
 - The fixing commit [`03bf202`](https://github.com/DuyITLOR/ai-travel-planner/commit/03bf202) changes the
   agent, not the data: `per_member_limit` takes the lowest cap again, and a new test
@@ -123,11 +123,11 @@ Three `workflow_dispatch` runs of the same commit `d368764` (`main` after PR #73
 requests and all 13 own requests, real model, one after another on 2026-12-16. Each artifact was also
 scored again on our machine with the published `eval.mjs`; the numbers agree with the job's report.
 
-| Run | `eval` job | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: tool structure | Own: p90 | Gate |
-| --- | ---------- | ------------------------- | ------------------- | -------- | ------------------- | -------- | ---- |
-| 1 | [152692232875](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49586606015/job/152692232875) | 0 of 12 | 100% (75/75) | 15.5 s | 100% (82/82) | 15.1 s | **red**: 5 requests had no model answer |
-| 2 | [152704244455](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49589934566/job/152704244455) | 0 of 12 | 100% (75/75) | 6.7 s | 100% (82/82) | 19.1 s | green |
-| 3 | [152716793976](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49593420348/job/152716793976) | 0 of 12 | 100% (75/75) | 14.4 s | 100% (82/82) | 13.5 s | green |
+| Run | `eval` job                                                                                              | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: tool structure | Own: p90 | Gate                                    |
+| --- | ------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------- | -------- | ------------------- | -------- | --------------------------------------- |
+| 1   | [152692232875](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49586606015/job/152692232875) | 0 of 12                   | 100% (75/75)        | 15.5 s   | 100% (82/82)        | 15.1 s   | **red**: 5 requests had no model answer |
+| 2   | [152704244455](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49589934566/job/152704244455) | 0 of 12                   | 100% (75/75)        | 6.7 s    | 100% (82/82)        | 19.1 s   | green                                   |
+| 3   | [152716793976](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49593420348/job/152716793976) | 0 of 12                   | 100% (75/75)        | 14.4 s   | 100% (82/82)        | 13.5 s   | green                                   |
 
 - **Requests that changed between pass and fail under `eval.mjs`: 0** of 25 across the three runs; every
   plan passed every rule each time.
@@ -135,7 +135,7 @@ scored again on our machine with the published `eval.mjs`; the numbers agree wit
   **p90 on the dev set:** lowest 6.7 s, highest 15.5 s (own set: 13.5 s to 19.1 s).
 - **What did change:** in run 1 Gemini answered `503 Service Unavailable` to the ranking call of `o01`,
   `o05`, `o07`, `o08` and `d01` (twice each, with the retry). Those plans fell back to the order by
-  interests and still passed `eval.mjs`, but the gate's step *Every request was answered by the model*
+  interests and still passed `eval.mjs`, but the gate's step _Every request was answered by the model_
   failed the job, as it should: a green gate means the model ran. The non-determinism we see is in the
   provider's availability and in the timings, not in the rules.
 
