@@ -885,6 +885,11 @@ chữ không phải kết quả tool, và kết quả tool.
   phút đi xe máy giữa hai điểm của nó, khả năng mưa của một giờ trong đó hay số tiền vượt; ngoài vòng sửa
   không câu nhắc nào mang dữ liệu điểm.
 
+Mỗi request có **đúng một** tin `system`, là tin đầu tiên: prompt hệ thống của lượt, rồi (lượt có nhóm, ở 4.1
+và ở bước lập kế hoạch) câu báo nhóm, cách nhau một dòng trống. Endpoint OpenAI-compatible của Gemini chỉ giữ
+một tin `system`: lần chạy nhóm ngày 15 Dec 2026 gửi hai tin, bước lập kế hoạch chỉ còn 159 token đầu vào
+(mất prompt) và model trả sai định dạng hai lần, nên lượt nhóm thành câu hỏi.
+
 **Dữ liệu điểm** (giờ mở cửa, món, giá, phút đi đường, thời tiết) chỉ tới model qua **kết quả tool** của
 4.4, kể cả các lần gọi server tự chạy (lượt tìm của bước lập kế hoạch, ba lần gọi khi mở lượt 4.2), và
 lời vi phạm của vòng sửa nói trên. Hồ sơ chỉ tới model qua `get_profile` (`interests`, `visitedPlaceIds`).
@@ -971,5 +976,6 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | `pinned-missing` cũng chạy khi lưu lịch có `conversationId` (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim"). |
 | 15 Dec 2026 | `travel-too-long` (4.5) cũng khi `travel_times` không có số phút giữa hai điểm liền nhau (trước đây không có vi phạm nào, nên lịch qua luật dù không biết đường đi); trừ điểm đã `overlap`. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client), như các thay đổi breaking ở trên. Ghi rõ điểm vắt qua giờ nghỉ trưa là `outside-opening-hours` (không đổi hành vi). `items` của một điểm vẫn có thể rỗng: không có luật nào cho điểm không chọn món (`docs/contract/itineraries.md` mục 3.2). |
 | 15 Dec 2026 | Điểm dừng không có món: lúc lưu là vi phạm `no-item` (`docs/contract/itineraries.md` 3.2 "Món ở mỗi điểm"); trong lịch Agent, server thêm một món rẻ nhất của điểm đó, số lượng 1, trước khi chạy bộ luật (4.5 "Món ở mỗi điểm"). Thay cho câu "`items` của một điểm vẫn có thể rỗng" ở dòng trên. |
+| 15 Dec 2026 | Mỗi request tới gateway có đúng một tin `system` (4.9): câu báo nhóm nằm trong tin đó, sau prompt, không còn là tin `system` thứ hai mà Gemini bỏ đi. Không đổi gì với client. |
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
