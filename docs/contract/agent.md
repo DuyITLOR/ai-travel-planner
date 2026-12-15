@@ -878,6 +878,15 @@ chữ không phải kết quả tool, và kết quả tool.
 4.4, kể cả các lần gọi server tự chạy (lượt tìm của bước lập kế hoạch, ba lần gọi khi mở lượt 4.2), và
 lời vi phạm của vòng sửa nói trên. Hồ sơ chỉ tới model qua `get_profile` (`interests`, `visitedPlaceIds`).
 
+**Agent CLI (`turn` `eval`, `apps/api/src/bin/agent_eval.rs`)** chạy theo kiến trúc dự phòng của brief
+(mục 5): code gọi tool theo thứ tự cố định, model chỉ xếp hạng. Tin của người dùng là mã sở thích, số
+ngày, khung giờ, mức chi mỗi người và **kết quả của các lần `search_places`** của request đó, tối đa **30**
+điểm, mỗi điểm một dòng (mã, tên, loại, quận, trong nhà/ngoài trời, mã sở thích, giá món rẻ nhất), không
+bao giờ cả 150 điểm. `search_places` của CLI chỉ trả điểm đủ điều kiện ứng viên, mở cửa ngày đó trong
+khung giờ, có món rẻ nhất không quá mức chi mỗi người của request, xếp theo số sở thích chung với các
+thành viên (lấy từ request, như phiên, không từ tham số), nhiều trước; tối đa 30 điểm mỗi lần gọi. Tham
+số ghi vào tool log vẫn chỉ là `date` của `eval/README.md`.
+
 Không bao giờ có: tên hiển thị, email, số điện thoại, id người dùng (`sub` của token), claim nào khác của
 token, id cuộc chat, tên hay email thành viên nhóm. Server không đọc tên hay email để gửi; chỉ chữ người
 dùng tự gõ vào 4.1 mới tới model nguyên văn. Test: `s4_9_*` trong `apps/api/tests/agent_contract.rs`
@@ -949,3 +958,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 14 Dec 2026 | Phần thời gian (4.4): lượt 4.1 của kế hoạch có 65 giây, lượt 4.2 giữ 25 giây (trước đây 50 và 40); lần gọi lập kế hoạch dùng tối đa 3/5 thời gian còn lại của lượt (trước đây 1/3, tức khoảng 17 giây, ít hơn một lần gọi model đo được nên bước lập kế hoạch hay bị bỏ). Hết 65 giây ở 4.1 khi chưa biết `request` mà đã tìm được điểm thì trả tin `question` với `limitReached` kết thúc kế hoạch, thay vì `agent-failed`. Câu cảnh báo hết giờ của 4.1 nói 65 giây. Chia 7 và 5 lần gọi tool không đổi. |
 | 14 Dec 2026 | Thêm `toolCalls`, `seconds` trong `payload` của tin `error` (tin cũ đọc là `0`, `0`); chúng tính vào kế hoạch (4.4) như các tin khác. Trước đây tin `error` không ghi gì, nên một lượt tốn lần gọi tool rồi lỗi được thử lại với trọn phần cũ. Thêm bước 6a và lỗi `409 turn-in-progress` (problem type mới): gửi vào một cuộc khi lượt trước của nó chưa xong bị chặn, vì phần kế hoạch được đọc trước `202` nên hai request song song từng cùng nhận trọn phần còn lại. Trước đây gửi tiếp khi lượt trước chưa xong không bị chặn. |
 | 15 Dec 2026 | `pinned-missing` cũng chạy khi lưu lịch có `conversationId` (`docs/contract/itineraries.md` mục 3.2 "Điểm đã ghim"). |
+| 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
