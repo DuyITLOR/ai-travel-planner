@@ -1,6 +1,6 @@
-# Deploy to the VPS after CI passes on main (or by hand from the Actions tab), on the same
-# self-hosted runner. The runner's clone of the repo (APP_DIR) holds deploy/.env, which is
-# git-ignored and never leaves the VPS; this job moves that clone to the commit CI tested and
+# Deploy to the VPS after CI (GitHub-hosted) passes on main (or by hand from the Actions tab), on
+# the self-hosted runner on the VPS. The runner's clone of the repo (APP_DIR) holds deploy/.env,
+# which is git-ignored and never leaves the VPS; this job moves that clone to the commit CI tested and
 # runs deploy/scripts/deploy.sh (build the images on the VPS, restart, health check).
 # The job prints no container logs: Actions logs of a public repo are public.
 name: CD
