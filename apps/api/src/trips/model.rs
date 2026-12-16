@@ -179,6 +179,15 @@ pub fn parse_join_token(obj: &Map<String, Value>) -> Result<String, Vec<Value>> 
     }
 }
 
+/// `PUT /trips/{tripId}/owner` (4.9): the member who becomes the owner.
+pub fn parse_owner(obj: &Map<String, Value>) -> Result<Uuid, Vec<Value>> {
+    match obj.get("userId") {
+        Some(Value::String(id)) if id.len() == 36 => Uuid::parse_str(id).ok(),
+        _ => None,
+    }
+    .ok_or_else(|| vec![field_error("/userId", "must be a hyphenated UUID")])
+}
+
 // ---------- views (contract section 3) ----------
 
 fn timestamp(t: &DateTime<Utc>) -> String {

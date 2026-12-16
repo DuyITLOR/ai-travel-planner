@@ -32,13 +32,17 @@ fn sql_state(err: &sqlx::Error) -> Option<String> {
         .map(|c| c.into_owned())
 }
 
-/// Connection trouble is 503; `private.join_trip`'s own codes are its answers (migration,
+/// Connection trouble is 503; the `private.*` functions' own codes are its answers (migration,
 /// "vào nhóm bằng link mời"); anything else is a bug or a refusal we did not foresee.
 fn db_error(err: sqlx::Error) -> StoreError {
     match sql_state(&err).as_deref() {
         Some("ATP01") => return StoreError::InviteNotFound,
         Some("ATP02") => return StoreError::InviteExpired,
         Some("ATP03") => return StoreError::TripFull,
+        // ATP05 and ATP06 from remove_trip_member / transfer_trip (migration
+        // `*_trips_leave_remove_delete.sql`).
+        Some("ATP05") => return StoreError::MemberNotFound,
+        Some("ATP06") => return StoreError::OwnerCannotLeave,
         // ATP04 from join_trip; 23503 is the owner_id foreign key of a new trip.
         Some("ATP04" | "23503") => return StoreError::ProfileNotFound,
         _ => {}
@@ -112,6 +116,16 @@ const INVITE_SQL: &str = "select private.renew_trip_invite($1::uuid)";
 
 /// `$1` token. Checks profile, token, expiry, membership and room (contract 4.7, 6-10).
 const JOIN_SQL: &str = "select private.join_trip($1)::text";
+
+/// `$1` trip, `$2` the member who goes. The function checks again who may remove whom and
+/// deletes that member's itineraries in the trip in the same transaction (contract 4.8).
+const REMOVE_SQL: &str = "select private.remove_trip_member($1::uuid, $2::uuid)";
+
+/// `$1` trip, `$2` the new owner. `owner_id` has no update grant: only the function moves it.
+const TRANSFER_SQL: &str = "select private.transfer_trip($1::uuid, $2::uuid)";
+
+/// `$1` trip. Members and itineraries cascade (contract 4.10).
+const DELETE_SQL: &str = "select private.delete_trip($1::uuid)";
 
 type Row = (
     String,
@@ -308,4 +322,62 @@ impl TripStore for PgTripStore {
             finish(tx, uuid(&id)?).await
         })
     }
+
+    fn remove(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Option<Trip>> {
+        Box::pin(async move {
+            let mut tx = self.begin(user).await?;
+            // 3. Membership, then 4-5 in the contract's order, before the function's own checks.
+            let current = load(&mut tx, trip).await?;
+            if target == user {
+                if current.owner_id == user {
+                    return Err(StoreError::OwnerCannotLeave);
+                }
+            } else if current.owner_id != user {
+                return Err(StoreError::NotOwner);
+            } else if !current.is_member(target) {
+                return Err(StoreError::MemberNotFound);
+            }
+            run(&mut tx, REMOVE_SQL, trip, Some(target)).await?;
+            if target == user {
+                tx.commit().await.map_err(db_error)?;
+                Ok(None)
+            } else {
+                finish(tx, trip).await.map(Some)
+            }
+        })
+    }
+
+    fn transfer(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Trip> {
+        Box::pin(async move {
+            let mut tx = self.begin(user).await?;
+            let current = load(&mut tx, trip).await?;
+            if current.owner_id != user {
+                return Err(StoreError::NotOwner);
+            }
+            if !current.is_member(target) {
+                return Err(StoreError::MemberNotFound);
+            }
+            run(&mut tx, TRANSFER_SQL, trip, Some(target)).await?;
+            finish(tx, trip).await
+        })
+    }
+
+    fn delete(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            let mut tx = self.begin(user).await?;
+            owned(&mut tx, user, trip).await?;
+            run(&mut tx, DELETE_SQL, trip, None).await?;
+            tx.commit().await.map_err(db_error)
+        })
+    }
+}
+
+/// Calls one of the `private.*` functions above with the trip and, if it takes one, a user.
+async fn run(tx: &mut Tx, sql: &'static str, trip: Uuid, user: Option<Uuid>) -> StoreResult<()> {
+    let mut query = sqlx::query(sql).bind(trip.to_string());
+    if let Some(user) = user {
+        query = query.bind(user.to_string());
+    }
+    query.execute(&mut **tx).await.map_err(db_error)?;
+    Ok(())
 }

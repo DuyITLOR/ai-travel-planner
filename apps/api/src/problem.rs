@@ -53,6 +53,10 @@ pub enum ProblemType {
     InviteNotFound,
     TripFull,
     InviteExpired,
+    /// docs/contract/trips.md 4.8, 4.9: the named user is not a member of the trip.
+    MemberNotFound,
+    /// docs/contract/trips.md 4.8: the owner tried to leave their own trip.
+    OwnerCannotLeave,
     ItineraryNotFound,
     PlaceNotFound,
     CheckinRequired,
@@ -136,7 +140,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/trips.md`.
-    pub const TRIPS: [ProblemType; 15] = [
+    pub const TRIPS: [ProblemType; 17] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -145,8 +149,10 @@ impl ProblemType {
         Self::TripNotFound,
         Self::ProfileNotFound,
         Self::InviteNotFound,
+        Self::MemberNotFound,
         Self::MethodNotAllowed,
         Self::TripFull,
+        Self::OwnerCannotLeave,
         Self::InviteExpired,
         Self::BodyTooLarge,
         Self::UnsupportedMediaType,
@@ -231,6 +237,8 @@ impl ProblemType {
             Self::TripNotFound => "trip-not-found",
             Self::InviteNotFound => "invite-not-found",
             Self::TripFull => "trip-full",
+            Self::MemberNotFound => "member-not-found",
+            Self::OwnerCannotLeave => "owner-cannot-leave",
             Self::InviteExpired => "invite-expired",
             Self::ItineraryNotFound => "itinerary-not-found",
             Self::PlaceNotFound => "place-not-found",
@@ -258,10 +266,12 @@ impl ProblemType {
             | Self::ConversationNotFound
             | Self::TripNotFound
             | Self::InviteNotFound
+            | Self::MemberNotFound
             | Self::ItineraryNotFound
             | Self::PlaceNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict
             | Self::TripFull
+            | Self::OwnerCannotLeave
             | Self::CheckinRequired
             | Self::TurnInProgress => StatusCode::CONFLICT,
             Self::InviteExpired => StatusCode::GONE,
@@ -312,6 +322,8 @@ impl ProblemType {
             Self::TripNotFound => "Trip not found",
             Self::InviteNotFound => "Invite not found",
             Self::TripFull => "Trip is full",
+            Self::MemberNotFound => "Member not found",
+            Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
             Self::ItineraryNotFound => "Itinerary not found",
             Self::PlaceNotFound => "Place not found",

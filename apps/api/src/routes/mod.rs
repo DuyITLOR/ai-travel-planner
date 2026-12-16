@@ -105,7 +105,16 @@ pub fn router() -> Router<AppState> {
             "/trips/{trip_id}",
             get(trips::read)
                 .patch(trips::update)
-                .fallback(|| posts::method_not_allowed("GET, HEAD, PATCH")),
+                .delete(trips::delete)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, PATCH, DELETE")),
+        )
+        .route(
+            "/trips/{trip_id}/members/{user_id}",
+            delete(trips::remove_member).fallback(|| posts::method_not_allowed("DELETE")),
+        )
+        .route(
+            "/trips/{trip_id}/owner",
+            put(trips::transfer).fallback(|| posts::method_not_allowed("PUT")),
         )
         .route(
             "/trips/{trip_id}/members/{user_id}/cap",
