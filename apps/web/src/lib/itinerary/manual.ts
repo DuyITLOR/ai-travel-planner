@@ -263,3 +263,35 @@ export function findPlaces<T extends Pick<PlannerPlace, 'name' | 'district' | 'c
       matchesQuery(`${p.name} ${p.district} ${CATEGORY_LABEL[p.category] ?? ''}`, query),
   );
 }
+
+/** Mốc giờ mở cửa để hiện: giờ quá 24 (`"26:00"`) là giờ của hôm sau. */
+function clock(time: string): string {
+  const m = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!m) return time;
+  const h = Number(m[1]);
+  return h >= 24 ? `${String(h - 24).padStart(2, '0')}:${m[2]}` : time;
+}
+
+/**
+ * Giờ mở cửa của một địa điểm vào ngày `day` (`YYYY-MM-DD`), cho danh sách chọn: "18:00–19:00",
+ * "Mở cả ngày", hay đóng cửa. Không biết giờ hay ngày sai dạng thì `null`.
+ */
+export function openingLine(
+  hours: OpeningHours | undefined,
+  day: string,
+): { open: boolean; text: string } | null {
+  const weekday = dayKey(day);
+  if (!hours || !weekday) return null;
+  const slots = hours[weekday] ?? [];
+  if (slots.length === 0) return { open: false, text: 'Đóng cửa' };
+  const [first] = slots;
+  if (
+    slots.length === 1 &&
+    first &&
+    first[0] === '00:00' &&
+    ['24:00', '23:59'].includes(first[1])
+  ) {
+    return { open: true, text: 'Mở cả ngày' };
+  }
+  return { open: true, text: slots.map(([o, c]) => `${o}–${clock(c)}`).join(', ') };
+}

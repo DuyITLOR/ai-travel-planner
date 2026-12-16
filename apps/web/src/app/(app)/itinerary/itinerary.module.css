@@ -1399,30 +1399,14 @@
   color: var(--ink-muted);
 }
 
-.mStops,
-.mResults,
+.timeline,
+.pickList,
 .savedList,
 .menu ul,
 .mViolations {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.mStops {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.mStop {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  background: var(--panel);
 }
 
 .mHead {
@@ -1454,10 +1438,6 @@
   margin: 4px 0 0;
   font-size: 0.8125rem;
   color: var(--ink-muted);
-}
-
-.mStop .travel {
-  padding: 0 0 8px;
 }
 
 .menu summary {
@@ -1522,33 +1502,6 @@
   min-width: 24px;
   font-weight: 600;
   text-align: center;
-}
-
-.mSearch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
-  gap: 12px;
-}
-
-.mResults li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 60px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line-soft);
-}
-
-.mResults .stopMain {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.mResults .secondary {
-  flex: none;
 }
 
 .secondary:disabled {
@@ -1659,19 +1612,6 @@
 
 /* Chuyến nhiều ngày: chọn ngày đang xếp (màn xếp thủ công), tiến độ từng ngày (luồng Agent),
    và tiêu đề mỗi ngày ở lịch đã lưu. */
-.dayTabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 12px;
-}
-
-.dayBroken {
-  color: var(--danger);
-  font-weight: 600;
-}
-
 .dayHead {
   display: flex;
   flex-wrap: wrap;
@@ -1922,4 +1862,411 @@
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Xếp thủ công: dải ngày, dòng thời gian của ngày, chọn địa điểm ----------
+   Theo kiểu các trang lập lịch du lịch: chọn ngày bằng thẻ, điểm của ngày xếp dọc theo giờ với
+   thời gian đi xe giữa hai điểm, danh sách chọn có lọc nhanh và giờ mở cửa của đúng ngày đó. */
+.dayStrip {
+  display: flex;
+  gap: 8px;
+  margin: 0 -4px;
+  padding: 4px 4px 8px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+.dayCard,
+.dayAdd {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 96px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.dayCard strong {
+  font-size: 1.125rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dayNo {
+  font-weight: 600;
+}
+
+.dayState {
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.dayStateBad {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.dayCard:hover,
+.dayAdd:hover {
+  border-color: var(--brand);
+}
+
+.dayCard[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.dayCard[aria-pressed='true'] strong {
+  color: var(--on-brand);
+}
+
+.dayCard[aria-pressed='true'] .dayState {
+  background: rgba(255, 253, 248, 0.18);
+  color: var(--on-brand);
+}
+
+.dayAdd {
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+  color: var(--brand);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.dayCard:focus-visible,
+.dayAdd:focus-visible,
+.addButton:focus-visible,
+.removeDay:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.dayBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dayBarText h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.dayBarText p {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.removeDay {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.removeDay:hover {
+  background: var(--danger-bg);
+}
+
+.emptyDay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 20px;
+  border: 1.5px dashed var(--line);
+  border-radius: var(--r-md);
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.emptyDay strong {
+  font-size: 0.9375rem;
+  color: var(--ink);
+}
+
+.emptyDay span:not(.emptyDayIcon) {
+  max-width: 44ch;
+}
+
+.emptyDay .secondary {
+  margin-top: 8px;
+}
+
+.emptyDayIcon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* Dòng thời gian: cột giờ, đường ray có số thứ tự, thẻ điểm. */
+.tStop {
+  display: grid;
+  grid-template-columns: 48px 28px minmax(0, 1fr);
+  column-gap: 12px;
+}
+
+.tTime {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 4px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tTime strong {
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.tRail {
+  position: relative;
+  grid-column: 2;
+  display: flex;
+  justify-content: center;
+}
+
+.tRail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  background: var(--line);
+}
+
+.tStop:first-child .tDotRail::before {
+  top: 14px;
+}
+
+.tStop:last-child .tDotRail::before {
+  bottom: auto;
+  height: 14px;
+}
+
+.tStop:only-child .tDotRail::before {
+  display: none;
+}
+
+.tDot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.tLeg {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 0 10px;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.tCard {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(31, 58, 45, 0.05);
+}
+
+.tStop:last-child .tCard {
+  margin-bottom: 0;
+}
+
+.tCardBad {
+  border-color: var(--danger-line);
+}
+
+/* Chọn địa điểm. */
+.pickHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.pickSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pickSearch svg {
+  position: absolute;
+  left: 14px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.pickSearch .input {
+  width: 100%;
+  padding-left: 40px;
+}
+
+.catChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catChips .chip {
+  flex: none;
+}
+
+.pickRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pickRow .stopMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pickTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pickTags:empty {
+  display: none;
+}
+
+.tagOpen,
+.tagClosed,
+.tagAdded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.tagOpen {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.tagClosed {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.tagAdded {
+  background: var(--note-bg);
+  color: var(--note-ink);
+}
+
+.addButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--brand);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--brand);
+  cursor: pointer;
+}
+
+.addButton:hover:not(:disabled) {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.addButton:disabled {
+  border-color: var(--line);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .tStop {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .tTime {
+    display: none;
+  }
+
+  .tRail {
+    grid-column: 1;
+  }
+
+  .tLeg,
+  .tCard {
+    grid-column: 2;
+  }
+
+  .dayBar {
+    align-items: flex-start;
+  }
 }
