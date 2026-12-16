@@ -7,6 +7,7 @@ import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import type { Choice, Choices, Chosen } from '@/lib/agent/history';
 import { weekdayName } from '@/lib/itinerary/request';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
+import { interestLabel } from '@/lib/profile/labels';
 import styles from './itinerary.module.css';
 
 const money = new Intl.NumberFormat('vi-VN');
@@ -73,6 +74,14 @@ export function CandidatePicker({
   };
   const kept = chosen.placeIds.length;
   const dayName = weekdayName(request.day);
+  const [y, mo, d] = request.day.split('-');
+  const date = y && mo && d ? `${d}/${mo}/${y}` : request.day;
+  // Mức mỗi người thật sự: phần chia đều, nhưng không quá cap thấp nhất của một thành viên.
+  const lowestCap = request.memberCapsVnd?.length ? Math.min(...request.memberCapsVnd) : null;
+  const perPerson =
+    lowestCap === null
+      ? request.budgetPerPersonVnd
+      : Math.min(request.budgetPerPersonVnd, lowestCap);
 
   return (
     <div className={styles.layout}>
@@ -87,10 +96,11 @@ export function CandidatePicker({
         </div>
         {limitReached && (
           <div role="alert" className={styles.alert}>
-            <strong>
-              Agent đã chạm giới hạn khi chấm điểm: hãy xem kỹ danh sách. Bước dựng lịch chỉ còn
-              phần giới hạn chưa dùng.
-            </strong>
+            <strong>Agent dừng sớm vì chạy quá lâu</strong>
+            <span>
+              Danh sách dưới đây có thể chưa sát yêu cầu, bạn xem kỹ, bỏ hay ghim điểm trước khi xác
+              nhận. Bước dựng lịch sẽ có ít thời gian hơn.
+            </span>
           </div>
         )}
         <ul className={styles.cards}>
@@ -196,36 +206,53 @@ export function CandidatePicker({
               <dt>Ngày</dt>
               <dd>
                 {dayName ? `${dayName}, ` : ''}
-                {request.day}
+                {date}
               </dd>
             </div>
             <div>
               <dt>Khung giờ</dt>
               <dd>
-                {request.start}–{request.end}
+                {request.start} – {request.end}
               </dd>
             </div>
             <div>
               <dt>Số người</dt>
-              <dd>{request.people}</dd>
+              <dd>{request.people} người</dd>
             </div>
-            <div>
-              <dt>Trần chi mỗi người</dt>
-              <dd>{money.format(request.budgetPerPersonVnd)}đ</dd>
-            </div>
-            {request.interests.length > 0 && (
+            {request.groupBudgetVnd !== undefined && (
               <div>
-                <dt>Sở thích</dt>
-                <dd>{request.interests.join(', ')}</dd>
+                <dt>Ngân sách cả nhóm</dt>
+                <dd>{money.format(request.groupBudgetVnd)}đ</dd>
               </div>
             )}
+            <div>
+              <dt>Mỗi người tối đa</dt>
+              <dd>{money.format(perPerson)}đ</dd>
+            </div>
           </dl>
+          {lowestCap !== null && lowestCap < request.budgetPerPersonVnd && (
+            <p className={styles.factNote}>
+              Chia đều là {money.format(request.budgetPerPersonVnd)}đ mỗi người, nhưng trong nhóm có
+              người chỉ chi được {money.format(lowestCap)}đ nên lịch theo mức này.
+            </p>
+          )}
+          {request.interests.length > 0 && (
+            <div className={styles.factInterests}>
+              <span>Sở thích</span>
+              <ul>
+                {request.interests.map((code) => (
+                  <li key={code}>{interestLabel(code)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {warnings.length > 0 && (
-            <ul className={styles.notes}>
+            <div className={styles.asked}>
+              <strong>Ghi chú của Agent</strong>
               {warnings.map((w) => (
-                <li key={w}>{w}</li>
+                <span key={w}>{w}</span>
               ))}
-            </ul>
+            </div>
           )}
         </section>
 

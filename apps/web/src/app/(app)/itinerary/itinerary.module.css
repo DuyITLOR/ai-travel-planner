@@ -68,11 +68,18 @@
 
 /* ---------- Các bước ---------- */
 .steps {
+  /* Dính ở mép trên khi cuộn danh sách điểm hay lịch dài, để luôn thấy đang ở bước nào. */
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
-  margin: 0;
-  padding: 0;
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 10px var(--gutter);
+  background: color-mix(in srgb, var(--page-bg) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line-soft);
   list-style: none;
   font-size: 0.875rem;
   color: var(--ink-muted);
@@ -465,58 +472,108 @@
   gap: 10px;
 }
 
-/* ---------- Thông báo ---------- */
+/* ---------- Thông báo ----------
+   Một kiểu chung cho lỗi (.alert), đạt (.ok), cần chú ý (.asked, .ruleWarnings): nền sáng, viền
+   nhẹ, icon tròn mang màu của loại; tiêu đề màu chữ thường, nội dung xám, để dễ đọc hơn cả khối
+   tô đỏ hay vàng. */
 .alert,
 .ok,
-.asked {
+.asked,
+.ruleWarnings {
+  --tone: var(--brand);
+  --tone-soft: var(--brand-soft);
+  --tone-line: var(--line-soft);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 11v6M12 7h.01'/%3E%3C/svg%3E");
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 16px;
-  border: 1px solid;
-  border-radius: var(--r-md);
+  padding: 14px 16px 14px 50px;
+  border: 1px solid var(--tone-line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(31, 58, 45, 0.05);
+  color: var(--ink-muted);
   font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.alert::before,
+.ok::before,
+.asked::before,
+.ruleWarnings::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 16px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--tone-soft);
+}
+
+.alert::after,
+.ok::after,
+.asked::after,
+.ruleWarnings::after {
+  content: '';
+  position: absolute;
+  top: 17px;
+  left: 20px;
+  width: 16px;
+  height: 16px;
+  background: var(--tone);
+  mask: var(--tone-icon) center / contain no-repeat;
+}
+
+.alert strong,
+.ok strong,
+.asked strong,
+.ruleWarnings strong {
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.alert ul,
+.ruleWarnings ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+
+.alert li::marker,
+.ruleWarnings li::marker {
+  color: var(--tone);
+}
+
+.alert a,
+.asked a,
+.ok a {
+  color: var(--brand);
+  font-weight: 600;
 }
 
 .alert {
-  border-color: var(--danger-line);
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-.alert ul {
-  margin: 4px 0 0;
-  padding-left: 20px;
+  --tone: var(--danger);
+  --tone-soft: var(--danger-bg);
+  --tone-line: var(--danger-line);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 7v6M12 17h.01'/%3E%3C/svg%3E");
 }
 
 .ok {
-  border-color: var(--brand-soft);
-  background: var(--brand-soft);
-  color: var(--brand-dark);
+  --tone: var(--brand);
+  --tone-soft: var(--brand-soft);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4L18 8'/%3E%3C/svg%3E");
 }
 
-.asked {
-  border-color: var(--rainy-line);
-  background: var(--note-bg);
-  color: var(--note-ink);
-}
-
-/* Cảnh báo không chặn lưu của bộ luật (rain-unchecked, ...): ghi chú vàng, không phải đỏ. */
+.asked,
 .ruleWarnings {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--rainy-line);
-  border-radius: var(--r-md);
-  background: var(--note-bg);
-  color: var(--note-ink);
-  font-size: 0.875rem;
-}
-
-.ruleWarnings ul {
-  margin: 0;
-  padding-left: 20px;
+  --tone: var(--meter-warning);
+  --tone-soft: var(--note-bg);
+  --tone-line: var(--rainy-line);
 }
 
 .rainNote {
@@ -2275,12 +2332,55 @@
 .alertHint {
   margin-top: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--danger-line);
+  border-top: 1px solid var(--line-soft);
   font-size: 0.8125rem;
-  color: var(--ink);
+  color: var(--ink-muted);
 }
 
 .alertHint a {
   color: var(--brand);
   font-weight: 600;
+}
+
+/* "Yêu cầu Agent hiểu" (bước 3): ghi chú về mức chi và sở thích dạng chip. */
+.factNote {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.factInterests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.875rem;
+}
+
+.factInterests > span {
+  color: var(--ink-muted);
+}
+
+.factInterests ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.factInterests li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.panel .asked {
+  margin-top: 12px;
 }
