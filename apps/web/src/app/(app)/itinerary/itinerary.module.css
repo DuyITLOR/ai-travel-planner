@@ -1716,6 +1716,8 @@
 
 .routeDays {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -1723,10 +1725,11 @@
 
 .routeDay {
   flex: none;
+  align-self: center;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  min-height: 44px;
+  height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
