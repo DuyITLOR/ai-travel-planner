@@ -20,6 +20,10 @@ export function tripErrorMessage(e: unknown): string {
       return 'Link mời đã hết hạn (7 ngày). Xin người tạo nhóm link mới.';
     case 'trip-full':
       return 'Nhóm đã đủ 8 người.';
+    case 'member-not-found':
+      return 'Người này không còn trong nhóm. Tải lại trang để xem danh sách mới.';
+    case 'owner-cannot-leave':
+      return 'Người tạo nhóm chưa rời được. Chuyển quyền cho một thành viên, hoặc xoá nhóm.';
     case 'validation':
       return 'Thông tin không hợp lệ. Kiểm tra lại rồi thử lại.';
     case 'database-unavailable':

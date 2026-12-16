@@ -17,9 +17,18 @@ import { getTrip, listTripItineraries } from '@/lib/trips/api';
 import { AvatarStack } from '../AvatarStack';
 import { MemberAvatar } from '../MemberAvatar';
 import { SeatMeter } from '../SeatMeter';
-import { newInviteAction, setMyCapAction, updateTripAction } from '../actions';
+import {
+  deleteTripAction,
+  leaveTripAction,
+  newInviteAction,
+  removeMemberAction,
+  setMyCapAction,
+  transferTripAction,
+  updateTripAction,
+} from '../actions';
 import { vnTime, vnd } from '../format';
 import styles from '../trips.module.css';
+import { ConfirmButton } from './ConfirmButton';
 import { CapForm, InviteBox, TripSettingsForm } from './TripForms';
 
 export const metadata: Metadata = { title: 'Nhóm đi chơi · AI Travel Planner' };
@@ -183,6 +192,43 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                         </>
                       )}
                     </span>
+                    {isOwner && !m.isMe ? (
+                      <span className={styles.memberActions}>
+                        <ConfirmButton
+                          action={transferTripAction.bind(null, trip.id, m.userId)}
+                          trigger="Chuyển quyền"
+                          triggerLabel={`Chuyển quyền người tạo cho ${m.displayName}`}
+                          title={`Chuyển quyền cho ${m.displayName}?`}
+                          confirmLabel="Chuyển quyền"
+                          busyLabel="Đang chuyển…"
+                          danger={false}
+                        >
+                          <p>
+                            {m.displayName} sẽ là người tạo nhóm: đổi tên, tổng ngân sách, link mời,
+                            mời người ra và xoá nhóm. Bạn vẫn ở trong nhóm như một thành viên, giữ
+                            mức chi của mình, và từ đó rời nhóm được.
+                          </p>
+                        </ConfirmButton>
+                        <ConfirmButton
+                          action={removeMemberAction.bind(null, trip.id, m.userId)}
+                          trigger="Mời ra"
+                          triggerLabel={`Mời ${m.displayName} ra khỏi nhóm`}
+                          variant="dangerOutline"
+                          title={`Mời ${m.displayName} ra khỏi nhóm?`}
+                          confirmLabel="Mời ra"
+                          busyLabel="Đang mời ra…"
+                        >
+                          <p>
+                            Các lịch {m.displayName} đã lưu vào nhóm sẽ bị xoá hẳn, không khôi phục
+                            được.
+                          </p>
+                          <p>
+                            Link mời hiện tại vẫn dùng được: muốn chặn vào lại thì tạo link mới ở
+                            mục Mời bạn bè.
+                          </p>
+                        </ConfirmButton>
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -281,6 +327,59 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                 />
               </details>
             ) : null}
+
+            <section
+              className={`${styles.card} ${styles.dangerCard}`}
+              aria-labelledby="leave-title"
+            >
+              <h2 id="leave-title" className={styles.cardTitle}>
+                {isOwner ? 'Rời hoặc xoá nhóm' : 'Rời nhóm'}
+              </h2>
+              {isOwner ? (
+                <>
+                  <p className={styles.hint}>
+                    {trip.members.length > 1
+                      ? 'Người tạo chưa rời nhóm được. Muốn rời: bấm Chuyển quyền ở một thành viên, rồi rời nhóm.'
+                      : 'Nhóm chỉ còn bạn. Xoá nhóm nếu không dùng nữa.'}
+                  </p>
+                  <ConfirmButton
+                    action={deleteTripAction.bind(null, trip.id)}
+                    trigger="Xoá nhóm"
+                    variant="dangerOutline"
+                    title={`Xoá nhóm “${trip.name}”?`}
+                    confirmLabel="Xoá nhóm"
+                    busyLabel="Đang xoá…"
+                  >
+                    <p>
+                      Nhóm, link mời và{' '}
+                      {plans && plans.length > 0
+                        ? `${plans.length} lịch của nhóm`
+                        : 'mọi lịch đã lưu vào nhóm'}{' '}
+                      sẽ bị xoá với mọi thành viên. Không khôi phục được.
+                    </p>
+                  </ConfirmButton>
+                </>
+              ) : (
+                <>
+                  <p className={styles.hint}>
+                    Các lịch bạn đã lưu vào nhóm sẽ bị xoá. Bạn vào lại được bằng link mời còn hạn.
+                  </p>
+                  <ConfirmButton
+                    action={leaveTripAction.bind(null, trip.id)}
+                    trigger="Rời nhóm"
+                    variant="dangerOutline"
+                    title={`Rời nhóm “${trip.name}”?`}
+                    confirmLabel="Rời nhóm"
+                    busyLabel="Đang rời…"
+                  >
+                    <p>
+                      Các lịch bạn đã lưu vào nhóm sẽ bị xoá hẳn, không khôi phục được. Lịch riêng
+                      của bạn không đổi.
+                    </p>
+                  </ConfirmButton>
+                </>
+              )}
+            </section>
           </aside>
         </div>
       </div>
