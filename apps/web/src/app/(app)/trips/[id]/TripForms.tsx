@@ -2,6 +2,8 @@
 
 import { TRIP_NAME_MAX } from '@atp/shared';
 import { useActionState, useState } from 'react';
+import { CopyIcon } from '@/components/icons/CopyIcon';
+import { LinkIcon } from '@/components/icons/LinkIcon';
 import { useFormStatus } from 'react-dom';
 import type { TripFormState } from '../actions';
 import { MoneyInput } from '../MoneyInput';
@@ -14,7 +16,7 @@ function Submit({ label, busy, secondary }: { label: string; busy: string; secon
   return (
     <button
       type="submit"
-      className={secondary ? styles.secondary : styles.submit}
+      className={`${secondary ? styles.secondary : styles.submit} ${styles.block}`}
       disabled={pending}
     >
       {pending ? busy : label}
@@ -42,7 +44,7 @@ export function CapForm({ action, capVnd }: { action: Action; capVnd: number | n
   const [state, formAction] = useActionState<TripFormState, FormData>(action, {});
   const error = state.fieldErrors?.capVnd;
   return (
-    <form action={formAction} className={styles.form} noValidate>
+    <form action={formAction} className={`${styles.form} ${styles.formStack}`} noValidate>
       <div className={styles.field}>
         <label htmlFor="my-cap" className={styles.label}>
           Mức chi tối đa của bạn (đồng)
@@ -86,7 +88,7 @@ export function TripSettingsForm({
   const [state, formAction] = useActionState<TripFormState, FormData>(action, {});
   const fe = state.fieldErrors ?? {};
   return (
-    <form action={formAction} className={styles.form} noValidate>
+    <form action={formAction} className={`${styles.form} ${styles.formStack}`} noValidate>
       <div className={styles.field}>
         <label htmlFor="edit-name" className={styles.label}>
           Tên nhóm
@@ -159,22 +161,34 @@ export function InviteBox({
   }
 
   return (
-    <div className={styles.section}>
+    <div className={styles.inviteBox}>
       {link ? (
         <>
+          <label htmlFor="invite-link" className={styles.label}>
+            Link mời
+          </label>
           <div className={styles.inviteRow}>
-            <label htmlFor="invite-link" className={`${styles.label} ${styles.fullRow}`}>
-              Link mời
-            </label>
-            <input id="invite-link" className={styles.input} value={link} readOnly />
-            <button type="button" className={styles.secondary} onClick={copy}>
-              {copied ? 'Đã chép' : 'Chép link'}
+            <span className={styles.inviteField}>
+              <LinkIcon size={16} className={styles.inviteIcon} />
+              <input id="invite-link" className={styles.input} value={link} readOnly />
+            </span>
+            <button
+              type="button"
+              className={`${styles.secondary} ${styles.copy}`}
+              onClick={copy}
+              aria-describedby="invite-copied"
+            >
+              <CopyIcon size={18} />
+              {copied ? 'Đã chép' : 'Chép'}
             </button>
           </div>
+          <p id="invite-copied" role="status" className={styles.srOnly}>
+            {copied ? 'Đã chép link mời.' : ''}
+          </p>
           <p className={styles.hint}>Dùng được tới {expiresLabel}. Nhóm tối đa 8 người.</p>
         </>
       ) : (
-        <p className={styles.hint}>
+        <p className={styles.nudge}>
           Link mời đã hết hạn.{' '}
           {newInvite ? 'Tạo link mới để mời thêm người.' : 'Nhờ người tạo nhóm làm link mới.'}
         </p>

@@ -1,12 +1,22 @@
-import { inviteLink } from '@atp/shared';
+import { TRIP_MAX_MEMBERS, inviteLink } from '@atp/shared';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { ArrowLeftIcon } from '@/components/icons/ArrowLeftIcon';
+import { CalendarIcon } from '@/components/icons/CalendarIcon';
+import { ChevronRightIcon } from '@/components/icons/ChevronRightIcon';
+import { FlagIcon } from '@/components/icons/FlagIcon';
+import { RouteIcon } from '@/components/icons/RouteIcon';
+import { UsersIcon } from '@/components/icons/UsersIcon';
+import { WalletIcon } from '@/components/icons/WalletIcon';
 import { ApiProblem } from '@/lib/api-server';
 import { TRIPS_PATH } from '@/lib/auth/routes';
 import { itineraryHref } from '@/lib/itinerary/api';
 import { getTrip, listTripItineraries } from '@/lib/trips/api';
+import { AvatarStack } from '../AvatarStack';
+import { MemberAvatar } from '../MemberAvatar';
+import { SeatMeter } from '../SeatMeter';
 import { newInviteAction, setMyCapAction, updateTripAction } from '../actions';
 import { vnTime, vnd } from '../format';
 import styles from '../trips.module.css';
@@ -47,7 +57,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   if (!trip) {
     return (
       <main className={styles.page}>
-        <div className={styles.panel}>
+        <div className={styles.wrap}>
           <p role="alert" className={styles.alert}>
             Chưa tải được nhóm này. <Link href={TRIPS_PATH}>Quay lại danh sách</Link> rồi thử lại
             sau ít phút.
@@ -66,129 +76,213 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       return null;
     });
   const me = trip.members.find((m) => m.isMe);
+  const owner = trip.members.find((m) => m.isOwner);
   const isOwner = me?.isOwner ?? false;
   const link = trip.invite ? inviteLink(await siteOrigin(), trip.invite.token) : null;
+  // Người đang giữ mức thấp nhất: api trả sẵn `lowestCapVnd`, ở đây chỉ so bằng để gắn nhãn.
+  const lowest =
+    trip.lowestCapVnd === null ? [] : trip.members.filter((m) => m.capVnd === trip.lowestCapVnd);
+  const planHref = `/itinerary?trip=${encodeURIComponent(trip.id)}`;
 
   return (
     <main className={styles.page}>
-      <div className={styles.panel}>
-        <header className={styles.intro}>
-          <span className={styles.eyebrow}>
-            <Link href={TRIPS_PATH}>Nhóm đi chơi</Link>
-          </span>
-          <h1 className={styles.title}>{trip.name}</h1>
+      <div className={styles.wrap}>
+        <header className={styles.hero}>
+          <div className={styles.heroText}>
+            <Link href={TRIPS_PATH} className={styles.back}>
+              <ArrowLeftIcon size={16} />
+              Tất cả nhóm
+            </Link>
+            <h1 className={styles.title}>{trip.name}</h1>
+            <p className={styles.heroMeta}>
+              <AvatarStack members={trip.members} />
+              <span>
+                {trip.members.length} / {TRIP_MAX_MEMBERS} thành viên
+                {owner ? ` · ${owner.isMe ? 'bạn' : owner.displayName} tạo nhóm` : ''}
+              </span>
+            </p>
+          </div>
+          <Link href={planHref} className={`${styles.submit} ${styles.buttonLink}`}>
+            <RouteIcon size={18} />
+            Lập lịch cho nhóm
+          </Link>
         </header>
 
         <dl className={styles.stats}>
           <div className={styles.stat}>
-            <dt>Tổng ngân sách</dt>
+            <dt>
+              <span className={styles.iconChip}>
+                <WalletIcon size={18} />
+              </span>
+              Tổng ngân sách
+            </dt>
             <dd>{vnd(trip.budgetVnd)}</dd>
+            <dd className={styles.statNote}>Lịch của nhóm không vượt số này</dd>
           </div>
           <div className={styles.stat}>
-            <dt>Mức chi thấp nhất</dt>
+            <dt>
+              <span className={styles.iconChip}>
+                <FlagIcon size={18} />
+              </span>
+              Mức chi thấp nhất
+            </dt>
             <dd>{trip.lowestCapVnd === null ? 'Chưa ai đặt' : vnd(trip.lowestCapVnd)}</dd>
+            <dd className={styles.statNote}>
+              {lowest.length > 0
+                ? `Của ${lowest.map((m) => (m.isMe ? 'bạn' : m.displayName)).join(', ')}`
+                : 'Không ai phải chi quá mức này'}
+            </dd>
           </div>
           <div className={styles.stat}>
-            <dt>Thành viên</dt>
-            <dd>{trip.members.length} / 8</dd>
+            <dt>
+              <span className={styles.iconChip}>
+                <UsersIcon size={18} />
+              </span>
+              Thành viên
+            </dt>
+            <dd>
+              {trip.members.length} / {TRIP_MAX_MEMBERS}
+            </dd>
+            <dd className={styles.statNote}>
+              <SeatMeter taken={trip.members.length} />
+            </dd>
           </div>
         </dl>
 
-        <section className={styles.section} aria-labelledby="members">
-          <h2 id="members" className={styles.sectionTitle}>
-            Thành viên
-          </h2>
-          <p className={styles.hint}>
-            Lịch trình của nhóm không vượt tổng ngân sách, và mỗi người không phải chi quá mức thấp
-            nhất ở trên.
-          </p>
-          <ul className={styles.list}>
-            {trip.members.map((m) => (
-              <li key={m.userId} className={styles.member}>
-                <span className={styles.memberName}>
-                  {m.displayName}
-                  {m.isOwner ? <span className={styles.badge}>Người tạo</span> : null}
-                  {m.isMe ? <span className={styles.badge}>Bạn</span> : null}
-                </span>
-                <span className={styles.cap}>
-                  {m.capVnd === null ? 'Chưa đặt mức chi' : `Tối đa ${vnd(m.capVnd)}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section className={styles.section} aria-labelledby="plans-title">
-          <h2 id="plans-title" className={styles.sectionTitle}>
-            Lịch trình của nhóm
-          </h2>
-          <p className={styles.hint}>
-            Lịch chỉ hiện ở đây sau khi một thành viên bấm Lưu và chọn nhóm này; server kiểm tra lại
-            với tổng ngân sách và mức chi thấp nhất của nhóm trước khi lưu.
-          </p>
-          {plans === null ? (
-            <p role="alert" className={styles.alert}>
-              Chưa tải được lịch của nhóm. Tải lại trang sau ít phút.
-            </p>
-          ) : plans.length === 0 ? (
-            <p className={styles.hint}>Nhóm chưa có lịch nào.</p>
-          ) : (
-            <ul className={styles.list}>
-              {plans.map((p) => (
-                <li key={p.id}>
-                  <Link href={itineraryHref(p.id)} className={styles.tripLink}>
-                    <span className={styles.tripName}>{p.title}</span>
-                    <span className={styles.tripMeta}>
-                      {p.day}
-                      {p.dayCount > 1 ? ` · ${p.dayCount} ngày` : ''} · {p.start}–{p.end} ·{' '}
-                      {p.stopCount} điểm
+        <div className={styles.grid}>
+          <div className={styles.mainColumn}>
+            <section className={styles.card} aria-labelledby="members">
+              <div className={styles.sectionHead}>
+                <h2 id="members" className={styles.cardTitle}>
+                  Thành viên
+                </h2>
+                <span className={styles.count}>{trip.members.length} người</span>
+              </div>
+              <ul className={styles.memberList}>
+                {trip.members.map((m) => (
+                  <li key={m.userId} className={styles.member}>
+                    <MemberAvatar name={m.displayName} seed={m.userId} />
+                    <span className={styles.memberMain}>
+                      <span className={styles.memberName}>
+                        {m.displayName}
+                        {m.isMe ? <span className={styles.badgeBrand}>Bạn</span> : null}
+                      </span>
+                      <span className={styles.memberRole}>
+                        {m.isOwner ? 'Người tạo nhóm' : 'Thành viên'}
+                      </span>
                     </span>
+                    <span className={styles.capCell}>
+                      {m.capVnd === null ? (
+                        <span className={styles.capNone}>Chưa đặt mức chi</span>
+                      ) : (
+                        <>
+                          <span className={styles.capValue}>{vnd(m.capVnd)}</span>
+                          <span className={styles.capLabel}>
+                            {lowest.includes(m) ? 'Thấp nhất nhóm' : 'Tối đa'}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className={styles.card} aria-labelledby="plans-title">
+              <div className={styles.sectionHead}>
+                <h2 id="plans-title" className={styles.cardTitle}>
+                  Lịch trình của nhóm
+                </h2>
+                {plans && plans.length > 0 ? (
+                  <span className={styles.count}>{plans.length} lịch</span>
+                ) : null}
+              </div>
+              {plans === null ? (
+                <p role="alert" className={styles.alert}>
+                  Chưa tải được lịch của nhóm. Tải lại trang sau ít phút.
+                </p>
+              ) : plans.length === 0 ? (
+                <div className={styles.empty}>
+                  <span className={styles.emptyIcon}>
+                    <CalendarIcon size={26} />
+                  </span>
+                  <p className={styles.emptyTitle}>Nhóm chưa có lịch nào</p>
+                  <p className={styles.hint}>
+                    Lập lịch rồi bấm Lưu và chọn nhóm này. Server kiểm tra lại với tổng ngân sách và
+                    mức chi thấp nhất trước khi lưu.
+                  </p>
+                  <Link href={planHref} className={`${styles.secondary} ${styles.buttonLink}`}>
+                    <RouteIcon size={18} />
+                    Lập lịch đầu tiên
                   </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p>
-            <Link
-              href={`/itinerary?trip=${encodeURIComponent(trip.id)}`}
-              className={`${styles.submit} ${styles.submitLink}`}
-            >
-              Lập lịch cho nhóm
-            </Link>
-          </p>
-        </section>
+                </div>
+              ) : (
+                <ul className={styles.planList}>
+                  {plans.map((p) => (
+                    <li key={p.id}>
+                      <Link href={itineraryHref(p.id)} className={styles.planRow}>
+                        <span className={styles.iconChip}>
+                          <CalendarIcon size={18} />
+                        </span>
+                        <span className={styles.planMain}>
+                          <span className={styles.planTitle}>{p.title}</span>
+                          <span className={styles.tripMeta}>
+                            {p.day}
+                            {p.dayCount > 1 ? ` · ${p.dayCount} ngày` : ''} · {p.start}–{p.end} ·{' '}
+                            {p.stopCount} điểm
+                          </span>
+                        </span>
+                        <ChevronRightIcon size={18} className={styles.rowChevron} />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
 
-        <section className={styles.section} aria-labelledby="my-cap-title">
-          <h2 id="my-cap-title" className={styles.sectionTitle}>
-            Mức chi của bạn
-          </h2>
-          <CapForm action={setMyCapAction.bind(null, trip.id)} capVnd={me?.capVnd ?? null} />
-        </section>
+          <aside className={styles.sideColumn} aria-label="Thao tác của bạn">
+            <section className={styles.card} aria-labelledby="my-cap-title">
+              <h2 id="my-cap-title" className={styles.cardTitle}>
+                Mức chi của bạn
+              </h2>
+              {me && me.capVnd === null ? (
+                <p className={styles.nudge}>
+                  Bạn chưa đặt mức chi. Đặt để lịch của nhóm không bắt bạn chi quá sức.
+                </p>
+              ) : null}
+              <CapForm action={setMyCapAction.bind(null, trip.id)} capVnd={me?.capVnd ?? null} />
+            </section>
 
-        <section className={styles.section} aria-labelledby="invite-title">
-          <h2 id="invite-title" className={styles.sectionTitle}>
-            Mời bạn bè
-          </h2>
-          <InviteBox
-            link={link}
-            expiresLabel={trip.invite ? vnTime(trip.invite.expiresAt) : null}
-            newInvite={isOwner ? newInviteAction.bind(null, trip.id) : null}
-          />
-        </section>
+            <section className={styles.card} aria-labelledby="invite-title">
+              <h2 id="invite-title" className={styles.cardTitle}>
+                Mời bạn bè
+              </h2>
+              <InviteBox
+                link={link}
+                expiresLabel={trip.invite ? vnTime(trip.invite.expiresAt) : null}
+                newInvite={isOwner ? newInviteAction.bind(null, trip.id) : null}
+              />
+            </section>
 
-        {isOwner ? (
-          <section className={styles.section} aria-labelledby="settings-title">
-            <h2 id="settings-title" className={styles.sectionTitle}>
-              Tên và tổng ngân sách
-            </h2>
-            <p className={styles.hint}>Chỉ bạn (người tạo nhóm) đổi được phần này.</p>
-            <TripSettingsForm
-              action={updateTripAction.bind(null, trip.id)}
-              name={trip.name}
-              budgetVnd={trip.budgetVnd}
-            />
-          </section>
-        ) : null}
+            {isOwner ? (
+              <details className={`${styles.card} ${styles.settings}`}>
+                <summary className={styles.settingsSummary}>
+                  <span>
+                    <span className={styles.cardTitle}>Tên và tổng ngân sách</span>
+                    <span className={styles.hint}>Chỉ người tạo nhóm đổi được.</span>
+                  </span>
+                  <ChevronRightIcon size={18} className={styles.settingsChevron} />
+                </summary>
+                <TripSettingsForm
+                  action={updateTripAction.bind(null, trip.id)}
+                  name={trip.name}
+                  budgetVnd={trip.budgetVnd}
+                />
+              </details>
+            ) : null}
+          </aside>
+        </div>
       </div>
     </main>
   );
