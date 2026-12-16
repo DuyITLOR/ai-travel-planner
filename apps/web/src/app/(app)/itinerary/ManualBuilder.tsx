@@ -142,7 +142,6 @@ export function ManualBuilder({
   const [failure, setFailure] = useState<Failure | null>(null);
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
   const [recheck, setRecheck] = useState(0);
-  const nextKey = useRef(0);
   // Báo bản nháp cho wizard sau mỗi lần sửa; ref để effect không chạy lại khi hàm đổi.
   const draftChanged = useRef(onDraftChange);
   draftChanged.current = onDraftChange;
@@ -198,8 +197,9 @@ export function ManualBuilder({
     setStops((list) => list.map((s) => (s.key === key ? change(s) : s)));
 
   function add(place: PlannerPlace) {
-    nextKey.current += 1;
-    setStops((list) => addStop(list, place, request.start, `new-${nextKey.current}`, activeDate));
+    // Khoá ngẫu nhiên: bản nháp khôi phục từ sessionStorage đã có các khoá cũ, bộ đếm sẽ trùng.
+    const key = `new-${crypto.randomUUID()}`;
+    setStops((list) => addStop(list, place, request.start, key, activeDate));
   }
 
   async function save() {

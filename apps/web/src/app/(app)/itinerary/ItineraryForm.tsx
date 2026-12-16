@@ -83,6 +83,8 @@ export function ItineraryForm({
     onTripChange(id);
     const chosen = groups.find((g) => g.id === id);
     if (chosen) set(groupFormValues(chosen));
+    // Về "Tự nhập": bỏ mức chi thấp nhất của nhóm, không thì nó vẫn ràng lịch mà không ô nào hiện.
+    else if (group) set({ lowestCapVnd: 0 });
   }
 
   // Mã lạ từ hồ sơ (contract cho phép thêm tag) vẫn hiện để bỏ chọn được.
