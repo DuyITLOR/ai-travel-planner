@@ -253,6 +253,10 @@ chạy lại với số thành viên, `budgetVnd` và các cap **hiện tại** 
 một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false`; người đã lưu sửa
 lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
 
+**Ra khỏi nhóm, xoá nhóm** (`docs/contract/trips.md` mục 3, 4.8, 4.10): người đã lưu rời nhóm hay bị mời ra thì
+lịch của họ trong nhóm bị xoá; xoá nhóm thì mọi lịch của nhóm bị xoá. Sau đó `GET /itineraries/{id}` của các
+lịch đó trả `404 itinerary-not-found`.
+
 **Điểm đã ghim.** Có `conversationId` là một cuộc chat của người gọi thì server đọc `pinnedIds` của tin
 `selection` **gần nhất** trong cuộc đó (`docs/contract/agent.md` 4.2, 4.7), từ database, không từ body. Mỗi id
 đã ghim phải là `placeId` của ít nhất một điểm dừng của lịch (ngày nào cũng được); thiếu thì là vi phạm
@@ -422,3 +426,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) kiểm tra điểm đã ghim: `conversationId` là cuộc chat của người gọi thì mọi id trong `pinnedIds` của tin `selection` gần nhất phải có trong lịch, thiếu là vi phạm `pinned-missing` và `422 plan-rejected` (mục 3.2 "Điểm đã ghim"). Body không đổi. |
 | 15 Dec 2026 | Thêm `days[].conversationId` (tuỳ chọn, không lưu): lưu chuyến nhiều ngày kiểm tra điểm ghim của cuộc chat của **mọi** ngày, không chỉ ngày đầu. Lịch không có cuộc chat nào không có điểm ghim (mục 3.2 "Lịch không có cuộc chat"). Không breaking: trường tuỳ chọn mới. |
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) từ chối điểm dừng không có món: `items` thiếu hay rỗng là vi phạm `no-item` và `422 plan-rejected` (mục 3.2 "Món ở mỗi điểm"), như bộ chấm `eval/eval.mjs` đếm `NO_ITEM`. Trước đây điểm đó được lưu với tiền 0. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client); `check` và lúc đọc không đổi. |
+| 16 Dec 2026 | Rời nhóm, bị mời ra hay xoá nhóm (`docs/contract/trips.md` 4.8, 4.10) xoá lịch trong nhóm: của người ra, hoặc của cả nhóm. Trước đây xoá nhóm chỉ làm lịch rời nhóm (`tripId` = `null`). |
