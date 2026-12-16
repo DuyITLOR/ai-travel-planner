@@ -20,7 +20,7 @@ export async function listPlannerPlaces(): Promise<PlannerPlace[]> {
   const { data, error } = await supabase
     .from('places')
     .select(
-      'id, name, category, district, typical_duration_min, lat, lon, menu_items(item_id, name, kind, price_vnd)',
+      'id, name, category, district, typical_duration_min, opening_hours, lat, lon, menu_items(item_id, name, kind, price_vnd)',
     )
     .order('name')
     .order('item_id', { referencedTable: 'menu_items' });

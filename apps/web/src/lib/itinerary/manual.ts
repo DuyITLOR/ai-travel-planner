@@ -7,7 +7,13 @@ import {
   type TripRequest,
 } from '@atp/shared';
 import { matchesQuery } from '@/lib/places/search';
-import { CATEGORY_LABEL, type Category, type MenuItem } from '@/lib/places/types';
+import {
+  CATEGORY_LABEL,
+  type Category,
+  DAYS,
+  type MenuItem,
+  type OpeningHours,
+} from '@/lib/places/types';
 import { weekdayName } from './request';
 
 // Xếp lịch thủ công: các phép sửa một bản nháp trên trình duyệt. Bản nháp chỉ giữ id địa điểm,
@@ -25,6 +31,8 @@ export type PlannerPlace = {
   lat: number;
   lon: number;
   menu_items: MenuItem[];
+  /** Giờ mở cửa theo thứ: điểm mới được đặt vào khung giờ nó mở. */
+  opening_hours?: OpeningHours;
 };
 
 /** Một điểm dừng đang sửa. `key` chỉ để React phân biệt các dòng, không gửi đi. */
@@ -70,20 +78,51 @@ export function sortStops(stops: DraftStop[]): DraftStop[] {
     .map((x) => x.stop);
 }
 
+/** Khoá thứ (`mon`…`sun`) của một ngày `YYYY-MM-DD`, tính bằng UTC; ngày sai dạng thì `null`. */
+export function dayKey(day: string): (typeof DAYS)[number] | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (date.getUTCMonth() !== Number(m[2]) - 1 || date.getUTCDate() !== Number(m[3])) return null;
+  // getUTCDay: 0 là Chủ nhật; DAYS bắt đầu từ thứ Hai.
+  return DAYS[(date.getUTCDay() + 6) % 7] ?? null;
+}
+
 /**
  * Giờ cho một điểm mới: sau điểm kết thúc muộn nhất một khoảng nghỉ (hoặc từ đầu chuyến), dài
- * bằng thời lượng thường gặp của địa điểm, không vượt quá 23:59.
+ * bằng thời lượng thường gặp của địa điểm, không vượt quá 23:59. Biết các khung giờ mở cửa của
+ * ngày đó thì dời tới khung đầu tiên còn chứa được điểm (một show 18:00–19:00 được đặt lúc
+ * 18:00, không phải 08:00), và cắt ngắn cho vừa khung khi khung ngắn hơn thời lượng.
  */
 export function nextSlot(
   stops: DraftStop[],
   tripStart: string,
   durationMin: number,
+  open?: [string, string][],
 ): { start: string; end: string } {
   const ends = stops.flatMap((s) => toMinutes(s.end) ?? []);
   const from = ends.length > 0 ? Math.max(...ends) + DEFAULT_GAP_MIN : (toMinutes(tripStart) ?? 0);
-  const start = Math.min(from, LAST_MINUTE - 1);
   const length = Number.isFinite(durationMin) && durationMin > 0 ? durationMin : 60;
+  const windows = (open ?? []).flatMap(([o, c]) => {
+    const a = slotMinutes(o);
+    const b = slotMinutes(c);
+    return a === null || b === null ? [] : [[a, Math.min(b, LAST_MINUTE)] as const];
+  });
+  const fits = windows.find(([o, c]) => Math.max(from, o) + length <= c);
+  const partly = windows.find(([o, c]) => Math.max(from, o) < c);
+  const window = fits ?? partly;
+  if (window) {
+    const start = Math.max(from, window[0]);
+    return { start: toTime(start), end: toTime(Math.min(start + length, window[1])) };
+  }
+  const start = Math.min(from, LAST_MINUTE - 1);
   return { start: toTime(start), end: toTime(Math.min(start + length, LAST_MINUTE)) };
+}
+
+/** Phút của một mốc giờ mở cửa; giờ quá 24 (`"26:00"`, đóng sau nửa đêm) vẫn đọc được. */
+function slotMinutes(time: string): number | null {
+  const m = /^(\d{2}):([0-5]\d)$/.exec(time);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
 export const canAddStop = (stops: DraftStop[]) => stops.length < ITINERARY_STOPS_MAX;
@@ -91,12 +130,16 @@ export const canAddStop = (stops: DraftStop[]) => stops.length < ITINERARY_STOPS
 /** Thêm `place` vào cuối ngày. Đủ 12 điểm thì giữ nguyên. */
 export function addStop(
   stops: DraftStop[],
-  place: Pick<PlannerPlace, 'id' | 'typical_duration_min'>,
+  place: Pick<PlannerPlace, 'id' | 'typical_duration_min' | 'opening_hours'>,
   tripStart: string,
   key: string,
+  /** Ngày của điểm (`YYYY-MM-DD`), để đặt điểm vào giờ mở cửa của thứ đó. */
+  day?: string,
 ): DraftStop[] {
   if (!canAddStop(stops)) return stops;
-  const slot = nextSlot(stops, tripStart, place.typical_duration_min);
+  const weekday = day ? dayKey(day) : null;
+  const open = weekday ? place.opening_hours?.[weekday] : undefined;
+  const slot = nextSlot(stops, tripStart, place.typical_duration_min, open);
   return sortStops([...stops, { key, placeId: place.id, ...slot, items: [], note: '' }]);
 }
 

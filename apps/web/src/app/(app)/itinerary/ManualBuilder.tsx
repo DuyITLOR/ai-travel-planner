@@ -177,7 +177,7 @@ export function ManualBuilder({
 
   function add(place: PlannerPlace) {
     nextKey.current += 1;
-    setStops((list) => addStop(list, place, request.start, `new-${nextKey.current}`));
+    setStops((list) => addStop(list, place, request.start, `new-${nextKey.current}`, activeDate));
   }
 
   async function save() {
