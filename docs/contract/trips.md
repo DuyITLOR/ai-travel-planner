@@ -64,6 +64,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     {
       "userId": "1b4e28ba-2fa1-4d3b-9a5e-0c8f7b6a5d4c",
       "displayName": "Linh",
+      "avatarPath": "1b4e28ba-2fa1-4d3b-9a5e-0c8f7b6a5d4c/7c9e6679-7425-40de-944b-e07fc1f90ae7.jpg",
       "capVnd": null,
       "isOwner": true,
       "isMe": true
@@ -71,6 +72,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     {
       "userId": "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
       "displayName": "An",
+      "avatarPath": null,
       "capVnd": 800000,
       "isOwner": false,
       "isMe": false
@@ -89,6 +91,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `lowestCapVnd`         | cap nhỏ nhất trong các thành viên, `null` khi chưa ai đặt cap. Là giới hạn mỗi người của validator (`over-budget`, `docs/contract/itineraries.md`) |
 | `members`              | 1–8 thành viên, theo thứ tự vào nhóm (người tạo đầu tiên)                                                                 |
 | `members[].displayName` | `display_name` trong `profiles`. Không bao giờ có email                                                                  |
+| `members[].avatarPath` | `avatar_path` trong `profiles`: đường dẫn ảnh đại diện trong bucket công khai `avatars` (`<userId>/<tên file>`), `null` khi chưa có ảnh. Web ghép thành URL công khai của Supabase Storage, như `author.avatarPath` của `docs/contract/posts.md` |
 | `members[].capVnd`     | cap của người đó, `null` = chưa đặt (chỉ bị giới hạn bởi `budgetVnd`). Mọi thành viên đều thấy cap của nhau                |
 | `members[].isMe`       | `true` đúng ở dòng của người gọi                                                                                          |
 | `invite`               | link mời đang dùng: `token` (43 ký tự base64url, ngẫu nhiên 32 byte) và `expiresAt` (7 ngày sau khi tạo). `null` khi link đã hết hạn. Mọi thành viên đều thấy, để ai cũng chia sẻ được. Web ghép thành `<origin>/trips/join/<token>`. Chỉ database sinh token và hạn: không ai, kể cả người tạo gọi thẳng Supabase, tự đặt được hai giá trị này |
@@ -226,4 +229,5 @@ bỏ qua trường lạ và xử lý `type` lạ theo `status`.
 | Ngày       | Thay đổi                                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------------------------- |
 | 2026-12-11 | `name` không nhận ký tự điều khiển và `token` chỉ nhận chữ base64url (trước đây trả `500`, giờ `400 validation`). Token và hạn link chỉ do database sinh |
+| 2026-12-16 | Thêm `members[].avatarPath` để thành viên thấy ảnh đại diện của nhau. Không breaking: trường mới |
 | 2026-12-16 | Rời trip và mời ra (4.8), chuyển quyền (4.9), xoá trip (4.10); lỗi `member-not-found`, `owner-cannot-leave`. Ra khỏi trip xoá lịch người đó đã lưu vào trip; xoá trip xoá mọi lịch của trip (trước đây lịch chỉ rời nhóm) |
