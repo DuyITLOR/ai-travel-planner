@@ -33,7 +33,7 @@ import {
 import { type Resume, loadResume, sameRequest, saveResume } from '@/lib/itinerary/resume';
 import { routeDays } from '@/lib/itinerary/route';
 import { interestLabel } from '@/lib/profile/labels';
-import type { GroupOption } from '@/lib/trips/groups';
+import { type GroupOption, groupFormValues } from '@/lib/trips/groups';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
 import { DraftReview } from './DraftReview';
@@ -117,13 +117,14 @@ export function ItineraryWizard({
   places: PlannerPlace[];
   /** Các lịch đã lưu của người dùng, hiện dưới form. */
   saved: ItinerarySummary[];
-  /** Các nhóm của người dùng: lịch lưu vào một nhóm qua ô "Lưu vào" ở bước lưu. */
+  /** Các nhóm của người dùng: chọn ở ô "Lập cho" đầu form, lịch lưu vào nhóm đó. */
   groups: GroupOption[];
   /** Nhóm chọn sẵn (mở từ trang nhóm). */
   initialTripId: string | null;
 }) {
   const router = useRouter();
   const [tripId, setTripId] = useState(initialTripId);
+  const initialGroup = groups.find((g) => g.id === initialTripId);
   const [values, setValues] = useState<FormValues>({
     day: today,
     days: 1,
@@ -136,6 +137,8 @@ export function ItineraryWizard({
     lowestCapVnd: 0,
     interests: profileInterests.slice(0, INTERESTS_MAX),
     mode: 'agent',
+    // Mở từ trang nhóm: số người và tiền là của nhóm, không hỏi lại.
+    ...(initialGroup ? groupFormValues(initialGroup) : {}),
   });
   const [saving, setSaving] = useState(false);
   // Bấm Lưu lại với cùng lịch gửi cùng Idempotency-Key: api chỉ lưu một lần.
@@ -537,6 +540,9 @@ export function ItineraryWizard({
           today={today}
           rainDays={rainDays}
           initial={values}
+          groups={groups}
+          tripId={tripId}
+          onTripChange={setTripId}
           onSubmit={(v) => (v.mode === 'manual' ? startManual(v) : void score(v))}
         />
       )}
@@ -652,9 +658,7 @@ export function ItineraryWizard({
             ) : undefined
           }
           target={
-            dayIndex + 1 < dayCount ? undefined : (
-              <SaveTarget groups={groups} value={tripId} onChange={setTripId} disabled={saving} />
-            )
+            dayIndex + 1 < dayCount ? undefined : <SaveTarget groups={groups} value={tripId} />
           }
           onSave={() =>
             dayIndex + 1 < dayCount

@@ -161,3 +161,23 @@ export function requestMessage(input: ItineraryInput): string {
   }
   return parts.join(' ').slice(0, AGENT_MESSAGE_MAX);
 }
+
+/**
+ * TripRequest của màn xếp tay khi lịch lập cho một nhóm: như server sẽ làm lúc lưu
+ * (docs/contract/itineraries.md 3.2 "Lưu vào nhóm"), số người là số thành viên, tổng và cap thấp
+ * nhất là của nhóm. Trần của riêng lịch là phần chia đều, không quá cap thấp nhất.
+ */
+export function groupRequest<R extends { people: number; budgetPerPersonVnd: number }>(
+  request: R,
+  group: { memberCount: number; budgetVnd: number; lowestCapVnd: number | null },
+): R & { groupBudgetVnd?: number; memberCapsVnd?: number[] } {
+  const people = group.memberCount;
+  const each = perPersonVnd(group.budgetVnd, people);
+  const cap = group.lowestCapVnd;
+  return {
+    ...request,
+    people,
+    budgetPerPersonVnd: cap === null ? each : Math.min(each, cap),
+    ...groupFields(people, group.budgetVnd, cap ?? 0),
+  };
+}

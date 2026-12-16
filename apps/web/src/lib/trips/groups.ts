@@ -27,3 +27,21 @@ export function pickGroup(groups: GroupOption[], wanted: unknown): string | null
   if (typeof wanted !== 'string') return null;
   return groups.some((g) => g.id === wanted) ? wanted : null;
 }
+
+/**
+ * Các ô của form Agent khi lập cho một nhóm đã có: số người, tổng tiền và cap thấp nhất lấy từ
+ * nhóm, không hỏi lại. Nhóm chỉ có một người thì như đi một mình.
+ */
+export function groupFormValues(g: GroupOption): {
+  who: 'solo' | 'group';
+  groupSize: number;
+  budgetTotalVnd: number;
+  lowestCapVnd: number;
+} {
+  return {
+    who: g.memberCount > 1 ? 'group' : 'solo',
+    groupSize: Math.max(g.memberCount, 2),
+    budgetTotalVnd: g.budgetVnd,
+    lowestCapVnd: g.lowestCapVnd ?? 0,
+  };
+}

@@ -33,10 +33,12 @@ import {
   stopsWithoutItem,
   toDayInputs,
 } from '@/lib/itinerary/manual';
-import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
+import { PEOPLE_MAX, addDays, groupRequest, parseVnd, weekdayName } from '@/lib/itinerary/request';
 import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
 import type { GroupOption } from '@/lib/trips/groups';
+import { GroupChoice } from './GroupChoice';
+import { GroupSummary } from './GroupSummary';
 import styles from './itinerary.module.css';
 import { RuleWarnings } from './RuleWarnings';
 import { SaveTarget } from './SaveTarget';
@@ -86,7 +88,7 @@ export function ManualBuilder({
   itineraryId?: string;
   source: ItinerarySource;
   conversationId: string | null;
-  /** Các nhóm của người dùng, cho ô "Lưu vào". */
+  /** Các nhóm của người dùng, cho ô "Lập cho". */
   groups: GroupOption[];
   /** Nhóm chọn sẵn: nhóm của lịch đang sửa, hay nhóm đã chọn ở bước trước. */
   tripId: string | null;
@@ -127,11 +129,16 @@ export function ManualBuilder({
   const nextKey = useRef(0);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
-  const reqErrors = requestErrors(request);
+  const group = groups.find((g) => g.id === target) ?? null;
+  // Lập cho một nhóm: số người và tiền là của nhóm, như server sẽ dùng lúc lưu. Ô nhập vẫn giữ
+  // giá trị tự nhập, để bỏ chọn nhóm thì quay lại đúng như cũ.
+  const effective = group ? groupRequest(request, group) : request;
+  const reqErrors = requestErrors(effective);
   const requestValid = Object.keys(reqErrors).length === 0;
   const inputs = useMemo(() => toDayInputs(days), [days]);
   /** Bản nháp gửi được, dạng chuỗi: effect chỉ chạy lại khi nội dung thật sự đổi. */
-  const draftKey = requestValid && inputs ? JSON.stringify({ request, days: inputs }) : null;
+  const draftKey =
+    requestValid && inputs ? JSON.stringify({ request: effective, days: inputs }) : null;
 
   useEffect(() => {
     if (draftKey === null) {
@@ -183,7 +190,7 @@ export function ManualBuilder({
       conversationId,
       tripId: target,
       origin: initial.origin,
-      request,
+      request: effective,
       days: inputs.map((dayStops) => ({ stops: dayStops })),
     };
     try {
@@ -350,6 +357,7 @@ export function ManualBuilder({
               </span>
             )}
           </div>
+          <GroupChoice groups={groups} value={target} onChange={setTarget} name={f('for')} />
           <div className={styles.row3}>
             <div className={styles.field}>
               <label htmlFor={f('day')} className={styles.label}>
@@ -402,47 +410,58 @@ export function ManualBuilder({
               {reqError('end')}
             </div>
           </div>
-          <div className={styles.row2}>
+          {group ? (
             <div className={styles.field}>
-              <label htmlFor={f('people')} className={styles.label}>
-                Số người
-              </label>
-              <input
-                id={f('people')}
-                type="number"
-                inputMode="numeric"
-                className={styles.input}
-                min={1}
-                max={PEOPLE_MAX}
-                step={1}
-                value={Number.isFinite(request.people) ? request.people : ''}
-                onChange={(e) => patchRequest({ people: e.target.valueAsNumber })}
-                {...reqInvalid('people')}
-              />
-              {reqError('people')}
+              <GroupSummary group={group} multi={multi} />
+              {reqError('budget') ?? reqError('people') ?? (
+                <span className={styles.help}>
+                  Lấy từ nhóm. Đổi tổng ngân sách hay mức chi ở trang nhóm.
+                </span>
+              )}
             </div>
-            <div className={styles.field}>
-              <label htmlFor={f('budget')} className={styles.label}>
-                Trần chi mỗi người{multi ? ' (cả chuyến)' : ''}
-              </label>
-              <div className={styles.inputSuffix}>
+          ) : (
+            <div className={styles.row2}>
+              <div className={styles.field}>
+                <label htmlFor={f('people')} className={styles.label}>
+                  Số người
+                </label>
                 <input
-                  id={f('budget')}
-                  type="text"
+                  id={f('people')}
+                  type="number"
                   inputMode="numeric"
                   className={styles.input}
-                  placeholder="500.000"
-                  value={
-                    request.budgetPerPersonVnd > 0 ? money.format(request.budgetPerPersonVnd) : ''
-                  }
-                  onChange={(e) => patchRequest({ budgetPerPersonVnd: parseVnd(e.target.value) })}
-                  {...reqInvalid('budget')}
+                  min={1}
+                  max={PEOPLE_MAX}
+                  step={1}
+                  value={Number.isFinite(request.people) ? request.people : ''}
+                  onChange={(e) => patchRequest({ people: e.target.valueAsNumber })}
+                  {...reqInvalid('people')}
                 />
-                <span aria-hidden="true">đ</span>
+                {reqError('people')}
               </div>
-              {reqError('budget')}
+              <div className={styles.field}>
+                <label htmlFor={f('budget')} className={styles.label}>
+                  Trần chi mỗi người{multi ? ' (cả chuyến)' : ''}
+                </label>
+                <div className={styles.inputSuffix}>
+                  <input
+                    id={f('budget')}
+                    type="text"
+                    inputMode="numeric"
+                    className={styles.input}
+                    placeholder="500.000"
+                    value={
+                      request.budgetPerPersonVnd > 0 ? money.format(request.budgetPerPersonVnd) : ''
+                    }
+                    onChange={(e) => patchRequest({ budgetPerPersonVnd: parseVnd(e.target.value) })}
+                    {...reqInvalid('budget')}
+                  />
+                  <span aria-hidden="true">đ</span>
+                </div>
+                {reqError('budget')}
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         <section className={styles.card} aria-labelledby={f('stops')}>
@@ -782,7 +801,7 @@ export function ManualBuilder({
           </div>
         )}
         <div className={styles.actions}>
-          <SaveTarget groups={groups} value={target} onChange={setTarget} disabled={saving} />
+          <SaveTarget groups={groups} value={target} />
           <button
             type="button"
             className={styles.submit}
