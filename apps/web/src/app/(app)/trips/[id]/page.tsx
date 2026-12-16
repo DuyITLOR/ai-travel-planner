@@ -8,6 +8,7 @@ import { CalendarIcon } from '@/components/icons/CalendarIcon';
 import { ChevronRightIcon } from '@/components/icons/ChevronRightIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
+import { UserPlusIcon } from '@/components/icons/UserPlusIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { WalletIcon } from '@/components/icons/WalletIcon';
 import { ApiProblem } from '@/lib/api-server';
@@ -29,7 +30,9 @@ import {
 import { vnTime, vnd } from '../format';
 import styles from '../trips.module.css';
 import { ConfirmButton } from './ConfirmButton';
-import { CapForm, InviteBox, TripSettingsForm } from './TripForms';
+import { InviteDialog } from './InviteDialog';
+import { InviteTrigger } from './InviteTrigger';
+import { CapForm, TripSettingsForm } from './TripForms';
 
 export const metadata: Metadata = { title: 'Nhóm đi chơi · AI Travel Planner' };
 
@@ -92,6 +95,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const lowest =
     trip.lowestCapVnd === null ? [] : trip.members.filter((m) => m.capVnd === trip.lowestCapVnd);
   const planHref = `/itinerary?trip=${encodeURIComponent(trip.id)}`;
+  const seatsLeft = TRIP_MAX_MEMBERS - trip.members.length;
 
   return (
     <main className={styles.page}>
@@ -165,12 +169,25 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                 <h2 id="members" className={styles.cardTitle}>
                   Thành viên
                 </h2>
-                <span className={styles.count}>{trip.members.length} người</span>
+                <span className={styles.headActions}>
+                  <span className={styles.count}>
+                    {trip.members.length} / {TRIP_MAX_MEMBERS}
+                  </span>
+                  {seatsLeft > 0 ? (
+                    <InviteTrigger className={styles.iconButton} label="Mời bạn bè">
+                      <UserPlusIcon size={18} />
+                    </InviteTrigger>
+                  ) : null}
+                </span>
               </div>
               <ul className={styles.memberList}>
                 {trip.members.map((m) => (
                   <li key={m.userId} className={styles.member}>
-                    <MemberAvatar name={m.displayName} seed={m.userId} />
+                    <MemberAvatar
+                      name={m.displayName}
+                      seed={m.userId}
+                      avatarPath={m.avatarPath ?? null}
+                    />
                     <span className={styles.memberMain}>
                       <span className={styles.memberName}>
                         {m.displayName}
@@ -223,8 +240,8 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                             được.
                           </p>
                           <p>
-                            Link mời hiện tại vẫn dùng được: muốn chặn vào lại thì tạo link mới ở
-                            mục Mời bạn bè.
+                            Link mời hiện tại vẫn dùng được: muốn chặn vào lại thì bấm Mời bạn bè
+                            rồi Tạo link mới.
                           </p>
                         </ConfirmButton>
                       </span>
@@ -300,17 +317,6 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
               <CapForm action={setMyCapAction.bind(null, trip.id)} capVnd={me?.capVnd ?? null} />
             </section>
 
-            <section className={styles.card} aria-labelledby="invite-title">
-              <h2 id="invite-title" className={styles.cardTitle}>
-                Mời bạn bè
-              </h2>
-              <InviteBox
-                link={link}
-                expiresLabel={trip.invite ? vnTime(trip.invite.expiresAt) : null}
-                newInvite={isOwner ? newInviteAction.bind(null, trip.id) : null}
-              />
-            </section>
-
             {isOwner ? (
               <details className={`${styles.card} ${styles.settings}`}>
                 <summary className={styles.settingsSummary}>
@@ -383,6 +389,12 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
           </aside>
         </div>
       </div>
+      <InviteDialog
+        link={link}
+        expiresLabel={trip.invite ? vnTime(trip.invite.expiresAt) : null}
+        seatsLeft={seatsLeft}
+        newInvite={isOwner ? newInviteAction.bind(null, trip.id) : null}
+      />
     </main>
   );
 }

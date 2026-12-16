@@ -466,6 +466,11 @@
   font-weight: 700;
 }
 
+.avatarImg {
+  object-fit: cover;
+  background: var(--panel);
+}
+
 .avatarSmall {
   width: 28px;
   height: 28px;
@@ -1007,47 +1012,110 @@
   margin-top: 8px;
 }
 
-/* ---------- Link mời ---------- */
-.inviteBox {
+/* ---------- Mời bạn bè ---------- */
+.headActions {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
 }
 
-.inviteBox form {
-  margin-top: 8px;
+/* Nút chỉ có icon (mời bạn): vùng bấm 44 px, nét nhẹ như nút phụ. */
+.iconButton {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px -6px -6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--brand-dark);
+  cursor: pointer;
 }
 
-.inviteRow {
+.iconButton:hover {
+  background: var(--brand-soft);
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.inviteDialog {
+  width: min(480px, calc(100vw - 32px));
+}
+
+/* Ô link kiểu input group: link chiếm phần còn lại, nút chép dính bên phải. */
+.linkBox {
   display: flex;
+  align-items: center;
   gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #ffffff;
 }
 
-.inviteField {
-  position: relative;
+.linkBox:focus-within {
+  border-color: var(--brand);
+  outline: 3px solid var(--brand-soft);
+}
+
+.linkBoxIcon {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+.linkBoxInput {
   flex: 1;
   min-width: 0;
-}
-
-.inviteIcon {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  color: var(--ink-muted);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.inviteField .input {
-  padding-left: 36px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
   text-overflow: ellipsis;
-  font-family: ui-monospace, monospace;
-  font-size: 13px;
 }
 
-.copy {
+.linkBoxInput:focus {
+  outline: none;
+}
+
+.linkBox .linkBoxCopy {
   flex: none;
+  min-height: 44px;
   padding: 0 16px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.inviteMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.renewRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.renewRow .hint {
+  flex: 1 1 220px;
 }
 
 .srOnly {

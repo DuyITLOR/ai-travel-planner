@@ -9,7 +9,13 @@ export function AvatarStack({ members, max = 4 }: { members: TripMember[]; max?:
   return (
     <span className={styles.stack} aria-hidden="true">
       {shown.map((m) => (
-        <MemberAvatar key={m.userId} name={m.displayName} seed={m.userId} size="small" />
+        <MemberAvatar
+          key={m.userId}
+          name={m.displayName}
+          seed={m.userId}
+          avatarPath={m.avatarPath ?? null}
+          size="small"
+        />
       ))}
       {rest > 0 ? <span className={`${styles.avatar} ${styles.avatarSmall}`}>+{rest}</span> : null}
     </span>
