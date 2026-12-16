@@ -36,6 +36,9 @@ const SECRET: &str = "trips-contract-test-secret-not-a-real-one";
 const LINH: Uuid = Uuid::from_u128(0x6f1c_2f9e_4f7b_4c8e_9a51_0f8a_2a3b_1c22);
 const AN: Uuid = Uuid::from_u128(0x0b7e_1d2c_1111_4222_8333_9444_5555_6666);
 const BINH: Uuid = Uuid::from_u128(0x1c8f_2e3d_2222_4333_9444_a555_6666_7777);
+/// LINH's `profiles.avatar_path`; the other accounts have no picture.
+const LINH_AVATAR: &str =
+    "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22/7c9e6679-7425-40de-944b-e07fc1f90ae7.jpg";
 /// A valid token whose account has no `profiles` row.
 const NO_PROFILE: Uuid = Uuid::from_u128(0x99);
 /// Seven more accounts, to fill a trip to its 8 members.
@@ -70,6 +73,7 @@ fn app_and_clock() -> (Router, TestClock) {
     store.insert_account(LINH, "Linh");
     store.insert_account(AN, "An");
     store.insert_account(BINH, "Bình");
+    store.set_avatar(LINH, Some(LINH_AVATAR));
     for n in 1..=7 {
         store.insert_account(extra(n), &format!("Bạn {n}"));
     }
@@ -308,8 +312,8 @@ async fn s4_1_the_creator_is_the_only_member_with_no_cap_and_a_7_day_invite() {
     assert_eq!(members.len(), 1);
     assert_eq!(
         members[0],
-        json!({ "userId": LINH.to_string(), "displayName": "Linh", "capVnd": null,
-                "isOwner": true, "isMe": true })
+        json!({ "userId": LINH.to_string(), "displayName": "Linh", "avatarPath": LINH_AVATAR,
+                "capVnd": null, "isOwner": true, "isMe": true })
     );
     let token = invite_token(&trip);
     assert_eq!(token.len(), 43, "{token}");
@@ -1152,4 +1156,18 @@ async fn s4_10_only_the_owner_deletes_and_a_stranger_gets_404() {
     let bad = call(&app, Method::DELETE, "/trips/not-a-uuid", LINH, None).await;
     assert_problem(&bad, "validation");
     assert_eq!(trip_as(&app, &trip, AN).await["id"], trip["id"]);
+}
+
+// ---------- section 3: members[].avatarPath ----------
+
+#[tokio::test]
+async fn s3_members_carry_their_avatar_path_or_null() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    for who in [LINH, AN] {
+        let seen = trip_as(&app, &trip, who).await;
+        assert_eq!(member(&seen, LINH).unwrap()["avatarPath"], LINH_AVATAR);
+        let an = member(&seen, AN).unwrap();
+        assert!(an.get("avatarPath").is_some_and(Value::is_null), "{an}");
+    }
 }

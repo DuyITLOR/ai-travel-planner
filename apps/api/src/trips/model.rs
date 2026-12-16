@@ -22,6 +22,8 @@ pub const LIST_LIMIT: i64 = 50;
 pub struct Member {
     pub user_id: Uuid,
     pub display_name: String,
+    /// `profiles.avatar_path`: the picture's path in the public `avatars` bucket.
+    pub avatar_path: Option<String>,
     pub cap_vnd: Option<i64>,
 }
 
@@ -199,6 +201,7 @@ fn timestamp(t: &DateTime<Utc>) -> String {
 pub struct MemberView {
     user_id: Uuid,
     display_name: String,
+    avatar_path: Option<String>,
     cap_vnd: Option<i64>,
     is_owner: bool,
     is_me: bool,
@@ -239,6 +242,7 @@ impl TripView {
                 .map(|m| MemberView {
                     user_id: m.user_id,
                     display_name: m.display_name.clone(),
+                    avatar_path: m.avatar_path.clone(),
                     cap_vnd: m.cap_vnd.map(|c| c.clamp(0, MAX_VND)),
                     is_owner: m.user_id == trip.owner_id,
                     is_me: m.user_id == caller,

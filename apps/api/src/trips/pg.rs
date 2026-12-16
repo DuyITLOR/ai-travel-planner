@@ -72,7 +72,8 @@ macro_rules! trip_columns {
            to_char(t.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
            coalesce((
              select json_agg(json_build_object(
-                      'userId', m.user_id, 'displayName', p.display_name, 'capVnd', m.cap_vnd)
+                      'userId', m.user_id, 'displayName', p.display_name,
+                      'avatarPath', p.avatar_path, 'capVnd', m.cap_vnd)
                     order by m.joined_at, m.user_id)
              from public.trip_members m join public.profiles p on p.id = m.user_id
              where m.trip_id = t.id), '[]')::text"#
@@ -143,6 +144,7 @@ type Row = (
 struct MemberRow {
     user_id: Uuid,
     display_name: String,
+    avatar_path: Option<String>,
     cap_vnd: Option<i64>,
 }
 
@@ -183,6 +185,7 @@ fn from_row(
             .map(|m| Member {
                 user_id: m.user_id,
                 display_name: m.display_name,
+                avatar_path: m.avatar_path,
                 cap_vnd: m.cap_vnd,
             })
             .collect(),

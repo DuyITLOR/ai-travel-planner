@@ -113,6 +113,8 @@ struct Stored {
 struct Inner {
     /// Accounts with a `profiles` row, and their display names.
     accounts: HashMap<Uuid, String>,
+    /// `profiles.avatar_path` of the accounts that have a picture.
+    avatars: HashMap<Uuid, String>,
     trips: HashMap<Uuid, Stored>,
     seq: u64,
 }
@@ -141,6 +143,21 @@ impl InMemoryTripStore {
     /// Registers an account the way sign-up creates its `profiles` row.
     pub fn insert_account(&self, user: Uuid, display_name: &str) {
         self.lock().accounts.insert(user, display_name.to_string());
+    }
+
+    /// Sets or clears an account's picture, as updating `profiles.avatar_path` would. Every
+    /// trip shows it at once, as the database's join does.
+    pub fn set_avatar(&self, user: Uuid, path: Option<&str>) {
+        let mut inner = self.lock();
+        match path {
+            Some(p) => inner.avatars.insert(user, p.to_string()),
+            None => inner.avatars.remove(&user),
+        };
+        for stored in inner.trips.values_mut() {
+            for m in stored.trip.members.iter_mut().filter(|m| m.user_id == user) {
+                m.avatar_path = path.map(str::to_string);
+            }
+        }
     }
 
     /// Takes `user` out of `trip`, as deleting their `trip_members` row would, with no checks.
@@ -198,6 +215,7 @@ impl TripStore for InMemoryTripStore {
                 members: vec![Member {
                     user_id: user,
                     display_name,
+                    avatar_path: inner.avatars.get(&user).cloned(),
                     cap_vnd: None,
                 }],
                 invite: None,
@@ -299,6 +317,7 @@ impl TripStore for InMemoryTripStore {
                 .get(&user)
                 .cloned()
                 .ok_or(StoreError::ProfileNotFound)?;
+            let avatar_path = inner.avatars.get(&user).cloned();
             let stored = inner
                 .trips
                 .values_mut()
@@ -314,6 +333,7 @@ impl TripStore for InMemoryTripStore {
                 stored.trip.members.push(Member {
                     user_id: user,
                     display_name,
+                    avatar_path,
                     cap_vnd: None,
                 });
             }
