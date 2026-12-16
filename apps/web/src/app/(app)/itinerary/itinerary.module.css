@@ -2270,3 +2270,17 @@
     align-items: flex-start;
   }
 }
+
+/* Gợi ý dưới lỗi tiền: đổi mức tiền ở bước trước, lịch đang xếp được giữ. */
+.alertHint {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--danger-line);
+  font-size: 0.8125rem;
+  color: var(--ink);
+}
+
+.alertHint a {
+  color: var(--brand);
+  font-weight: 600;
+}

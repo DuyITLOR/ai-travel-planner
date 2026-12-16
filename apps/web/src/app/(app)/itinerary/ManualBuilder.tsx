@@ -18,9 +18,10 @@ import { PinIcon } from '@/components/icons/PinIcon';
 import { PlusIcon } from '@/components/icons/PlusIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
 import { ApiProblem } from '@/lib/api';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { SIGN_IN_PATH, tripPath } from '@/lib/auth/routes';
 import { checkItinerary, createItinerary, replaceItinerary } from '@/lib/itinerary/api';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
+import type { ManualDraft } from '@/lib/itinerary/manualDraft';
 import { SaveKeys } from '@/lib/itinerary/saveKey';
 import {
   type DraftStop,
@@ -55,6 +56,9 @@ const PAGE = 8;
 /** Chờ người dùng ngừng sửa chừng này rồi mới hỏi api kiểm tra. */
 const CHECK_DELAY_MS = 400;
 
+/** Luật về tiền (docs/contract/itineraries.md 3.2): sửa bằng mức tiền ở bước trước. */
+const MONEY_RULES = new Set(['over-budget', 'over-group-budget']);
+
 export type BuilderInitial = {
   title: string;
   origin: string | null;
@@ -86,6 +90,8 @@ export function ManualBuilder({
   backLabel,
   onBack,
   onSaved,
+  onDraftChange,
+  backHint,
 }: {
   places: PlannerPlace[];
   initial: BuilderInitial;
@@ -100,6 +106,10 @@ export function ManualBuilder({
   backLabel: string;
   onBack: () => void;
   onSaved: (itinerary: Itinerary) => void;
+  /** Gọi sau mỗi lần sửa, để wizard giữ lịch đang xếp khi quay lại bước trước. */
+  onDraftChange?: (draft: ManualDraft) => void;
+  /** Có thì nhắc dưới lỗi tiền: bấm nút lùi để đổi mức tiền, lịch đang xếp được giữ. */
+  backHint?: string;
 }) {
   const ids = useId();
   const f = (name: string) => `${ids}-${name}`;
@@ -133,6 +143,12 @@ export function ManualBuilder({
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
   const [recheck, setRecheck] = useState(0);
   const nextKey = useRef(0);
+  // Báo bản nháp cho wizard sau mỗi lần sửa; ref để effect không chạy lại khi hàm đổi.
+  const draftChanged = useRef(onDraftChange);
+  draftChanged.current = onDraftChange;
+  useEffect(() => {
+    draftChanged.current?.({ title, origin: initial.origin, request, days, activeDay: active });
+  }, [title, initial.origin, request, days, active]);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   const group = groups.find((g) => g.id === target) ?? null;
@@ -330,6 +346,19 @@ export function ManualBuilder({
           </ul>
         ) : (
           <span>Xem dòng đỏ dưới từng điểm{multi ? ' của từng ngày' : ''}.</span>
+        )}
+        {backHint && violations.some((v) => MONEY_RULES.has(v.rule)) && (
+          <span className={styles.alertHint}>
+            {group
+              ? 'Muốn tăng ngân sách: đổi ở trang nhóm, rồi quay lại đây; lịch đang xếp vẫn còn.'
+              : `Muốn tăng ngân sách hay đổi giờ: bấm "${backHint}", lịch đang xếp được giữ nguyên.`}
+            {group && (
+              <>
+                {' '}
+                <Link href={tripPath(group.id)}>Mở trang nhóm</Link>
+              </>
+            )}
+          </span>
         )}
       </div>
     );
