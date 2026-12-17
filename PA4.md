@@ -252,7 +252,20 @@ with the real model; numbers are from each job's `eval-summary.json` artifact.
 Grading round 3 changed the scheduler (every date gets a stop, see [The eval gate](#the-eval-gate)), so the
 agent differs from `895dcf4` and the three runs are redone on the commit after that fix.
 
-TODO(runs2)
+Three full `workflow_dispatch` runs of `05afe1c` (main after PR #84, the agent that is submitted), one after
+another, 2026-12-17 04:19–04:28Z (11:19–11:28 ICT):
+
+| Run | `eval` job                                                                                              | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: plans failing a rule | Own: tool structure | Own: p90 | Requests with no model answer | Gate  |
+| --- | ------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------- | -------- | ------------------------- | ------------------- | -------- | ----------------------------- | ----- |
+| 1   | [154041308401](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49974741147/job/154041308401) | 0 of 12                   | 100% (75/75)        | 0.9 s    | 0 of 13                   | 100% (82/82)        | 1.0 s    | 0 of 25                       | green |
+| 2   | [154042713817](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49975170112/job/154042713817) | 0 of 12                   | 100% (75/75)        | 1.0 s    | 0 of 13                   | 100% (82/82)        | 0.9 s    | 0 of 25                       | green |
+| 3   | [154044129849](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49975596681/job/154044129849) | 0 of 12                   | 100% (75/75)        | 0.9 s    | 0 of 13                   | 100% (82/82)        | 1.0 s    | 0 of 25                       | green |
+
+- **Requests that changed between pass and fail: 0** of 25. **Tool structure:** 100% every run.
+  **Dev p90:** 0.9 s to 1.0 s (own set 0.9 s to 1.0 s).
+- **Tokens per full run:** 31,717 prompt tokens, 2,787 to 2,925 completion tokens: about US$0.016 per CI run.
+- These are the runs of the submitted agent; the `pa4` tag sits on this commit or on a later commit that
+  changes only documentation.
 
 ## Fixed rules → tests
 
