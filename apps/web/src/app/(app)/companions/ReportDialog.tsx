@@ -16,16 +16,31 @@ const REASON_LABEL: Record<ReportReason, string> = {
 
 /**
  * Nút "Báo cáo" và hộp thoại báo cáo một người (docs/contract/companions.md mục 4.5): một lý do,
- * ghi chú tuỳ chọn, và "Chặn luôn người này" (bật sẵn). Gửi xong thì đóng.
+ * ghi chú tuỳ chọn, và "Chặn luôn người này" (bật sẵn). Gửi xong thì đóng và đưa lời cảm ơn cho
+ * `onReported`: chặn luôn làm thẻ này biến mất, nên lời cảm ơn hiện ở trang, không ở đây.
  */
-export function ReportDialog({ userId, name }: { userId: string; name: string }) {
+export function ReportDialog({
+  userId,
+  name,
+  onReported,
+}: {
+  userId: string;
+  name: string;
+  onReported: (notice: string) => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const errorId = useId();
   const [detail, setDetail] = useState('');
   // `null` clears the state, so an error from an earlier submit is gone when the dialog reopens.
   const [state, action, pending] = useActionState<ActionState, FormData | null>(
-    (prev, form) => (form ? reportUser(prev, form) : {}),
+    async (prev, form) => {
+      if (!form) return {};
+      const next = await reportUser(prev, form);
+      // Called before the revalidated page replaces this card, so the notice outlives it.
+      if (next.ok && next.notice) onReported(next.notice);
+      return next;
+    },
     {},
   );
 
@@ -49,11 +64,6 @@ export function ReportDialog({ userId, name }: { userId: string; name: string })
       >
         Báo cáo
       </button>
-      {state.ok && state.notice && (
-        <p role="status" className={styles.notice}>
-          {state.notice}
-        </p>
-      )}
       <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId}>
         <form action={action} className={styles.dialogForm}>
           <input type="hidden" name="userId" value={userId} />

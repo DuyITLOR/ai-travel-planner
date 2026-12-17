@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useId } from 'react';
+import { useActionState, useId, useState } from 'react';
 import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
@@ -57,6 +57,8 @@ export function CompanionsView({
     changeBlock,
     {},
   );
+  // Lifted out of the card: reporting with "Chặn luôn người này" removes the card it came from.
+  const [reportNotice, setReportNotice] = useState('');
 
   return (
     <>
@@ -186,7 +188,7 @@ export function CompanionsView({
                 )}
 
                 <div className={styles.cardFoot}>
-                  <ReportDialog userId={r.userId} name={r.name} />
+                  <ReportDialog userId={r.userId} name={r.name} onReported={setReportNotice} />
                   <form action={blockAction}>
                     <input type="hidden" name="userId" value={r.userId} />
                     <input type="hidden" name="name" value={r.name} />
@@ -206,6 +208,10 @@ export function CompanionsView({
           </ol>
         </section>
       )}
+
+      <p role="status" className={styles.notice}>
+        {reportNotice}
+      </p>
 
       {blockState.error ? (
         <p role="alert" className={styles.error}>
