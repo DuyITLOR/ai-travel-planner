@@ -12,6 +12,14 @@ alter table public.travel_profiles
 
 grant update (is_public) on public.travel_profiles to authenticated;
 
+-- updated_at là lần lưu hồ sơ du lịch cuối (travel-profile contract mục 3): bật tắt is_public không phải
+-- lưu hồ sơ. Trigger chỉ chạy khi câu update ghi một cột của hồ sơ, kể cả với cùng giá trị (lưu lại cùng body
+-- vẫn cho updatedAt mới hơn, travel-profile contract mục 4.2); `set is_public` một mình không chạy nó.
+drop trigger travel_profiles_touch_updated_at on public.travel_profiles;
+create trigger travel_profiles_touch_updated_at
+  before update of interests, pace, daily_budget, free_times on public.travel_profiles
+  for each row execute function private.touch_updated_at();
+
 -- Người công khai, mới cập nhật trước: thứ tự companion_candidates() đọc.
 create index travel_profiles_public_updated_at_idx
   on public.travel_profiles (updated_at desc)

@@ -173,13 +173,12 @@ impl CompanionStore for InMemoryCompanionStore {
     fn set_public(&self, user: Uuid, is_public: bool) -> StoreFuture<'_, bool> {
         Box::pin(async move {
             let mut inner = self.lock();
-            let now = inner.tick();
             let profile = inner
                 .profiles
                 .get_mut(&user)
                 .ok_or(StoreError::TravelProfileNotFound)?;
+            // Like `travel_profiles_touch_updated_at`: visibility is not a save of the profile.
             profile.is_public = is_public;
-            profile.updated_at = now;
             Ok(is_public)
         })
     }
