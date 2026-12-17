@@ -1,0 +1,264 @@
+'use client';
+
+import Link from 'next/link';
+import { useActionState, useId, useState } from 'react';
+import { SparkleIcon } from '@/components/icons/SparkleIcon';
+import { UsersIcon } from '@/components/icons/UsersIcon';
+import { TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
+import { type ActionState, changeBlock, setPublic } from '@/lib/companions/actions';
+import { lora } from '@/lib/fonts';
+import { ReportDialog } from './ReportDialog';
+import styles from './companions.module.css';
+
+/** Một người được gợi ý, đã định dạng trên server. */
+export type CompanionRow = {
+  userId: string;
+  name: string;
+  /** Chữ cái đầu của tên, hiện khi chưa có ảnh đại diện. */
+  initial: string;
+  bio: string | null;
+  avatarSrc: string | null;
+  score: number;
+  /** Nhãn tiếng Việt của sở thích chung. */
+  interests: string[];
+  pace: string | null;
+  budget: string | null;
+  reasons: string[];
+};
+
+export type BlockedRow = { userId: string; name: string; blockedLabel: string };
+
+type State = 'needs-travel-profile' | 'not-public' | 'ok';
+
+/**
+ * Trang /companions (docs/contract/companions.md): công tắc hồ sơ công khai ở đầu, rồi gợi ý (hay
+ * lời giải thích khi chưa xem được), rồi danh sách đã chặn.
+ */
+export function CompanionsView({
+  state,
+  isPublic,
+  scoredBy,
+  rows,
+  blocked,
+}: {
+  state: State;
+  isPublic: boolean;
+  scoredBy: 'model' | 'rules' | null;
+  rows: CompanionRow[];
+  blocked: BlockedRow[];
+}) {
+  const toggleId = useId();
+  const blockedId = useId();
+  const [publicState, publicAction, publicPending] = useActionState<ActionState, FormData>(
+    setPublic,
+    {},
+  );
+  const [blockState, blockAction, blockPending] = useActionState<ActionState, FormData>(
+    changeBlock,
+    {},
+  );
+  // Lifted out of the card: reporting with "Chặn luôn người này" removes the card it came from.
+  const [reportNotice, setReportNotice] = useState('');
+
+  return (
+    <>
+      <section className={styles.settings} aria-labelledby={toggleId}>
+        <span className={styles.settingsIcon} aria-hidden="true">
+          <UsersIcon size={24} />
+        </span>
+        <div className={styles.settingsText}>
+          <h2 id={toggleId} className={styles.settingsTitle}>
+            Hồ sơ công khai
+          </h2>
+          <p className={styles.settingsHint}>
+            {isPublic
+              ? 'Người khác đang bật công khai thấy tên, giới thiệu, sở thích, nhịp đi và mức chi của bạn.'
+              : 'Đang tắt: không ai thấy bạn trong gợi ý. Bật để xem và được gợi ý.'}
+          </p>
+        </div>
+        {state === 'needs-travel-profile' ? (
+          <Link href={TRAVEL_PROFILE_PATH} className={styles.pillButton}>
+            Điền hồ sơ du lịch
+          </Link>
+        ) : (
+          <form action={publicAction}>
+            <input type="hidden" name="isPublic" value={isPublic ? '0' : '1'} />
+            <button
+              type="submit"
+              className={styles.switch}
+              aria-pressed={isPublic}
+              disabled={publicPending}
+            >
+              <span className={styles.switchTrack} aria-hidden="true">
+                <span className={styles.switchKnob} />
+              </span>
+              Công khai
+            </button>
+          </form>
+        )}
+      </section>
+      {publicState.error && (
+        <p role="alert" className={styles.error}>
+          {publicState.error}
+        </p>
+      )}
+
+      {state === 'needs-travel-profile' ? (
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <SparkleIcon size={32} />
+          </span>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Cần hồ sơ du lịch trước</h2>
+          <p className={styles.emptyText}>
+            AI chấm điểm hợp nhau dựa trên sở thích, nhịp đi, mức chi và giờ rảnh trong hồ sơ du
+            lịch của bạn.
+          </p>
+          <Link href={TRAVEL_PROFILE_PATH} className={styles.pillButton}>
+            Điền hồ sơ du lịch
+          </Link>
+        </div>
+      ) : state === 'not-public' ? (
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <UsersIcon size={32} />
+          </span>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Bật công khai để xem gợi ý</h2>
+          <p className={styles.emptyText}>
+            Chỉ người cũng bật công khai mới thấy nhau. Bạn tắt lúc nào cũng được, và tắt là biến
+            mất khỏi gợi ý ngay.
+          </p>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <UsersIcon size={32} />
+          </span>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Chưa có ai để gợi ý</h2>
+          <p className={styles.emptyText}>
+            Chưa có người nào khác bật công khai. Quay lại sau nhé.
+          </p>
+        </div>
+      ) : (
+        <section aria-label="Gợi ý bạn đồng hành" className={styles.results}>
+          <p className={styles.scoredBy}>
+            <SparkleIcon size={18} />
+            {scoredBy === 'model'
+              ? 'AI chấm điểm hợp nhau từ hồ sơ du lịch của hai người.'
+              : 'Điểm tính theo hồ sơ du lịch của hai người (AI tạm thời không chấm được).'}
+          </p>
+          <ol className={styles.list}>
+            {rows.map((r) => (
+              <li key={r.userId} className={styles.card}>
+                <div className={styles.cardTop}>
+                  <span className={styles.avatar} aria-hidden="true">
+                    {r.avatarSrc ? (
+                      // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
+                      <img src={r.avatarSrc} alt="" loading="lazy" decoding="async" />
+                    ) : (
+                      r.initial
+                    )}
+                  </span>
+                  <div className={styles.cardHead}>
+                    <h3 className={styles.cardName}>{r.name}</h3>
+                    {r.bio && <p className={styles.bio}>{r.bio}</p>}
+                  </div>
+                  <span className={styles.score} aria-label={`Điểm hợp ${r.score} trên 100`}>
+                    <strong aria-hidden="true">{r.score}</strong>
+                    <span aria-hidden="true">điểm hợp</span>
+                  </span>
+                </div>
+
+                {r.interests.length > 0 && (
+                  <ul className={styles.chips} aria-label="Sở thích chung">
+                    {r.interests.map((i) => (
+                      <li key={i} className={styles.chip}>
+                        {i}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(r.pace || r.budget) && (
+                  <p className={styles.meta}>
+                    {r.pace && <span>Nhịp đi: {r.pace}</span>}
+                    {r.budget && <span>Mức chi: {r.budget}/ngày</span>}
+                  </p>
+                )}
+                {r.reasons.length > 0 && (
+                  <p className={styles.reasons}>Hợp vì: {r.reasons.join(' · ')}</p>
+                )}
+
+                <div className={styles.cardFoot}>
+                  <ReportDialog userId={r.userId} name={r.name} onReported={setReportNotice} />
+                  <form action={blockAction}>
+                    <input type="hidden" name="userId" value={r.userId} />
+                    <input type="hidden" name="name" value={r.name} />
+                    <input type="hidden" name="intent" value="block" />
+                    <button
+                      type="submit"
+                      className={styles.outlineButton}
+                      disabled={blockPending}
+                      aria-label={`Chặn ${r.name}`}
+                    >
+                      Chặn
+                    </button>
+                  </form>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      <p role="status" className={styles.notice}>
+        {reportNotice}
+      </p>
+
+      {blockState.error ? (
+        <p role="alert" className={styles.error}>
+          {blockState.error}
+        </p>
+      ) : (
+        <p role="status" className={styles.notice}>
+          {blockState.notice}
+        </p>
+      )}
+
+      <section className={styles.blocked} aria-labelledby={blockedId}>
+        <h2 id={blockedId} className={`${styles.blockedTitle} ${lora.className}`}>
+          Đã chặn
+        </h2>
+        <p className={styles.blockedHint}>
+          Người bị chặn và bạn không thấy nhau trong gợi ý. Tên và bài đăng cộng đồng vẫn hiện như
+          bình thường.
+        </p>
+        {blocked.length === 0 ? (
+          <p className={styles.blockedEmpty}>Bạn chưa chặn ai.</p>
+        ) : (
+          <ul className={styles.blockedList}>
+            {blocked.map((b) => (
+              <li key={b.userId} className={styles.blockedItem}>
+                <span className={styles.blockedName}>
+                  {b.name}
+                  <span className={styles.blockedDate}>Chặn ngày {b.blockedLabel}</span>
+                </span>
+                <form action={blockAction}>
+                  <input type="hidden" name="userId" value={b.userId} />
+                  <input type="hidden" name="name" value={b.name} />
+                  <input type="hidden" name="intent" value="unblock" />
+                  <button
+                    type="submit"
+                    className={styles.outlineButton}
+                    disabled={blockPending}
+                    aria-label={`Bỏ chặn ${b.name}`}
+                  >
+                    Bỏ chặn
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}

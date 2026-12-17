@@ -4,8 +4,9 @@
 //! `docs/contract/travel-profile.md` and `ProblemType::WEATHER` the table of
 //! `docs/contract/weather.md`, `ProblemType::TRIPS` the table of `docs/contract/trips.md`,
 //! `ProblemType::ITINERARIES` the table of `docs/contract/itineraries.md`,
-//! `ProblemType::NOTEBOOK` the table of `docs/contract/notebook.md` and
-//! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md`; the contract tests
+//! `ProblemType::NOTEBOOK` the table of `docs/contract/notebook.md`,
+//! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md` and
+//! `ProblemType::COMPANIONS` the table of `docs/contract/companions.md`; the contract tests
 //! (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
@@ -202,6 +203,19 @@ impl ProblemType {
         Self::Internal,
         Self::DatabaseUnavailable,
         Self::DirectionsUnavailable,
+    ];
+
+    /// The problems of `docs/contract/companions.md`.
+    pub const COMPANIONS: [ProblemType; 9] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::ProfileNotFound,
+        Self::MethodNotAllowed,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
     ];
 
     pub fn slug(self) -> &'static str {

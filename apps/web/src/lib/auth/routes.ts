@@ -11,6 +11,8 @@ export function tripPath(tripId: string): string {
 }
 /** Sổ địa điểm (F3), cần đăng nhập. */
 export const NOTEBOOK_PATH = '/notebook';
+/** Tìm bạn đồng hành (F8), cần đăng nhập. */
+export const COMPANIONS_PATH = '/companions';
 /** Lịch trình: form tạo lịch (chat với Agent ở `CHAT_PATH` là lối phụ của nó), cần đăng nhập. */
 export const ITINERARY_PATH = '/itinerary';
 /** Khám phá địa điểm, khách xem được. */
@@ -22,6 +24,7 @@ export const PROTECTED_PREFIXES = [
   ITINERARY_PATH,
   '/groups',
   NOTEBOOK_PATH,
+  COMPANIONS_PATH,
   '/profile',
 ] as const;
 

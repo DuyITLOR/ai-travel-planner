@@ -6,10 +6,17 @@ import { DataCredits } from '@/components/DataCredits';
 import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
+import { UserPlusIcon } from '@/components/icons/UserPlusIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
 import { LogoMark } from '@/components/LogoMark';
-import { ITINERARY_PATH, NOTEBOOK_PATH, SIGN_IN_PATH, TRIPS_PATH } from '@/lib/auth/routes';
+import {
+  COMPANIONS_PATH,
+  ITINERARY_PATH,
+  NOTEBOOK_PATH,
+  SIGN_IN_PATH,
+  TRIPS_PATH,
+} from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
@@ -79,6 +86,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
             <BookmarkIcon size={22} />
             <span className={styles.navLabel}>Sổ địa điểm</span>
+          </NavLink>
+          <NavLink href={COMPANIONS_PATH} className={styles.navLink}>
+            <UserPlusIcon size={22} />
+            <span className={styles.navLabel}>Bạn đồng hành</span>
           </NavLink>
           <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
             <FlagIcon size={22} />
