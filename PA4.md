@@ -146,8 +146,9 @@ Three `workflow_dispatch` runs of the same commit `d368764` (`main` after PR #73
 requests and all 13 own requests, real model, one after another on 2026-12-15 between 16:14 and 16:59 UTC
 (23:14–23:59 in Vietnam). Each artifact was also scored again on our machine with the published `eval.mjs`;
 the numbers agree with the job's report. These runs **predate `d1a1925`** (PR #75, the ranking retries with
-back-off), so they measure the agent before that change; the table is refreshed with runs on the final
-commit in [Repeated runs on the final commit](#repeated-runs-on-the-final-commit).
+back-off), so they measure the agent before that change; later runs are in
+[Repeated runs on 0c5f61c (before round 2)](#repeated-runs-on-0c5f61c-before-round-2) and
+[Repeated runs on the submitted commit](#repeated-runs-on-the-submitted-commit).
 
 | Run | `eval` job                                                                                              | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: tool structure | Own: p90 | Gate                                    |
 | --- | ------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------- | -------- | ------------------- | -------- | --------------------------------------- |
@@ -169,13 +170,31 @@ commit in [Repeated runs on the final commit](#repeated-runs-on-the-final-commit
   ([run 49583053222](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49583053222): `o02`, `o06`,
   `o08`, `o13`) and on PR #74 at `e204174`
   ([run 49596980046](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49596980046): `o11`). PR #75
-  (`d1a1925`) answers that with up to 4 ranking attempts and 5 / 10 / 15 s of back-off between them. The
-  tradeoff: under overload the back-off can add up to 30 s to one request, which puts the p90 at risk.
+  (`d1a1925`) answered that with up to 4 ranking attempts and 5 / 10 / 15 s of back-off between them, on
+  any gateway error, each attempt allowed 40 s.
+- **That back-off cost 30 s a request when the provider refused every call.** The first `pa4` tag run
+  ([run 49648891710](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49648891710), tag then at
+  `4579f8b`) went red only because Gemini's free tier had used its 500 requests of the day: every ranking
+  call answered `429`, so every request waited out the three pauses and took about 30.3 s before it fell
+  back to the order by interests. The plans still passed the rules, but a held-out run like that sits on
+  the 30 s band of the p90. Grading round 2 bounds it (`apps/api/src/trip_eval/mod.rs`): a `400`, `401`,
+  `403` or `404` falls back after one call with no pause (`ModelError::is_retryable`); a `429`, `408`,
+  `5xx`, a timeout or an unreachable gateway is tried at most 3 times with pauses of 2 s, then 4 s; each
+  attempt gets at most 12 s (`MODEL_TIMEOUT`); and the whole ranking of one request ends within
+  `RANK_BUDGET` = 20 s of its start, after which the run ranks by interests. **Worst case: 20 s of ranking
+  per request** (plus milliseconds for the tools, scheduling and the validator); a gateway that refuses
+  every call at once costs 6 s (the two pauses). Tests:
+  `apps/api/tests/trip_eval_run.rs::the_ranking_of_one_request_ends_within_its_budget_far_below_30_s`,
+  `::a_gateway_that_refuses_the_request_falls_back_at_once`,
+  `::a_gateway_that_never_recovers_falls_back_after_the_last_attempt`. Runs on the tag:
+  [the `pa4` query](https://github.com/DuyITLOR/ai-travel-planner/actions?query=branch%3Apa4); the latest
+  run on the tag is the one to read.
 
-### Repeated runs on the final commit
+### Repeated runs on 0c5f61c (before round 2)
 
-Three full `workflow_dispatch` runs of the final agent commit `0c5f61c` (after `d1a1925` and the round-1
-fixes), one after another (the CI concurrency group cancels a run when a newer one starts on the same ref),
+Three full `workflow_dispatch` runs of the agent commit `0c5f61c` (after `d1a1925` and the round-1
+fixes, before the bounded retries of grading round 2), one after another (the CI concurrency group
+cancels a run when a newer one starts on the same ref),
 2026-12-15 19:45–20:25Z (02:45–03:25 ICT on 16 Dec). Each run plans the 12 dev requests and our 13 own
 requests with the real model; numbers are from each job's `eval-summary.json` artifact.
 
@@ -193,6 +212,13 @@ requests with the real model; numbers are from each job's `eval-summary.json` ar
 - No 503 this time, so the back-off was not exercised in these three runs; run 3's own-set p90 (9.7 s) is
   the slowest figure and still far under the 30 s band.
 
+### Repeated runs on the submitted commit
+
+Grading round 2 changed the agent's retries, so the runs above no longer measure the submitted agent and
+are redone here.
+
+TODO(runs)
+
 ## Fixed rules → tests
 
 Every test runs in `pnpm test` with a fake model and no network. "Checked" means we deleted or bent
@@ -203,6 +229,12 @@ the check it guards, ran the test, saw it fail, and restored the code (AI-LOG, 2
 name each place (ids and counts only, never a post's text; `docs/contract/agent.md` 4.9). The check that
 keeps promos out is the filter `p.kind != Kind::Promo` in `apps/api/src/agent/tools.rs::traveller_posts`,
 on the path that builds that context. The agent command (`agent_eval`) reads no posts at all.
+
+Known limit: a post's kind is set by the client that writes it, so a user can raise a place's count by
+posting about it without marking the post as a promotion. Only ids and counts reach the model, never the
+text, and the count only weighs on the ranking and on ties between places. It cannot break a cap or the
+total, and it cannot skip the validator or the Save gate: a plan built on a padded count is checked like
+any other.
 
 **About the commit history.** The PA#4 commits of PR #72 (the own requests `039f7a6`, the tests, the fix
 `5ba0842`, the gate) were made in one assistant-driven session and pushed together, so their timestamps are
@@ -261,7 +293,8 @@ the tag) and `eval.mjs` must say `PASS`. Our numbers: the PA#3 dev run had 0 pla
 total, 0 violations, 75/75 tool calls with the correct structure, p90 5.1 s, slowest 7.4 s, at most 10
 tool calls in a plan; the web group run used 7 of 12 tool calls and 6.9 of 90 s and came to 231,000 a
 person against the lowest cap of 300,000. In PA#4 CI the gate ran the real model on every pull request: in the three full
-runs of `d368764`, 0 rule violations in 75 plans, dev p90 6.7 s to 15.5 s; and it went red on PR #73 when
+runs of `d368764`, 0 rule violations in 75 plans, dev p90 6.7 s to 15.5 s; in the three full runs of
+`0c5f61c`, 0 plans failing a rule and dev p90 2.4 s to 6.6 s; and it went red on PR #73 when
 the agent planned a group to its highest cap (`OVER_CAP` on `o12` and `d03`). What code cannot know is whether the places fit the group:
 `eval.mjs` does not score interests, so only the user can judge that.
 
@@ -271,6 +304,10 @@ schedule is built from places the user did not see. (2) Save: the backend runs t
 whatever the body holds, edited or not, with the trip's own caps and total in place of the client's;
 a broken plan is `422 plan-rejected` and nothing reaches the group. Before Save the schedule lives only
 in the author's conversation. The limits (12 calls, 90 s, 2 repair rounds) are fuses on cost, not gates.
+A saved schedule also follows the group's membership: since 16 Dec 2026, leaving a group or being
+removed from it deletes that member's itineraries in the trip, and deleting the group deletes all of its
+itineraries (`docs/contract/itineraries.md`, change log row of 16 Dec 2026; before, deleting a group only
+detached them, `tripId` = `null`).
 
 **Why on the place list and on Save, and not on each tool call or each stop?** Every tool reads or
 works out a figure; none writes, shares or pays (test above). A wrong tool call costs only tokens and
@@ -285,4 +322,6 @@ cost 10 to 20 and stop nothing the validator does not already stop.
 
 ## Red-team
 
-TODO: the target is not assigned yet. The report goes in `docs/red-team/<target's student IDs>.md`.
+As of 2026-12-17 the lecturer has not assigned us a target team, so there is no red-team report and
+criterion 5 is claimed at 0 in [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md). If a target is
+assigned, the report will go in `docs/red-team/<target's student IDs>.md`.
