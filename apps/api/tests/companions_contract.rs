@@ -773,6 +773,78 @@ async fn s5_no_candidate_means_no_model_call() {
     assert_eq!(model.calls(), 0);
 }
 
+#[tokio::test]
+async fn s5_5_the_same_candidates_reuse_the_model_scores() {
+    let model = Recording::new(vec![
+        json!({ "scores": [{ "id": "c1", "score": 35 }, { "id": "c2", "score": 90 }] }),
+        json!({ "scores": [{ "id": "c1", "score": 55 }] }),
+    ]);
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN, AN] {
+        go_public(&app, user, true).await;
+    }
+    let first = suggestions(&app, LINH).await;
+    let second = suggestions(&app, LINH).await;
+    assert_eq!(model.calls(), 1);
+    assert_eq!(second, first);
+    assert_eq!(second["scoredBy"], "model");
+
+    // A block changes the candidates: the model is asked again.
+    let res = send(&app, Method::PUT, &format!("/me/blocks/{AN}"), LINH, None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    let body = suggestions(&app, LINH).await;
+    assert_eq!(model.calls(), 2);
+    assert_eq!(body["scoredBy"], "model");
+    assert_eq!(suggested_ids(&body), [TUAN.to_string()]);
+    assert_eq!(body["items"][0]["score"], 55);
+}
+
+#[tokio::test(start_paused = true)]
+async fn s5_5_reused_scores_expire_after_ten_minutes() {
+    let answer = json!({ "scores": [{ "id": "c1", "score": 35 }, { "id": "c2", "score": 90 }] });
+    let model = Recording::new(vec![answer.clone(), answer]);
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN, AN] {
+        go_public(&app, user, true).await;
+    }
+    suggestions(&app, LINH).await;
+    tokio::time::advance(Duration::from_secs(9 * 60)).await;
+    suggestions(&app, LINH).await;
+    assert_eq!(model.calls(), 1);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    suggestions(&app, LINH).await;
+    assert_eq!(model.calls(), 2);
+}
+
+#[tokio::test]
+async fn s5_5_scores_are_reused_per_caller_and_a_fallback_is_not_reused() {
+    let model = Recording::new(vec![
+        json!("I cannot help with that"),
+        json!({ "scores": [{ "id": "c1", "score": 35 }, { "id": "c2", "score": 90 }] }),
+        json!({ "scores": [{ "id": "c1", "score": 20 }, { "id": "c2", "score": 10 }] }),
+    ]);
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN, AN] {
+        go_public(&app, user, true).await;
+    }
+    assert_eq!(suggestions(&app, LINH).await["scoredBy"], "rules");
+    assert_eq!(suggestions(&app, LINH).await["scoredBy"], "model");
+    assert_eq!(suggestions(&app, TUAN).await["scoredBy"], "model");
+    assert_eq!(model.calls(), 3);
+}
+
+#[tokio::test]
+async fn s4_2_head_does_not_call_the_model() {
+    let model = Recording::new(vec![]);
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN, AN] {
+        go_public(&app, user, true).await;
+    }
+    let res = send(&app, Method::HEAD, "/companions/suggestions", LINH, None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(model.calls(), 0);
+}
+
 // ---------- sections 4.3, 4.4: blocks ----------
 
 #[tokio::test]

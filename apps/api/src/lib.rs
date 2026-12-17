@@ -40,7 +40,7 @@ use crate::{
         turns::RunningTurns,
     },
     auth::JwtVerifier,
-    companions::{pg::PgCompanionStore, store::CompanionStore},
+    companions::{cache::ScoreCache, pg::PgCompanionStore, store::CompanionStore},
     config::Config,
     db::Db,
     directions::{
@@ -77,6 +77,8 @@ pub struct AppState {
     pub notebook: Arc<dyn NotebookStore>,
     /// Public profiles, blocks and reports (docs/contract/companions.md).
     pub companions: Arc<dyn CompanionStore>,
+    /// The model's companion scores per caller, reused for 10 minutes (companions.md section 5).
+    pub companion_scores: Arc<ScoreCache>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -124,6 +126,7 @@ impl AppState {
             itineraries: Arc::new(PgItineraryStore::new(db.clone())),
             notebook: Arc::new(PgNotebookStore::new(db.clone())),
             companions: Arc::new(PgCompanionStore::new(db.clone())),
+            companion_scores: Arc::new(ScoreCache::default()),
             directions: Arc::new(CachedDirections::new(
                 Arc::new(OsrmSource::new(DEFAULT_OSRM_URL)),
                 Arc::new(PgPlaceCoords::new(db.clone())),

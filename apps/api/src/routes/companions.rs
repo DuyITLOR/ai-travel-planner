@@ -4,7 +4,7 @@
 use axum::{
     body::Body,
     extract::{Path, State, rejection::PathRejection},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::{
     AppState,
     auth::AuthUser,
     companions::{
-        self,
+        self, Scorer,
         model::{
             BlockView, BlocksView, ReportView, SettingsView, Standing, SuggestionState,
             SuggestionsView, parse_report, parse_settings,
@@ -97,8 +97,13 @@ async fn handle_set_public(
     Ok(json_response(StatusCode::OK, &SettingsView { is_public }))
 }
 
-/// 4.2 `GET /companions/suggestions`
-pub async fn suggestions(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
+/// 4.2 `GET /companions/suggestions`. `HEAD` sends no body, so it is answered without the
+/// model (section 4.2).
+pub async fn suggestions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    method: Method,
+) -> Response {
     let lookup = match state.companions.lookup(user).await {
         Ok(lookup) => lookup,
         Err(e) => return to_problem(e).into_response(),
@@ -107,8 +112,16 @@ pub async fn suggestions(State(state): State<AppState>, AuthUser(user): AuthUser
         Standing::NoTravelProfile => SuggestionsView::empty(SuggestionState::NeedsTravelProfile),
         Standing::NotPublic => SuggestionsView::empty(SuggestionState::NotPublic),
         Standing::Public(me) => {
-            let (items, scored_by) =
-                companions::suggest(state.model.as_deref(), &me, lookup.candidates).await;
+            let scorer = state
+                .model
+                .as_deref()
+                .filter(|_| method != Method::HEAD)
+                .map(|model| Scorer {
+                    model,
+                    cache: &state.companion_scores,
+                    user,
+                });
+            let (items, scored_by) = companions::suggest(scorer, &me, lookup.candidates).await;
             SuggestionsView::ok(&items, scored_by)
         }
     };

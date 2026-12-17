@@ -27,3 +27,5 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 [dev-dependencies]
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+# `test-util`: `tokio::time::pause` for the companion score cache and model timeout tests.
+tokio = { version = "1.54.1", features = ["full", "test-util"] }

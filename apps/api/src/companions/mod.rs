@@ -6,6 +6,7 @@
 //! steered by text a user wrote. Which candidates it sees, the reasons and the shared interests
 //! all come from code. Its requests are not written to the agent prompt log (section 5).
 
+pub mod cache;
 pub mod model;
 pub mod pg;
 pub mod score;
@@ -14,8 +15,10 @@ pub mod store;
 use std::{cmp::Reverse, collections::HashMap, time::Duration};
 
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::agent::llm::{ChatModel, Message, ToolChoice};
+use cache::ScoreCache;
 use model::{Candidate, MODEL_CANDIDATES, SUGGESTIONS_SHOWN, ScoredBy, Suggestion, Traits};
 use score::rule_score;
 
@@ -117,11 +120,34 @@ fn rank(list: &mut [Suggestion]) {
     list.sort_by_key(|s| (Reverse(s.score), s.candidate.user_id));
 }
 
+/// Who asks for scores, and where their model scores are kept (section 5 step 5).
+#[derive(Clone, Copy)]
+pub struct Scorer<'a> {
+    pub model: &'a dyn ChatModel,
+    pub cache: &'a ScoreCache,
+    pub user: Uuid,
+}
+
+/// The model's scores of `shown`: reused from the cache when `user` was scored on the same
+/// candidates less than ten minutes ago, otherwise asked and, when complete, stored.
+async fn model_scores(
+    scorer: Scorer<'_>,
+    me: &Traits,
+    shown: &[Candidate],
+) -> Result<Vec<u8>, String> {
+    if let Some(scores) = scorer.cache.get(scorer.user, me, shown) {
+        return Ok(scores);
+    }
+    let scores = ask(scorer.model, me, shown).await?;
+    scorer.cache.put(scorer.user, me, shown, scores.clone());
+    Ok(scores)
+}
+
 /// Section 5: the rule score for every candidate, the model's for the best `MODEL_CANDIDATES`
 /// when it answers for all of them, and the best `SUGGESTIONS_SHOWN`. `scored_by` is `None`
-/// when there is no one to suggest.
+/// when there is no one to suggest. Without a `scorer` the rules alone score.
 pub async fn suggest(
-    model: Option<&dyn ChatModel>,
+    scorer: Option<Scorer<'_>>,
     me: &Traits,
     candidates: Vec<Candidate>,
 ) -> (Vec<Suggestion>, Option<ScoredBy>) {
@@ -143,11 +169,11 @@ pub async fn suggest(
     rank(&mut list);
     list.truncate(MODEL_CANDIDATES);
 
-    let scored_by = match model {
+    let scored_by = match scorer {
         None => ScoredBy::Rules,
-        Some(model) => {
+        Some(scorer) => {
             let shown: Vec<Candidate> = list.iter().map(|s| s.candidate.clone()).collect();
-            match ask(model, me, &shown).await {
+            match model_scores(scorer, me, &shown).await {
                 Ok(scores) => {
                     for (s, score) in list.iter_mut().zip(scores) {
                         s.score = score;
