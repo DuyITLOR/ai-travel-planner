@@ -181,6 +181,25 @@ impl ChatModel for Failing {
     }
 }
 
+/// A gateway that never answers, and counts the requests it got.
+#[derive(Default)]
+struct Silent {
+    calls: Mutex<usize>,
+}
+
+impl ChatModel for Silent {
+    fn complete<'a>(
+        &'a self,
+        _messages: &'a [Message],
+        _tools: &'a [Value],
+        _choice: ToolChoice,
+        _timeout: Duration,
+    ) -> ModelFuture<'a> {
+        *self.calls.lock().unwrap() += 1;
+        Box::pin(std::future::pending())
+    }
+}
+
 /// A store whose every call fails the way an unforeseen database error does.
 struct Broken;
 
@@ -761,6 +780,22 @@ async fn s5_a_failing_or_incomplete_model_falls_back_to_the_rules() {
         assert_eq!(body["items"][0]["score"], 80);
         assert_eq!(body["items"][1]["score"], 7);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn s5_a_model_that_never_answers_falls_back_to_the_rules_after_15_seconds() {
+    let model = Arc::new(Silent::default());
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN, AN] {
+        go_public(&app, user, true).await;
+    }
+    let started = tokio::time::Instant::now();
+    let body = suggestions(&app, LINH).await;
+    assert_eq!(started.elapsed(), Duration::from_secs(15));
+    assert_eq!(*model.calls.lock().unwrap(), 1);
+    assert_eq!(body["scoredBy"], "rules");
+    assert_eq!(body["items"][0]["score"], 80);
+    assert_eq!(body["items"][1]["score"], 7);
 }
 
 #[tokio::test]
