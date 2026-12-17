@@ -1,0 +1,197 @@
+# Tìm bạn đồng hành (`/me/companion`, `/companions/suggestions`, `/me/blocks`, `/me/reports`) — contract, version 1
+
+Tìm bạn đồng hành (F8): người dùng **bật hồ sơ công khai**, xem danh sách người cũng bật công khai xếp theo
+**điểm hợp nhau** 0–100 (AI chấm, có lý do), **chặn** và **báo cáo** một người. Không có nhắn tin.
+
+Mặc định **không** công khai. Chỉ người bật công khai mới xuất hiện trong gợi ý, và chỉ người bật công khai
+mới xem được gợi ý (có qua có lại). Hồ sơ du lịch (`docs/contract/travel-profile.md`) vẫn riêng tư: api đọc
+hồ sơ của người khác **chỉ** qua hàm `private.companion_candidates()` của
+`supabase/migrations/*_create_companions.sql`, hàm này tự kiểm người gọi đã công khai và lọc người đã chặn.
+api chạy mọi truy vấn dưới quyền của người gọi (vai trò `authenticated` của Postgres, kèm `sub` của token).
+Test: `apps/api/tests/companions_contract.rs` đọc bảng lỗi ở mục 2 của file này.
+
+## 1. Quy ước
+
+- JSON, tên trường `camelCase`. Thời điểm là chuỗi RFC 3339 theo UTC, có mili giây, kết thúc bằng `Z`
+  (vd `2026-12-18T05:20:11.000Z`).
+- Mọi endpoint cần đăng nhập: `Authorization: Bearer <access token của Supabase Auth>`.
+- Body (nếu có): `Content-Type: application/json` (không phân biệt hoa thường, được kèm tham số), tối đa 16 KiB
+  (16384 byte), là một object. Trường lạ bị bỏ qua.
+- Người gọi luôn là `sub` của token. `{userId}` trên đường dẫn chỉ nói chặn hay báo cáo **ai**; nó không bao
+  giờ cho thêm quyền. `{userId}` là UUID dạng có gạch, 36 ký tự.
+- Chặn chỉ ẩn hai người khỏi **gợi ý bạn đồng hành** của nhau. Tên, giới thiệu và ảnh đại diện vẫn hiện ở bài
+  đăng cộng đồng và review (`profiles` đọc công khai, `docs/contract/posts.md`).
+
+## 2. Lỗi
+
+Lỗi là RFC 9457 problem details, `Content-Type: application/problem+json`, gồm `type`
+(`https://atp.example/problems/<slug>`), `title` (đúng như bảng), `status`, `detail` (một câu về lần lỗi này,
+không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: chỉ những gì bảng ghi.
+
+| Slug                     | Status | Title                   | When                                                                                                                                      | Extra member                                                                                   |
+| ------------------------ | ------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `invalid-json`           | 400    | Malformed JSON          | body không phải JSON hợp lệ (kể cả body rỗng)                                                                                             |                                                                                                |
+| `validation`             | 400    | Invalid request         | body sai luật ở mục 4; `{userId}` không phải UUID dạng có gạch, hoặc là chính người gọi                                                   | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
+| `unauthenticated`        | 401    | Authentication required | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`                                            |                                                                                                |
+| `profile-not-found`      | 404    | Profile not found       | 4.1: người gọi chưa lưu hồ sơ du lịch. 4.4, 4.5: không có tài khoản `{userId}` (dòng `profiles`), hoặc người gọi chưa có dòng `profiles` |                                                                                                |
+| `method-not-allowed`     | 405    | Method not allowed      | method không có ở mục 4 cho đường dẫn đó. Kèm header `Allow`                                                                              |                                                                                                |
+| `body-too-large`         | 413    | Request body too large  | body lớn hơn 16 KiB                                                                                                                       |                                                                                                |
+| `unsupported-media-type` | 415    | Unsupported media type  | endpoint có body mà `Content-Type` thiếu hoặc không phải `application/json`                                                               |                                                                                                |
+| `internal`               | 500    | Internal error          | mọi lỗi khác. `detail` là một câu cố định. Không có gì được lưu                                                                           |                                                                                                |
+| `database-unavailable`   | 503    | Database unavailable    | api chưa cấu hình database, hoặc không kết nối được                                                                                       |                                                                                                |
+
+Model lỗi, hết giờ hay chưa cấu hình **không** là lỗi: gợi ý dùng điểm do code tính (mục 5).
+
+## 3. Tài nguyên
+
+### 3.1 CompanionSettings
+
+```json
+{ "isPublic": true }
+```
+
+### 3.2 Suggestion
+
+```json
+{
+  "userId": "0b7e1d2c-1111-4222-8333-944455556666",
+  "displayName": "Minh",
+  "bio": "Mê cà phê và chụp ảnh phố cũ",
+  "avatarPath": null,
+  "score": 82,
+  "sharedInterests": ["culture", "cafe"],
+  "pace": "moderate",
+  "dailyBudget": "300k_500k",
+  "reasons": ["interests", "pace", "free_times"]
+}
+```
+
+| Trường            | Luật                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `userId`          | id tài khoản của người được gợi ý                                                                                                             |
+| `displayName`     | `display_name` trong `profiles`                                                                                                               |
+| `bio`             | giới thiệu trong `profiles`, hoặc `null`                                                                                                      |
+| `avatarPath`      | đường dẫn ảnh trong bucket công khai `avatars`, hoặc `null`; web ghép URL như `author.avatarPath` của `docs/contract/posts.md`                |
+| `score`           | số nguyên 0–100: mức hợp với người gọi (mục 5)                                                                                                |
+| `sharedInterests` | tag sở thích cả hai cùng có, theo thứ tự tag của `docs/contract/travel-profile.md` mục 3. Có thể rỗng                                         |
+| `pace`            | nhịp đi của người được gợi ý (mã ở `travel-profile.md` mục 3), hoặc `null`                                                                    |
+| `dailyBudget`     | mức chi một ngày của người được gợi ý (mã khoảng, không phải số tiền), hoặc `null`                                                            |
+| `reasons`         | mã lý do do **code** sinh từ dữ liệu (không phải chữ của model), theo thứ tự: `interests`, `pace`, `budget`, `free_times` (mục 5). Có thể rỗng |
+
+### 3.3 Suggestions
+
+```json
+{ "state": "ok", "isPublic": true, "items": [Suggestion], "scoredBy": "model" }
+```
+
+| Trường     | Luật                                                                                                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`    | `needs-travel-profile`: người gọi chưa lưu hồ sơ du lịch. `not-public`: có hồ sơ nhưng chưa bật công khai. `ok`: đã công khai               |
+| `isPublic` | người gọi đang bật công khai hay không (`false` khi chưa có hồ sơ du lịch)                                                                   |
+| `items`    | tối đa 20 Suggestion, điểm cao trước (bằng điểm thì `userId` nhỏ trước). Luôn rỗng khi `state` khác `ok`                                       |
+| `scoredBy` | `model` khi mọi điểm do model chấm, `rules` khi điểm do code tính (mục 5), `null` khi `items` rỗng                                            |
+
+### 3.4 Block
+
+```json
+{ "userId": "0b7e1d2c-1111-4222-8333-944455556666", "displayName": "Minh", "blockedAt": "2026-12-18T05:20:11.000Z" }
+```
+
+### 3.5 Report
+
+```json
+{ "userId": "0b7e1d2c-1111-4222-8333-944455556666", "reason": "spam", "detail": null, "updatedAt": "2026-12-18T05:20:11.000Z" }
+```
+
+`reason`: `spam`, `harassment`, `fake_profile`, `inappropriate`, `other`. `detail`: ghi chú 1–500 ký tự, hoặc
+`null`. `updatedAt`: lần báo cáo (hoặc báo cáo lại) gần nhất.
+
+## 4. Endpoint
+
+Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
+
+1. Đăng nhập → `401 unauthenticated`
+2. `{userId}` là UUID dạng có gạch → `400 validation` với `pointer` `""`
+3. `{userId}` không phải chính người gọi → `400 validation` với `pointer` `""`
+4. `Content-Type` → `415 unsupported-media-type`
+5. Kích thước → `413 body-too-large`
+6. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
+7. Các trường → `400 validation`
+8. Ghi → `404 profile-not-found` (mục 2)
+
+| Đường dẫn                 | Việc                                  | `Allow` của `405` |
+| ------------------------- | ------------------------------------- | ----------------- |
+| `/me/companion`           | bật/tắt công khai (4.1)               | `PUT`             |
+| `/companions/suggestions` | gợi ý (4.2)                           | `GET, HEAD`       |
+| `/me/blocks`              | danh sách đã chặn (4.3)               | `GET, HEAD`       |
+| `/me/blocks/{userId}`     | chặn, bỏ chặn (4.4)                   | `PUT, DELETE`     |
+| `/me/reports/{userId}`    | báo cáo (4.5)                         | `PUT`             |
+
+### 4.1 `PUT /me/companion` — bật hoặc tắt hồ sơ công khai
+
+| Trường     | Luật                              | `pointer` khi sai |
+| ---------- | --------------------------------- | ----------------- |
+| `isPublic` | bắt buộc; `true` hoặc `false` JSON | `/isPublic`       |
+
+`200`: CompanionSettings vừa lưu. Gửi lại cùng giá trị không đổi gì. Tắt thì người gọi biến mất khỏi gợi ý của
+mọi người ngay ở lần đọc sau. Chưa lưu hồ sơ du lịch → `404 profile-not-found`, không có gì được lưu.
+
+### 4.2 `GET /companions/suggestions` — gợi ý bạn đồng hành
+
+`200`: Suggestions. Không bao giờ `404`: thiếu hồ sơ hay chưa công khai là một `state`. Người được gợi ý là
+người đã công khai, không phải người gọi, và không có lượt chặn nào giữa hai người (ai chặn ai cũng vậy).
+Mỗi lần đọc chấm lại điểm; hai lần đọc có thể ra điểm khác nhau khi model chấm.
+
+### 4.3 `GET /me/blocks` — người gọi đã chặn ai
+
+`200`: `{ "items": [Block] }`, chặn gần nhất trước, tối đa 200 phần tử. Không có người đã chặn người gọi.
+
+### 4.4 `PUT /me/blocks/{userId}`, `DELETE /me/blocks/{userId}` — chặn, bỏ chặn
+
+Không có body. `PUT`: `200` Block. Chặn người đã chặn giữ `blockedAt` cũ. Không có tài khoản `{userId}` →
+`404 profile-not-found`. `DELETE`: `204`, không body; bỏ chặn người chưa chặn (hay không tồn tại) vẫn `204`.
+
+### 4.5 `PUT /me/reports/{userId}` — báo cáo một người
+
+| Trường   | Luật                                                                                                                                                                       | `pointer` khi sai |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `reason` | bắt buộc; một mã ở mục 3.5                                                                                                                                                  | `/reason`         |
+| `detail` | thiếu, `null`, hoặc chuỗi; bỏ khoảng trắng hai đầu, tối đa 500 ký tự, không chứa ký tự điều khiển nào ngoài xuống dòng (`\n`) và tab (`\t`). Rỗng sau khi bỏ khoảng trắng là `null` | `/detail`         |
+
+Mọi chỗ sai được báo cùng lúc. `200`: Report. Mỗi người báo cáo một người **một lần**: báo cáo lại thay
+`reason` và `detail`, `updatedAt` mới hơn. Báo cáo không chặn: web gọi thêm 4.4 nếu người dùng muốn chặn luôn.
+Xử lý báo cáo là việc của admin (F9); không endpoint nào ở đây đọc báo cáo của người khác.
+
+## 5. Chấm điểm
+
+Hai người A (người gọi) và B. Code luôn tính **điểm luật** (0–100, số nguyên):
+
+| Phần         | Tối đa | Cách tính                                                                                                                       | Lý do         |
+| ------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| sở thích     | 60     | 60 × (số tag chung) / (số tag của cả hai gộp lại), làm tròn nửa lên; 0 khi cả hai không có tag nào                                | `interests` khi có ít nhất một tag chung |
+| nhịp đi      | 15     | cùng mã 15; liền nhau (`relaxed`–`moderate`, `moderate`–`packed`) 7; khác hơn, hay một bên `null`: 0                           | `pace` khi cùng mã |
+| mức chi      | 15     | cùng mã 15; liền nhau theo thứ tự `under_300k`, `300k_500k`, `500k_1m`, `over_1m`: 7; khác hơn, hay một bên `null`: 0           | `budget` khi cùng mã |
+| giờ rảnh     | 10     | 10 khi có ít nhất một mã chung, không thì 0                                                                                      | `free_times` khi có mã chung |
+
+Rồi:
+
+1. Lấy tối đa 100 ứng viên từ database, giữ 30 ứng viên có điểm luật cao nhất (bằng điểm thì `userId` nhỏ trước).
+2. Khi api có model (`LLM_GATEWAY_*`, như Agent), gửi **một** request, chờ tối đa **15 giây** (một lần tải
+   trang không chờ được lâu hơn), không thử lại. Model chỉ nhận mã sở thích, nhịp đi, mức chi, giờ rảnh của
+   A và của từng ứng viên, với id tạm `c1`, `c2`…: không tên, không giới thiệu, không uuid. Model trả
+   `{"scores": [{"id": "c1", "score": 80}, ...]}`; chỉ lấy số nguyên, kẹp vào 0–100, bỏ id lạ.
+3. Model cho điểm **mọi** ứng viên được gửi → `scoredBy: "model"` với điểm đó. Không có model, model lỗi, hết
+   giờ, hay thiếu điểm của một ứng viên → `scoredBy: "rules"` với điểm luật của mọi ứng viên.
+4. Xếp theo điểm, trả 20 người đầu. `reasons` và `sharedInterests` luôn do code tính, kể cả khi model chấm.
+
+Request tới model ở đây **không** được ghi vào nhật ký prompt của Agent (`AGENT_PROMPT_LOG`,
+`docs/contract/agent.md` mục 4.9): nhật ký đó chỉ có lượt của Agent.
+
+## 6. Thay đổi
+
+Bản sau có thể **thêm** trường vào các tài nguyên, mã lý do, mã báo cáo hay `type` lỗi. Client bỏ qua trường
+lạ, hiện được mã lạ, và xử lý `type` lạ theo `status`.
+
+| Ngày        | Thay đổi |
+| ----------- | -------- |
+| 18 Dec 2026 | Bản đầu. |
