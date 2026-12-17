@@ -118,8 +118,19 @@ free tier the charge is 0; the figure is what the same run costs on a paid key.
 tokens for 25 plans in runs 2 and 3, (31,717 × 0.30 + 2,781 × 2.50) / 10⁶ ≈ **US$0.016 per full CI run**;
 run 1 used 25,550 + 2,238 tokens (five ranking calls got 503 and used no tokens).
 
+**Every date gets a stop (grading round 3).** A grader ran `agent_eval --no-model` on 432 generated
+requests and `eval.mjs` failed 3 of them with `EMPTY_DAY` (`n5-0369`, `n5-0371`, `n5-0408`): five-day
+trips with only an evening window (17:00–23:30, 19:00–23:00), where few places are open, and the greedy
+scheduler gave every one of them to the first days. `planner::schedule` now plans the trip again with one
+stop a day fewer, down to one, when a date is left empty, and keeps the first plan with a stop on every
+date; a plan with no empty date is unchanged (the dev and own plans are identical before and after, the
+432 go from 3 failures to 0). Test: `apps/api/tests/trip_eval_empty_day.rs::a_five_day_evening_trip_has_a_stop_on_every_date`
+(failed before the fix with an empty last or middle date in all four of its requests).
+
 CI run for the tag: the `eval` job of the runs on the `pa4` tag,
-<https://github.com/DuyITLOR/ai-travel-planner/actions?query=branch%3Apa4>.
+<https://github.com/DuyITLOR/ai-travel-planner/actions?query=branch%3Apa4>. The tagged commit differs from
+the commit measured in [Repeated runs on the submitted commit](#repeated-runs-on-the-submitted-commit) only
+in documentation.
 
 ## Blocked PR
 
@@ -235,6 +246,13 @@ with the real model; numbers are from each job's `eval-summary.json` artifact.
   per CI run, unchanged.
 - No gateway error in these runs, so the bounded retries were not exercised; their worst case (20 s of
   ranking per request) is pinned by `the_ranking_of_one_request_ends_within_its_budget_far_below_30_s`.
+
+#### After the empty-day fix
+
+Grading round 3 changed the scheduler (every date gets a stop, see [The eval gate](#the-eval-gate)), so the
+agent differs from `895dcf4` and the three runs are redone on the commit after that fix.
+
+TODO(runs2)
 
 ## Fixed rules → tests
 
