@@ -217,7 +217,24 @@ requests with the real model; numbers are from each job's `eval-summary.json` ar
 Grading round 2 changed the agent's retries, so the runs above no longer measure the submitted agent and
 are redone here.
 
-TODO(runs)
+Three full `workflow_dispatch` runs of `895dcf4` (main after PR #82, the agent that is submitted), one after
+another, 2026-12-17 03:50–03:59Z (10:50–10:59 ICT). Each plans the 12 dev requests and our 13 own requests
+with the real model; numbers are from each job's `eval-summary.json` artifact.
+
+| Run | `eval` job                                                                                              | Dev: plans failing a rule | Dev: tool structure | Dev: p90 | Own: plans failing a rule | Own: tool structure | Own: p90 | Requests with no model answer | Gate  |
+| --- | ------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------- | -------- | ------------------------- | ------------------- | -------- | ----------------------------- | ----- |
+| 1   | [154028369852](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49970816949/job/154028369852) | 0 of 12                   | 100% (75/75)        | 0.8 s    | 0 of 13                   | 100% (82/82)        | 0.9 s    | 0 of 25                       | green |
+| 2   | [154029538048](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49971175267/job/154029538048) | 0 of 12                   | 100% (75/75)        | 1.0 s    | 0 of 13                   | 100% (82/82)        | 1.1 s    | 0 of 25                       | green |
+| 3   | [154030914345](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49971591900/job/154030914345) | 0 of 12                   | 100% (75/75)        | 1.2 s    | 0 of 13                   | 100% (82/82)        | 0.8 s    | 0 of 25                       | green |
+
+- **Requests that changed between pass and fail: 0** of 25 across the three runs.
+- **Tool-structure rate:** 100% every run. **Dev p90:** 0.8 s to 1.2 s (own set 0.8 s to 1.1 s). The CI jobs
+  now run on GitHub-hosted runners (PR #79), a likely reason why these
+  p90s are lower than in the 0c5f61c runs above (not measured separately); the agent's own work per request did not grow.
+- **Tokens per full run:** 31,717 prompt tokens each time, 2,673 to 2,907 completion tokens: about US$0.016
+  per CI run, unchanged.
+- No gateway error in these runs, so the bounded retries were not exercised; their worst case (20 s of
+  ranking per request) is pinned by `the_ranking_of_one_request_ends_within_its_budget_far_below_30_s`.
 
 ## Fixed rules → tests
 
