@@ -8,11 +8,12 @@
 //! The limits of one request (brief 4.4, eval `TOOL_LIMIT` and `TIME_LIMIT`): at most 12 tool
 //! calls, by construction (`tools::plan_calls`), and 90 seconds for the whole run (`RUN_DEADLINE`).
 //! The tools answer from memory in milliseconds; only the ranking call waits. It must be done by
-//! nine tenths of the deadline, the last tenth kept for scheduling, cost and the validator. Each
-//! model attempt gets at most `MODEL_TIMEOUT` and never more than the time left before that. When
-//! the time is up, the run stops waiting for the model and ranks by interests, as when the model
-//! fails; `RunOutput::fallback` starts with `deadline`, and a plan is still written. `run_with`
-//! takes the deadline, so a test can use a short one; `run` uses `RUN_DEADLINE`.
+//! nine tenths of the deadline, the last tenth kept for scheduling, cost and the validator, and
+//! within `RANK_BUDGET` of its start, whichever comes first. Each model attempt gets at most
+//! `MODEL_TIMEOUT` and never more than the time left before that. When the time is up, the run
+//! stops waiting for the model and ranks by interests, as when the model fails;
+//! `RunOutput::fallback` starts with `deadline`, and a plan is still written. `run_with` takes
+//! the deadline, so a test can use a short one; `run` uses `RUN_DEADLINE`.
 
 pub mod data;
 pub mod planner;
@@ -32,15 +33,19 @@ use rules::Violation;
 use tools::{Found, LogLine, RainByDate, Tools, dates_of, plan_calls};
 
 /// How long one attempt of the ranking call may take before the run falls back to interests
-/// alone; never more than the time left before the ranking's share of the deadline.
-pub const MODEL_TIMEOUT: Duration = Duration::from_secs(40);
+/// alone; never more than the time left before the ranking is over.
+pub const MODEL_TIMEOUT: Duration = Duration::from_secs(12);
 /// The most one request's whole run may take (brief 4.4, eval `TIME_LIMIT`).
 pub const RUN_DEADLINE: Duration = Duration::from_secs(90);
+/// The most the ranking (every attempt and pause) may take in one request. The held-out p90 is
+/// banded at 30 s (PA#4 criterion 2): a gateway that refuses every call (Gemini's free tier at
+/// 500 requests a day answered 429 to all of them) once made each request take 30 s.
+pub const RANK_BUDGET: Duration = Duration::from_secs(20);
 /// The pause before the second attempt of the ranking call; each later attempt waits one more
-/// pause (5, 10, 15 s), so an overloaded gateway (`503`) gets time to recover inside the 90 s.
-const RETRY_PAUSE: Duration = Duration::from_secs(5);
+/// pause (2, then 4 s), so an overloaded gateway (`429`, `503`) gets a moment to recover.
+pub const RETRY_PAUSE: Duration = Duration::from_secs(2);
 /// Attempts at the ranking call before the run falls back to the order by interests.
-pub const RANK_ATTEMPTS: u32 = 4;
+pub const RANK_ATTEMPTS: u32 = 3;
 /// The most candidates shown to the model (one search's answer, docs/contract/agent.md 4.9),
 /// and the most ids read back.
 const MAX_SHOWN: usize = tools::MAX_SEARCH_RESULTS;
@@ -145,8 +150,11 @@ async fn rank(
     }
 }
 
-/// Up to `RANK_ATTEMPTS` attempts at an order when the gateway fails, two when the model answers
-/// without one; `why` holds what went wrong with the last one.
+/// Up to `RANK_ATTEMPTS` attempts at an order when the gateway fails with an error worth
+/// retrying (`ModelError::is_retryable`), one when it refuses the request itself (a 400, 401,
+/// 403 or 404), two when the model answers without one. No pause runs past `until`: when the
+/// next attempt could not start before it, the ranking stops. `why` holds what went wrong with
+/// the last attempt.
 async fn ask(
     model: &dyn ChatModel,
     messages: &[Message],
@@ -156,7 +164,11 @@ async fn ask(
     let mut bad_answers = 0;
     for attempt in 0..RANK_ATTEMPTS {
         if attempt > 0 {
-            tokio::time::sleep(RETRY_PAUSE * attempt).await;
+            let pause = RETRY_PAUSE * attempt;
+            if Instant::now() + pause >= until {
+                break;
+            }
+            tokio::time::sleep(pause).await;
         }
         let left = until.saturating_duration_since(Instant::now());
         match model
@@ -167,15 +179,21 @@ async fn ask(
                 Some(order) => return Some(order),
                 None => {
                     *why = "the model's answer had no order".into();
-                    // A model that answered without an order gets one more try, not four: only
-                    // a gateway error (an overloaded `503`, a timeout) is worth waiting out.
+                    // A model that answered without an order gets one more try, not three: only
+                    // a gateway error (an overloaded `429` or `503`, a timeout) is worth waiting
+                    // out.
                     bad_answers += 1;
                     if bad_answers == 2 {
                         break;
                     }
                 }
             },
-            Err(e) => *why = format!("{e:?}"),
+            Err(e) => {
+                *why = format!("{e:?}");
+                if !e.is_retryable() {
+                    break;
+                }
+            }
         }
     }
     None
@@ -254,7 +272,8 @@ pub async fn run_with(
     }
 
     // 3. The model orders the places; code places the times.
-    let (ranked, fallback) = rank(model, req, &interests, &found, ranked_by).await;
+    let until = ranked_by.min(Instant::now() + RANK_BUDGET);
+    let (ranked, fallback) = rank(model, req, &interests, &found, until).await;
     let mut stops = planner::schedule(data, req, &ranked, &rain);
 
     // 4. Cost, then the validator. A stop it names is dropped, and the rest checked again.

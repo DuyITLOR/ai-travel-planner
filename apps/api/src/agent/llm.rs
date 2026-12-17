@@ -61,6 +61,29 @@ pub enum ModelError {
     BadResponse(String),
 }
 
+/// How a refusal of the gateway starts its `Unavailable` text, followed by the status.
+const REFUSED: &str = "gateway answered ";
+
+impl ModelError {
+    /// Whether trying again may help: a 429, a 5xx, a timeout, an unreachable gateway or a bad
+    /// body may pass on the next attempt. Another 4xx (a bad key, an unknown model, a request
+    /// the gateway will never take) is answered the same way every time.
+    pub fn is_retryable(&self) -> bool {
+        let Self::Unavailable(text) = self else {
+            return true;
+        };
+        let status = text
+            .strip_prefix(REFUSED)
+            .and_then(|rest| rest.get(..3))
+            .and_then(|code| code.parse::<u16>().ok());
+        match status {
+            Some(408 | 429) => true,
+            Some(code) => !(400..500).contains(&code),
+            None => true,
+        }
+    }
+}
+
 pub type ModelFuture<'a> = Pin<Box<dyn Future<Output = Result<Reply, ModelError>> + Send + 'a>>;
 
 /// Whether the model may call the tools it is shown.
@@ -222,9 +245,7 @@ impl GatewayModel {
         if !status.is_success() {
             // 429 and 5xx are the contract's cases; another refusal (bad key, unknown model)
             // is a configuration fault of the api, so it is not the model's answer either.
-            return Err(ModelError::Unavailable(format!(
-                "gateway answered {status}"
-            )));
+            return Err(ModelError::Unavailable(format!("{REFUSED}{status}")));
         }
         let bytes = read_capped(res).await?;
         let value: Value = serde_json::from_slice(&bytes)
@@ -434,6 +455,22 @@ pub fn parse_reply(value: &Value) -> Result<Reply, ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_429_408_5xx_or_transport_error_is_worth_retrying() {
+        let refused = |code: u16| {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            ModelError::Unavailable(format!("{REFUSED}{status}"))
+        };
+        for code in [400, 401, 403, 404, 422] {
+            assert!(!refused(code).is_retryable(), "{code}");
+        }
+        for code in [408, 429, 500, 502, 503, 504] {
+            assert!(refused(code).is_retryable(), "{code}");
+        }
+        assert!(ModelError::Unavailable("gateway unreachable: timed out".into()).is_retryable());
+        assert!(ModelError::BadResponse("no choices[0].message".into()).is_retryable());
+    }
 
     fn completion(usage: Option<Value>) -> Value {
         let mut v = json!({ "choices": [{ "message": { "content": "{}" } }] });
