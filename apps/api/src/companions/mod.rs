@@ -102,17 +102,43 @@ async fn ask(
         Message::System(SYSTEM.into()),
         Message::User(prompt(me, candidates)),
     ];
+    let started = tokio::time::Instant::now();
     let call = model.complete(&messages, &[], ToolChoice::None, MODEL_TIMEOUT);
     // The model gets the timeout too; this bound holds even when it ignores it.
-    let reply = tokio::time::timeout(MODEL_TIMEOUT, call)
-        .await
-        .map_err(|_| "the model did not answer in time".to_string())?
-        .map_err(|e| format!("{e:?}"))?;
-    reply
-        .content
-        .as_deref()
-        .and_then(|text| parse_scores(text, candidates.len()))
-        .ok_or_else(|| "the model's answer had no score for every candidate".to_string())
+    let result = tokio::time::timeout(MODEL_TIMEOUT, call).await;
+    let scores = match &result {
+        Ok(Ok(reply)) => reply
+            .content
+            .as_deref()
+            .and_then(|text| parse_scores(text, candidates.len())),
+        _ => None,
+    };
+    let outcome = match (&result, &scores) {
+        (Err(_), _) => "timeout",
+        (Ok(Err(_)), _) => "error",
+        (Ok(Ok(_)), None) => "incomplete",
+        (Ok(Ok(_)), Some(_)) => "scores",
+    };
+    let usage = match &result {
+        Ok(Ok(reply)) => reply.usage.as_ref(),
+        _ => None,
+    };
+    // Counts and timing only: never a name or an id.
+    tracing::info!(
+        candidates = candidates.len(),
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        outcome,
+        prompt_tokens = usage.map(|u| u.prompt_tokens),
+        completion_tokens = usage.map(|u| u.completion_tokens),
+        "companion model call"
+    );
+    match result {
+        Err(_) => Err("the model did not answer in time".to_string()),
+        Ok(Err(e)) => Err(format!("{e:?}")),
+        Ok(Ok(_)) => {
+            scores.ok_or_else(|| "the model's answer had no score for every candidate".to_string())
+        }
+    }
 }
 
 /// Highest score first, then the smaller user id (section 3.3 `items`).
