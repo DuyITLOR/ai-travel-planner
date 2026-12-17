@@ -17,6 +17,9 @@ import {
   weekdayName,
 } from '@/lib/itinerary/request';
 import { interestLabel } from '@/lib/profile/labels';
+import { type GroupOption, groupFormValues } from '@/lib/trips/groups';
+import { GroupChoice } from './GroupChoice';
+import { GroupSummary } from './GroupSummary';
 import styles from './itinerary.module.css';
 
 export type RainDay = { day: string; rainProbabilityMax: number };
@@ -55,11 +58,19 @@ export function ItineraryForm({
   today,
   rainDays,
   initial,
+  groups,
+  tripId,
+  onTripChange,
   onSubmit,
 }: {
   today: string;
   rainDays: RainDay[];
   initial: FormValues;
+  /** Các nhóm của người dùng, cho ô "Lập cho". */
+  groups: GroupOption[];
+  /** Nhóm đang chọn: số người và tiền lấy từ nhóm, lịch lưu vào nhóm. */
+  tripId: string | null;
+  onTripChange: (tripId: string | null) => void;
   onSubmit: (values: FormValues) => void;
 }) {
   const ids = useId();
@@ -67,6 +78,14 @@ export function ItineraryForm({
   const [v, setV] = useState<FormValues>(initial);
   const [submitted, setSubmitted] = useState(false);
   const set = (patch: Partial<FormValues>) => setV((prev) => ({ ...prev, ...patch }));
+  const group = groups.find((g) => g.id === tripId) ?? null;
+  function pickGroup(id: string | null) {
+    onTripChange(id);
+    const chosen = groups.find((g) => g.id === id);
+    if (chosen) set(groupFormValues(chosen));
+    // Về "Tự nhập": bỏ mức chi thấp nhất của nhóm, không thì nó vẫn ràng lịch mà không ô nào hiện.
+    else if (group) set({ lowestCapVnd: 0 });
+  }
 
   // Mã lạ từ hồ sơ (contract cho phép thêm tag) vẫn hiện để bỏ chọn được.
   const options = [...INTERESTS, ...v.interests.filter((i) => !INTERESTS.some((k) => k === i))];
@@ -79,6 +98,8 @@ export function ItineraryForm({
 
   const people = peopleOf(v);
   const each = perPersonVnd(v.budgetTotalVnd, people);
+  // Mức mỗi người thật sự: phần chia đều, nhưng không quá cap thấp nhất của một thành viên.
+  const ceiling = v.who === 'group' && v.lowestCapVnd > 0 ? Math.min(each, v.lowestCapVnd) : each;
   const dayName = weekdayName(v.day);
   const multi = v.days > 1;
   const lastDay = addDays(v.day, v.days - 1);
@@ -140,6 +161,7 @@ export function ItineraryForm({
           if (valid) onSubmit(v);
         }}
       >
+        <GroupChoice groups={groups} value={tripId} onChange={pickGroup} name={f('for')} />
         <div className={styles.row3}>
           <div className={styles.field}>
             <label htmlFor={f('day')} className={styles.label}>
@@ -237,104 +259,115 @@ export function ItineraryForm({
           </span>
         </div>
 
-        <div className={styles.row2}>
-          <fieldset className={styles.fieldset}>
-            <legend className={styles.label}>Ai đi?</legend>
-            <div className={styles.segment}>
-              <button
-                type="button"
-                aria-pressed={v.who === 'solo'}
-                onClick={() => set({ who: 'solo' })}
-              >
-                Một mình
-              </button>
-              <button
-                type="button"
-                aria-pressed={v.who === 'group'}
-                onClick={() => set({ who: 'group' })}
-              >
-                Cả nhóm
-              </button>
-            </div>
-            {v.who === 'group' && (
-              <div className={styles.field}>
-                <label htmlFor={f('people')} className={styles.help}>
-                  Số người (kể cả bạn)
-                </label>
-                <input
-                  id={f('people')}
-                  type="number"
-                  inputMode="numeric"
-                  className={styles.input}
-                  min={2}
-                  max={PEOPLE_MAX}
-                  step={1}
-                  value={Number.isFinite(v.groupSize) ? v.groupSize : ''}
-                  onChange={(e) => set({ groupSize: e.target.valueAsNumber })}
-                  {...invalid('people')}
-                />
-                {fieldError('people')}
-              </div>
-            )}
-          </fieldset>
-
+        {group ? (
           <div className={styles.field}>
-            <label htmlFor={f('budget')} className={styles.label}>
-              {v.who === 'group'
-                ? `Tổng tiền nhóm cho ${multi ? 'cả chuyến' : 'ngày này'}`
-                : `Tiền cho ${multi ? 'cả chuyến' : 'ngày này'}`}
-            </label>
-            <div className={styles.inputSuffix}>
-              <input
-                id={f('budget')}
-                type="text"
-                inputMode="numeric"
-                className={styles.input}
-                placeholder={v.who === 'group' ? '2.000.000' : '500.000'}
-                value={v.budgetTotalVnd > 0 ? money.format(v.budgetTotalVnd) : ''}
-                onChange={(e) => set({ budgetTotalVnd: parseVnd(e.target.value) })}
-                {...invalid('budget')}
-              />
-              <span aria-hidden="true">đ</span>
-            </div>
-            {fieldError('budget') ??
-              (each > 0 && people > 1 ? (
-                <span className={styles.help}>
-                  Mỗi người tối đa <strong>{money.format(each)}đ</strong>
-                  {multi ? ` cho cả ${v.days} ngày` : ''}, chia đều cho {people} người.
-                </span>
-              ) : each > 0 && multi ? (
-                <span className={styles.help}>
-                  Cho cả {v.days} ngày. Agent chia đều phần còn lại cho các ngày chưa lập.
-                </span>
-              ) : null)}
+            <GroupSummary group={group} multi={multi} />
+            {fieldError('budget') ?? (
+              <span className={styles.help}>
+                Lấy từ nhóm. Đổi tổng ngân sách hay mức chi ở trang nhóm.
+              </span>
+            )}
           </div>
+        ) : (
+          <div className={styles.row2}>
+            <fieldset className={styles.fieldset}>
+              <legend className={styles.label}>Ai đi?</legend>
+              <div className={styles.segment}>
+                <button
+                  type="button"
+                  aria-pressed={v.who === 'solo'}
+                  onClick={() => set({ who: 'solo' })}
+                >
+                  Một mình
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={v.who === 'group'}
+                  onClick={() => set({ who: 'group' })}
+                >
+                  Cả nhóm
+                </button>
+              </div>
+              {v.who === 'group' && (
+                <div className={styles.field}>
+                  <label htmlFor={f('people')} className={styles.help}>
+                    Số người (kể cả bạn)
+                  </label>
+                  <input
+                    id={f('people')}
+                    type="number"
+                    inputMode="numeric"
+                    className={styles.input}
+                    min={2}
+                    max={PEOPLE_MAX}
+                    step={1}
+                    value={Number.isFinite(v.groupSize) ? v.groupSize : ''}
+                    onChange={(e) => set({ groupSize: e.target.valueAsNumber })}
+                    {...invalid('people')}
+                  />
+                  {fieldError('people')}
+                </div>
+              )}
+            </fieldset>
 
-          {v.who === 'group' && (
             <div className={styles.field}>
-              <label htmlFor={f('cap')} className={styles.label}>
-                Mức trần thấp nhất của một thành viên{multi ? ' (cả chuyến)' : ''}
+              <label htmlFor={f('budget')} className={styles.label}>
+                {v.who === 'group'
+                  ? `Tổng tiền nhóm cho ${multi ? 'cả chuyến' : 'ngày này'}`
+                  : `Tiền cho ${multi ? 'cả chuyến' : 'ngày này'}`}
               </label>
               <div className={styles.inputSuffix}>
                 <input
-                  id={f('cap')}
+                  id={f('budget')}
                   type="text"
                   inputMode="numeric"
                   className={styles.input}
-                  placeholder="Không bắt buộc"
-                  value={v.lowestCapVnd > 0 ? money.format(v.lowestCapVnd) : ''}
-                  onChange={(e) => set({ lowestCapVnd: parseVnd(e.target.value) })}
-                  aria-describedby={f('cap-help')}
+                  placeholder={v.who === 'group' ? '2.000.000' : '500.000'}
+                  value={v.budgetTotalVnd > 0 ? money.format(v.budgetTotalVnd) : ''}
+                  onChange={(e) => set({ budgetTotalVnd: parseVnd(e.target.value) })}
+                  {...invalid('budget')}
                 />
                 <span aria-hidden="true">đ</span>
               </div>
-              <span id={f('cap-help')} className={styles.help}>
-                Ai đó chỉ chi được ít hơn phần chia đều thì nhập số của người đó: lịch sẽ không vượt
-                mức này cho mỗi người.
-              </span>
+              {fieldError('budget') ??
+                (each > 0 && people > 1 ? (
+                  <span className={styles.help}>
+                    Mỗi người tối đa <strong>{money.format(each)}đ</strong>
+                    {multi ? ` cho cả ${v.days} ngày` : ''}, chia đều cho {people} người.
+                  </span>
+                ) : each > 0 && multi ? (
+                  <span className={styles.help}>
+                    Cho cả {v.days} ngày. Agent chia đều phần còn lại cho các ngày chưa lập.
+                  </span>
+                ) : null)}
             </div>
-          )}
-        </div>
+
+            {v.who === 'group' && (
+              <div className={styles.field}>
+                <label htmlFor={f('cap')} className={styles.label}>
+                  Mức trần thấp nhất của một thành viên{multi ? ' (cả chuyến)' : ''}
+                </label>
+                <div className={styles.inputSuffix}>
+                  <input
+                    id={f('cap')}
+                    type="text"
+                    inputMode="numeric"
+                    className={styles.input}
+                    placeholder="Không bắt buộc"
+                    value={v.lowestCapVnd > 0 ? money.format(v.lowestCapVnd) : ''}
+                    onChange={(e) => set({ lowestCapVnd: parseVnd(e.target.value) })}
+                    aria-describedby={f('cap-help')}
+                  />
+                  <span aria-hidden="true">đ</span>
+                </div>
+                <span id={f('cap-help')} className={styles.help}>
+                  Ai đó chỉ chi được ít hơn phần chia đều thì nhập số của người đó: lịch sẽ không
+                  vượt mức này cho mỗi người.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <fieldset
           className={styles.fieldset}
@@ -432,7 +465,7 @@ export function ItineraryForm({
             <li>Thời gian đi xe máy giữa các điểm</li>
             {each > 0 && (
               <li>
-                Trần chi {money.format(each)}đ mỗi người{multi ? ` cho cả ${v.days} ngày` : ''}
+                Trần chi {money.format(ceiling)}đ mỗi người{multi ? ` cho cả ${v.days} ngày` : ''}
               </li>
             )}
             {multi && v.mode === 'agent' && <li>Không lặp lại điểm đã đi ở các ngày trước</li>}

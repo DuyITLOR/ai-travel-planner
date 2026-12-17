@@ -15,6 +15,8 @@ export const TripMember = z
   .object({
     userId: z.string(),
     displayName: z.string(),
+    /** Ảnh đại diện trong bucket `avatars`, `null` khi chưa có. Có thể thiếu: api bản trước chưa gửi. */
+    avatarPath: z.string().nullable().optional(),
     capVnd: Vnd.nullable(),
     isOwner: z.boolean(),
     isMe: z.boolean(),

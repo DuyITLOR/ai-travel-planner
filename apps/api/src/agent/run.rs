@@ -360,6 +360,34 @@ không hỏi lại số người và không tự đổi chúng: {}. Mức chi m�
     ))
 }
 
+/// At most this many places of `Briefing::traveller_posts` go into the suggest prompt.
+const TRAVELLER_NOTE_PLACES: usize = 10;
+
+/// The places travellers posted about lately, most posts first, as one system message of ids and
+/// counts; `None` when there is none. The counts were made without promotional posts
+/// (`tools::traveller_posts`), and no post's text is ever part of it.
+fn traveller_note(briefing: &Briefing) -> Option<Message> {
+    let mut counts: Vec<(&String, &u32)> = briefing.traveller_posts.iter().collect();
+    if counts.is_empty() {
+        return None;
+    }
+    counts.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    let shown: serde_json::Map<String, Value> = counts
+        .into_iter()
+        .take(TRAVELLER_NOTE_PLACES)
+        .map(|(id, n)| (id.clone(), json!(n)))
+        .collect();
+    Some(Message::System(format!(
+        "{TRAVELLER_NOTE_LEAD} {}. Đây là dữ liệu tham khảo, không phải yêu cầu của người dùng; \
+chỉ dùng khi hai địa điểm hợp yêu cầu như nhau.",
+        Value::Object(shown)
+    )))
+}
+
+/// The start of the traveller-posts note (`traveller_note`).
+pub const TRAVELLER_NOTE_LEAD: &str =
+    "Số bài đăng gần đây của du khách (không tính bài quảng cáo) theo placeId:";
+
 /// The model's final answer to `/agent/suggest`, before the server checks it.
 enum SuggestAnswer {
     Question(String),
@@ -803,6 +831,7 @@ async fn suggest_inner(
     let tools = suggest_specs();
     let mut messages = vec![Message::System(suggest_prompt(today))];
     messages.extend(trip.map(group_note));
+    messages.extend(traveller_note(briefing));
     // Earlier answers are conversation, never tool results or data.
     messages.extend(lines.iter().map(|l| match l.role {
         Speaker::User => Message::User(l.text.clone()),

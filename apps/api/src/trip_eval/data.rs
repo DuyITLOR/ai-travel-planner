@@ -143,6 +143,13 @@ impl Dataset {
         place.has_hours() && !self.menu(&place.id).is_empty()
     }
 
+    /// One of the interest codes the places carry (`history`, `street_food`, ...).
+    pub fn is_interest_code(&self, code: &str) -> bool {
+        self.places
+            .iter()
+            .any(|p| p.interests.iter().any(|c| c == code))
+    }
+
     pub fn is_node(&self, id: &str) -> bool {
         self.nodes.contains_key(id)
     }

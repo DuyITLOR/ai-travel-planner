@@ -34,6 +34,10 @@ pub enum StoreError {
     InviteNotFound,
     InviteExpired,
     TripFull,
+    /// The user named by a removal or a handover is not a member (4.8, 4.9).
+    MemberNotFound,
+    /// The owner tried to leave their own trip (4.8).
+    OwnerCannotLeave,
     /// No database configured, or it cannot be reached.
     Unavailable,
     Internal(String),
@@ -63,6 +67,14 @@ pub trait TripStore: Send + Sync {
     fn new_invite(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, Trip>;
     /// 4.7
     fn join(&self, user: Uuid, token: String) -> StoreFuture<'_, Trip>;
+    /// 4.8: `target` is the caller, who leaves (`None`: they can no longer read the trip), or
+    /// another member, whom the owner removes (`Some` trip afterwards). Either way the
+    /// itineraries that member saved into the trip are deleted with them.
+    fn remove(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Option<Trip>>;
+    /// 4.9: owner only; `target` must be a member.
+    fn transfer(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Trip>;
+    /// 4.10: owner only; the trip's members, invite and itineraries go with it.
+    fn delete(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, ()>;
 }
 
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -101,6 +113,8 @@ struct Stored {
 struct Inner {
     /// Accounts with a `profiles` row, and their display names.
     accounts: HashMap<Uuid, String>,
+    /// `profiles.avatar_path` of the accounts that have a picture.
+    avatars: HashMap<Uuid, String>,
     trips: HashMap<Uuid, Stored>,
     seq: u64,
 }
@@ -131,8 +145,23 @@ impl InMemoryTripStore {
         self.lock().accounts.insert(user, display_name.to_string());
     }
 
-    /// Takes `user` out of `trip`, as deleting their `trip_members` row would. For tests: the
-    /// api has no endpoint for it yet.
+    /// Sets or clears an account's picture, as updating `profiles.avatar_path` would. Every
+    /// trip shows it at once, as the database's join does.
+    pub fn set_avatar(&self, user: Uuid, path: Option<&str>) {
+        let mut inner = self.lock();
+        match path {
+            Some(p) => inner.avatars.insert(user, p.to_string()),
+            None => inner.avatars.remove(&user),
+        };
+        for stored in inner.trips.values_mut() {
+            for m in stored.trip.members.iter_mut().filter(|m| m.user_id == user) {
+                m.avatar_path = path.map(str::to_string);
+            }
+        }
+    }
+
+    /// Takes `user` out of `trip`, as deleting their `trip_members` row would, with no checks.
+    /// For tests that need a former member without going through 4.8.
     pub fn remove_member(&self, trip: Uuid, user: Uuid) {
         if let Some(stored) = self.lock().trips.get_mut(&trip) {
             stored.trip.members.retain(|m| m.user_id != user);
@@ -186,6 +215,7 @@ impl TripStore for InMemoryTripStore {
                 members: vec![Member {
                     user_id: user,
                     display_name,
+                    avatar_path: inner.avatars.get(&user).cloned(),
                     cap_vnd: None,
                 }],
                 invite: None,
@@ -287,6 +317,7 @@ impl TripStore for InMemoryTripStore {
                 .get(&user)
                 .cloned()
                 .ok_or(StoreError::ProfileNotFound)?;
+            let avatar_path = inner.avatars.get(&user).cloned();
             let stored = inner
                 .trips
                 .values_mut()
@@ -302,10 +333,60 @@ impl TripStore for InMemoryTripStore {
                 stored.trip.members.push(Member {
                     user_id: user,
                     display_name,
+                    avatar_path,
                     cap_vnd: None,
                 });
             }
             Ok(self.visible(stored))
+        })
+    }
+
+    fn remove(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Option<Trip>> {
+        Box::pin(async move {
+            let mut inner = self.lock();
+            let stored = member_trip(&mut inner, user, trip)?;
+            let owner = stored.trip.owner_id;
+            if target == user {
+                if owner == user {
+                    return Err(StoreError::OwnerCannotLeave);
+                }
+                stored.trip.members.retain(|m| m.user_id != user);
+                return Ok(None);
+            }
+            if owner != user {
+                return Err(StoreError::NotOwner);
+            }
+            if !stored.trip.is_member(target) {
+                return Err(StoreError::MemberNotFound);
+            }
+            stored.trip.members.retain(|m| m.user_id != target);
+            Ok(Some(self.visible(stored)))
+        })
+    }
+
+    fn transfer(&self, user: Uuid, trip: Uuid, target: Uuid) -> StoreFuture<'_, Trip> {
+        Box::pin(async move {
+            let mut inner = self.lock();
+            let stored = member_trip(&mut inner, user, trip)?;
+            if stored.trip.owner_id != user {
+                return Err(StoreError::NotOwner);
+            }
+            if !stored.trip.is_member(target) {
+                return Err(StoreError::MemberNotFound);
+            }
+            stored.trip.owner_id = target;
+            Ok(self.visible(stored))
+        })
+    }
+
+    fn delete(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            let mut inner = self.lock();
+            if member_trip(&mut inner, user, trip)?.trip.owner_id != user {
+                return Err(StoreError::NotOwner);
+            }
+            inner.trips.remove(&trip);
+            Ok(())
         })
     }
 }

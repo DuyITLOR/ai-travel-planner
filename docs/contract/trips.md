@@ -21,8 +21,8 @@ Test: `apps/api/tests/trips_contract.rs` đọc bảng lỗi ở mục 2 của f
 - Body (`POST`, `PATCH`, `PUT`): `Content-Type: application/json` (không phân biệt hoa thường, được kèm
   tham số như `; charset=utf-8`), tối đa 16 KiB (16384 byte), là một object. `POST /trips/{tripId}/invite`
   không cần body.
-- Người gọi luôn là `sub` của token. `{userId}` trên đường dẫn chỉ dùng để nói cap của ai; nó không bao
-  giờ cho thêm quyền.
+- Người gọi luôn là `sub` của token. `{userId}` trên đường dẫn và `userId` trong body chỉ dùng để nói
+  cap của ai, ai bị mời ra hay ai nhận quyền; chúng không bao giờ cho thêm quyền.
 - Tiền là số nguyên VND từ 0 đến 2⁵³−1 (9007199254740991), tên trường kết thúc bằng `Vnd`.
 
 ## 2. Lỗi
@@ -36,13 +36,15 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `invalid-json`           | 400    | Malformed JSON           | body không phải JSON hợp lệ (kể cả body rỗng ở endpoint cần body)                                                            |                                                                                                |
 | `validation`             | 400    | Invalid request          | body sai luật của endpoint, hoặc `{tripId}`/`{userId}` không phải UUID dạng có gạch                                         | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
 | `unauthenticated`        | 401    | Authentication required  | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`                               |                                                                                                |
-| `not-trip-owner`         | 403    | Not the trip's owner     | người gọi là thành viên nhưng không phải người tạo trip, mà đổi tên/tổng ngân sách (4.4) hoặc tạo link mời mới (4.6)         |                                                                                                |
+| `not-trip-owner`         | 403    | Not the trip's owner     | người gọi là thành viên nhưng không phải người tạo trip, mà đổi tên/tổng ngân sách (4.4), tạo link mời mới (4.6), mời người khác ra (4.8), chuyển quyền (4.9) hoặc xoá trip (4.10) |                                                                                                |
 | `not-own-cap`            | 403    | Not your own cap         | người gọi là thành viên, nhưng `{userId}` không phải chính họ (4.5). Không ai đặt được cap thay người khác, kể cả người tạo  |                                                                                                |
 | `trip-not-found`         | 404    | Trip not found           | không có trip đó, **hoặc người gọi không phải thành viên** (cùng một câu trả lời, để người ngoài không biết trip có tồn tại)  |                                                                                                |
 | `profile-not-found`      | 404    | Profile not found        | tạo hoặc vào trip mà tài khoản chưa có dòng `profiles` (tạo lúc đăng ký), nên không có tên để hiện trong nhóm               |                                                                                                |
 | `invite-not-found`       | 404    | Invite not found         | `token` của 4.7 không khớp link mời đang dùng của trip nào (sai, hoặc đã bị thay bằng link mới ở 4.6)                        |                                                                                                |
+| `member-not-found`       | 404    | Member not found         | người tạo mời ra (4.8) hoặc chuyển quyền cho (4.9) một `userId` không phải thành viên của trip                              |                                                                                                |
 | `method-not-allowed`     | 405    | Method not allowed       | method không có trong bảng của mục 4. Kèm header `Allow`                                                                     |                                                                                                |
 | `trip-full`              | 409    | Trip is full             | vào trip đã có 8 thành viên                                                                                                  |                                                                                                |
+| `owner-cannot-leave`     | 409    | Owner cannot leave       | người tạo tự rời trip (4.8). Phải chuyển quyền (4.9) hoặc xoá trip (4.10) trước                                              |                                                                                                |
 | `invite-expired`         | 410    | Invite expired           | `token` đúng nhưng đã quá `expiresAt` (7 ngày sau khi tạo)                                                                   |                                                                                                |
 | `body-too-large`         | 413    | Request body too large   | body lớn hơn 16 KiB                                                                                                          |                                                                                                |
 | `unsupported-media-type` | 415    | Unsupported media type   | endpoint cần body mà `Content-Type` thiếu hoặc không phải `application/json`                                                  |                                                                                                |
@@ -62,6 +64,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     {
       "userId": "1b4e28ba-2fa1-4d3b-9a5e-0c8f7b6a5d4c",
       "displayName": "Linh",
+      "avatarPath": "1b4e28ba-2fa1-4d3b-9a5e-0c8f7b6a5d4c/7c9e6679-7425-40de-944b-e07fc1f90ae7.jpg",
       "capVnd": null,
       "isOwner": true,
       "isMe": true
@@ -69,6 +72,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
     {
       "userId": "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
       "displayName": "An",
+      "avatarPath": null,
       "capVnd": 800000,
       "isOwner": false,
       "isMe": false
@@ -82,16 +86,24 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | Trường                 | Luật                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `name`                 | 1–80 ký tự (đã bỏ khoảng trắng hai đầu), không có ký tự điều khiển (U+0000–U+001F, U+007F–U+009F)                         |
-| `ownerId`              | người tạo trip; luôn là một thành viên và không rời được trip                                                            |
+| `ownerId`              | người tạo trip, hoặc người được chuyển quyền (4.9); luôn là một thành viên và không rời được trip khi còn giữ quyền      |
 | `budgetVnd`            | tổng ngân sách của cả nhóm, chỉ người tạo đổi được                                                                        |
 | `lowestCapVnd`         | cap nhỏ nhất trong các thành viên, `null` khi chưa ai đặt cap. Là giới hạn mỗi người của validator (`over-budget`, `docs/contract/itineraries.md`) |
 | `members`              | 1–8 thành viên, theo thứ tự vào nhóm (người tạo đầu tiên)                                                                 |
 | `members[].displayName` | `display_name` trong `profiles`. Không bao giờ có email                                                                  |
+| `members[].avatarPath` | `avatar_path` trong `profiles`: đường dẫn ảnh đại diện trong bucket công khai `avatars` (`<userId>/<tên file>`), `null` khi chưa có ảnh. Web ghép thành URL công khai của Supabase Storage, như `author.avatarPath` của `docs/contract/posts.md` |
 | `members[].capVnd`     | cap của người đó, `null` = chưa đặt (chỉ bị giới hạn bởi `budgetVnd`). Mọi thành viên đều thấy cap của nhau                |
 | `members[].isMe`       | `true` đúng ở dòng của người gọi                                                                                          |
 | `invite`               | link mời đang dùng: `token` (43 ký tự base64url, ngẫu nhiên 32 byte) và `expiresAt` (7 ngày sau khi tạo). `null` khi link đã hết hạn. Mọi thành viên đều thấy, để ai cũng chia sẻ được. Web ghép thành `<origin>/trips/join/<token>`. Chỉ database sinh token và hạn: không ai, kể cả người tạo gọi thẳng Supabase, tự đặt được hai giá trị này |
 
-Thành viên: người tạo, và người đã vào bằng link mời (4.7). v1 chưa có rời nhóm hay mời bằng email.
+Thành viên: người tạo, và người đã vào bằng link mời (4.7). Một thành viên tự rời trip, người tạo mời một
+thành viên ra (4.8), chuyển quyền người tạo cho thành viên khác (4.9) hoặc xoá cả trip (4.10). Chưa có mời bằng
+email.
+
+**Ra khỏi trip là mất lịch đã lưu vào trip.** Rời trip hay bị mời ra (4.8) thì mọi lịch mà người đó đã lưu vào
+trip (`tripId` của `docs/contract/itineraries.md`) bị xoá hẳn, cùng các điểm dừng của chúng; lịch riêng của họ
+(không có `tripId`) không đổi. Xoá trip (4.10) xoá mọi lịch đã lưu vào trip, của mọi thành viên. Không khôi phục
+được. Người đã ra vẫn vào lại được bằng link mời còn hạn (4.7), như một thành viên mới, không có cap.
 
 **Thay đổi trip là thay đổi lịch.** Như `itineraries.md` mục 3.2 ("Thay đổi nhóm là thay đổi lịch"): một người
 vào nhóm, `budgetVnd` đổi hay một cap đổi thì mỗi lần đọc lịch của nhóm, bộ luật chạy lại với giá trị hiện tại;
@@ -103,11 +115,14 @@ lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false
 | ------------------------------------------ | ------------------------------------------ | ---------------------- |
 | `POST /trips`                              | tạo trip, người gọi là người tạo (4.1)     | `GET, HEAD, POST`      |
 | `GET /trips`                               | các trip của người gọi (4.2)               | `GET, HEAD, POST`      |
-| `GET /trips/{tripId}`                      | một trip (4.3)                             | `GET, HEAD, PATCH`     |
-| `PATCH /trips/{tripId}`                    | đổi tên, tổng ngân sách (4.4)              | `GET, HEAD, PATCH`     |
+| `GET /trips/{tripId}`                      | một trip (4.3)                             | `GET, HEAD, PATCH, DELETE` |
+| `PATCH /trips/{tripId}`                    | đổi tên, tổng ngân sách (4.4)              | `GET, HEAD, PATCH, DELETE` |
 | `PUT /trips/{tripId}/members/{userId}/cap` | đặt cap của chính mình (4.5)               | `PUT`                  |
 | `POST /trips/{tripId}/invite`              | link mời mới, link cũ hết dùng (4.6)       | `POST`                 |
 | `POST /trips/join`                         | vào trip bằng link mời (4.7)               | `POST`                 |
+| `DELETE /trips/{tripId}/members/{userId}`  | rời trip, hoặc mời một thành viên ra (4.8) | `DELETE`               |
+| `PUT /trips/{tripId}/owner`                | chuyển quyền người tạo (4.9)               | `PUT`                  |
+| `DELETE /trips/{tripId}`                   | xoá trip (4.10)                            | `GET, HEAD, PATCH, DELETE` |
 
 `HEAD` trả như `GET` nhưng không có body. Một lỗi của `HEAD` cũng không có body.
 
@@ -172,11 +187,47 @@ Thứ tự: 1. đăng nhập; 2. `Content-Type`; 3. kích thước; 4. JSON; 5. 
 
 Gửi lại sau khi đã vào trả `200` như bước 9, nên client thử lại được.
 
+### 4.8 `DELETE /trips/{tripId}/members/{userId}`
+
+`{userId}` là chính người gọi: **rời trip**. `{userId}` là người khác: **mời ra**, chỉ người tạo làm được.
+Không có body (nếu có thì bị bỏ qua).
+
+Thứ tự: 1. đăng nhập; 2. `{tripId}` và `{userId}` → `400 validation` (`pointer` `""`); 3. thành viên →
+`404 trip-not-found`; rồi
+
+- `{userId}` là người gọi: 4. người gọi là người tạo → `409 owner-cannot-leave`. `204`, không có body:
+  người gọi không còn đọc được trip.
+- `{userId}` là người khác: 4. người gọi là người tạo → `403 not-trip-owner`; 5. `{userId}` là thành viên →
+  `404 member-not-found`. `200`: Trip sau khi người đó ra.
+
+Lịch người ra đã lưu vào trip bị xoá trong cùng một transaction (mục 3, "Ra khỏi trip là mất lịch đã lưu vào
+trip"). Gửi lại sau khi đã ra: rời trip trả `404 trip-not-found` (bước 3), mời ra trả `404 member-not-found`
+(bước 5); không có gì đổi thêm.
+
+### 4.9 `PUT /trips/{tripId}/owner`
+
+| Trường   | Luật                            | `pointer` khi sai |
+| -------- | ------------------------------- | ----------------- |
+| `userId` | chuỗi, UUID 36 ký tự có gạch    | `/userId`         |
+
+Thứ tự: 1. đăng nhập; 2. `{tripId}`; 3. `Content-Type`; 4. kích thước; 5. JSON; 6. các trường;
+7. thành viên → `404 trip-not-found`; 8. người tạo → `403 not-trip-owner`; 9. `userId` là thành viên →
+`404 member-not-found`. `200`: Trip với `ownerId` là `userId`. Người tạo cũ vẫn là thành viên, giữ cap của
+mình, và từ giờ rời trip được (4.8). Link mời không đổi. `userId` là chính người gọi: `200`, không đổi gì.
+
+### 4.10 `DELETE /trips/{tripId}`
+
+Thứ tự: 1. đăng nhập; 2. `{tripId}`; 3. thành viên → `404 trip-not-found`; 4. người tạo →
+`403 not-trip-owner`. Body (nếu có) bị bỏ qua. `204`, không có body. Trip, các thành viên, link mời và mọi
+lịch đã lưu vào trip bị xoá (mục 3). Gửi lại trả `404 trip-not-found`.
+
 ## 5. Thay đổi
 
-Bản sau có thể **thêm** trường vào Trip, thêm endpoint (rời nhóm, xoá thành viên) hay `type` lỗi. Client
+Bản sau có thể **thêm** trường vào Trip, thêm endpoint hay `type` lỗi. Client
 bỏ qua trường lạ và xử lý `type` lạ theo `status`.
 
 | Ngày       | Thay đổi                                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------------------------- |
 | 2026-12-11 | `name` không nhận ký tự điều khiển và `token` chỉ nhận chữ base64url (trước đây trả `500`, giờ `400 validation`). Token và hạn link chỉ do database sinh |
+| 2026-12-16 | Thêm `members[].avatarPath` để thành viên thấy ảnh đại diện của nhau. Không breaking: trường mới |
+| 2026-12-16 | Rời trip và mời ra (4.8), chuyển quyền (4.9), xoá trip (4.10); lỗi `member-not-found`, `owner-cannot-leave`. Ra khỏi trip xoá lịch người đó đã lưu vào trip; xoá trip xoá mọi lịch của trip (trước đây lịch chỉ rời nhóm) |

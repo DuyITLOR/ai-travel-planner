@@ -4,7 +4,7 @@
 //! turn began; `compute_cost` and `validate_plan` are pure code over `agent::validator`. A bad
 //! argument is answered with `{"error": ...}` for the model to read, never with an api error.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -18,7 +18,11 @@ use super::{
         Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, Rain, check_with, merge_items, stop_cost,
     },
 };
-use crate::{plans::validator::clamp, weather::DayOutlook};
+use crate::{
+    plans::validator::clamp,
+    posts::model::{Kind, Post},
+    weather::DayOutlook,
+};
 
 /// `rain-outdoor` looks at this many days from today (section 4.5).
 pub const RAIN_RULE_DAYS: usize = 7;
@@ -466,6 +470,26 @@ pub struct Briefing {
     pub interests: Option<Vec<String>>,
     /// The forecast days; empty when there is none to serve.
     pub weather: Vec<DayOutlook>,
+    /// How many recent traveller posts name each place (`traveller_posts`); empty when the feed
+    /// could not be read. Only place ids and counts, never a post's text or author.
+    pub traveller_posts: BTreeMap<String, u32>,
+}
+
+/// At most this many of the newest posts are counted for the agent.
+pub const TRAVELLER_POSTS_READ: u32 = 100;
+
+/// Place id → how many of `posts` name it, for the agent's context. Promotional posts are
+/// dropped here, before anything is counted: a business cannot make its own place look popular
+/// to the agent (PA#4, session 6 slide 24). Only ids and counts leave this function; the text of
+/// a post, written by a stranger, never reaches the model.
+pub fn traveller_posts(posts: &[Post]) -> BTreeMap<String, u32> {
+    let mut counts = BTreeMap::new();
+    for post in posts.iter().filter(|p| p.kind != Kind::Promo) {
+        if let Some(place) = post.place.as_ref().filter(|pl| is_place_id(&pl.id)) {
+            *counts.entry(place.id.clone()).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 fn hour_label(hour: usize) -> String {
@@ -1136,6 +1160,7 @@ mod tests {
                 outlook("2026-12-16", 6, &[]),
                 outlook("2026-12-17", 7, &[9]),
             ],
+            ..Briefing::default()
         }
     }
 
@@ -1501,6 +1526,39 @@ mod tests {
             json!({ "stops": [{ "placeId": "p001", "start": "09:00", "end": "10:00", "items": [1] }] }),
         ] {
             assert_error(&scheduled("validate_plan", &args), &args);
+        }
+    }
+
+    /// PA#4 (human gate): the agent has no tool that writes, shares or pays. Every tool it is
+    /// offered reads the data or works out a figure, and any other name is an error in both turns.
+    #[tokio::test]
+    async fn no_tool_writes_shares_or_pays_and_any_other_name_is_an_error() {
+        const READ_OR_COMPUTE: [&str; 7] = [
+            "get_profile",
+            "search_places",
+            "get_menu",
+            "get_travel_time",
+            "get_weather",
+            "compute_cost",
+            "validate_plan",
+        ];
+        for spec in suggest_specs().iter().chain(schedule_specs().iter()) {
+            let name = spec["function"]["name"].as_str().unwrap();
+            assert!(READ_OR_COMPUTE.contains(&name), "{name} is offered");
+        }
+        for name in [
+            "save_itinerary",
+            "share_plan",
+            "pay",
+            "book_table",
+            "send_email",
+            "delete_itinerary",
+            "update_trip",
+            "set_cap",
+        ] {
+            let args = json!({ "tripId": "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22" });
+            assert_error(&suggested(name, &args).await, &json!(name));
+            assert_error(&scheduled(name, &args), &json!(name));
         }
     }
 }

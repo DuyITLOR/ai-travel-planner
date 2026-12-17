@@ -13,10 +13,15 @@ import {
 } from '@atp/shared';
 import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ClockIcon } from '@/components/icons/ClockIcon';
+import { PinIcon } from '@/components/icons/PinIcon';
+import { PlusIcon } from '@/components/icons/PlusIcon';
+import { RouteIcon } from '@/components/icons/RouteIcon';
 import { ApiProblem } from '@/lib/api';
-import { SIGN_IN_PATH } from '@/lib/auth/routes';
+import { SIGN_IN_PATH, tripPath } from '@/lib/auth/routes';
 import { checkItinerary, createItinerary, replaceItinerary } from '@/lib/itinerary/api';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
+import type { ManualDraft } from '@/lib/itinerary/manualDraft';
 import { SaveKeys } from '@/lib/itinerary/saveKey';
 import {
   type DraftStop,
@@ -26,6 +31,7 @@ import {
   findPlaces,
   itemError,
   quantityOf,
+  openingLine,
   requestErrors,
   setQuantity,
   sortStops,
@@ -33,10 +39,12 @@ import {
   stopsWithoutItem,
   toDayInputs,
 } from '@/lib/itinerary/manual';
-import { PEOPLE_MAX, addDays, parseVnd, weekdayName } from '@/lib/itinerary/request';
+import { PEOPLE_MAX, addDays, groupRequest, parseVnd, weekdayName } from '@/lib/itinerary/request';
 import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import { CATEGORY_LABEL, type Category } from '@/lib/places/types';
 import type { GroupOption } from '@/lib/trips/groups';
+import { GroupChoice } from './GroupChoice';
+import { GroupSummary } from './GroupSummary';
 import styles from './itinerary.module.css';
 import { RuleWarnings } from './RuleWarnings';
 import { SaveTarget } from './SaveTarget';
@@ -47,6 +55,9 @@ const money = new Intl.NumberFormat('vi-VN');
 const PAGE = 8;
 /** Chờ người dùng ngừng sửa chừng này rồi mới hỏi api kiểm tra. */
 const CHECK_DELAY_MS = 400;
+
+/** Luật về tiền (docs/contract/itineraries.md 3.2): sửa bằng mức tiền ở bước trước. */
+const MONEY_RULES = new Set(['over-budget', 'over-group-budget']);
 
 export type BuilderInitial = {
   title: string;
@@ -79,6 +90,8 @@ export function ManualBuilder({
   backLabel,
   onBack,
   onSaved,
+  onDraftChange,
+  backHint,
 }: {
   places: PlannerPlace[];
   initial: BuilderInitial;
@@ -86,13 +99,17 @@ export function ManualBuilder({
   itineraryId?: string;
   source: ItinerarySource;
   conversationId: string | null;
-  /** Các nhóm của người dùng, cho ô "Lưu vào". */
+  /** Các nhóm của người dùng, cho ô "Lập cho". */
   groups: GroupOption[];
   /** Nhóm chọn sẵn: nhóm của lịch đang sửa, hay nhóm đã chọn ở bước trước. */
   tripId: string | null;
   backLabel: string;
   onBack: () => void;
   onSaved: (itinerary: Itinerary) => void;
+  /** Gọi sau mỗi lần sửa, để wizard giữ lịch đang xếp khi quay lại bước trước. */
+  onDraftChange?: (draft: ManualDraft) => void;
+  /** Có thì nhắc dưới lỗi tiền: bấm nút lùi để đổi mức tiền, lịch đang xếp được giữ. */
+  backHint?: string;
 }) {
   const ids = useId();
   const f = (name: string) => `${ids}-${name}`;
@@ -113,6 +130,7 @@ export function ManualBuilder({
   const activeDate = dates[active] ?? request.day;
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | ''>('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const [shown, setShown] = useState(PAGE);
   const [checked, setChecked] = useState<ItineraryCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -124,14 +142,24 @@ export function ManualBuilder({
   const [failure, setFailure] = useState<Failure | null>(null);
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
   const [recheck, setRecheck] = useState(0);
-  const nextKey = useRef(0);
+  // Báo bản nháp cho wizard sau mỗi lần sửa; ref để effect không chạy lại khi hàm đổi.
+  const draftChanged = useRef(onDraftChange);
+  draftChanged.current = onDraftChange;
+  useEffect(() => {
+    draftChanged.current?.({ title, origin: initial.origin, request, days, activeDay: active });
+  }, [title, initial.origin, request, days, active]);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
-  const reqErrors = requestErrors(request);
+  const group = groups.find((g) => g.id === target) ?? null;
+  // Lập cho một nhóm: số người và tiền là của nhóm, như server sẽ dùng lúc lưu. Ô nhập vẫn giữ
+  // giá trị tự nhập, để bỏ chọn nhóm thì quay lại đúng như cũ.
+  const effective = group ? groupRequest(request, group) : request;
+  const reqErrors = requestErrors(effective);
   const requestValid = Object.keys(reqErrors).length === 0;
   const inputs = useMemo(() => toDayInputs(days), [days]);
   /** Bản nháp gửi được, dạng chuỗi: effect chỉ chạy lại khi nội dung thật sự đổi. */
-  const draftKey = requestValid && inputs ? JSON.stringify({ request, days: inputs }) : null;
+  const draftKey =
+    requestValid && inputs ? JSON.stringify({ request: effective, days: inputs }) : null;
 
   useEffect(() => {
     if (draftKey === null) {
@@ -169,8 +197,9 @@ export function ManualBuilder({
     setStops((list) => list.map((s) => (s.key === key ? change(s) : s)));
 
   function add(place: PlannerPlace) {
-    nextKey.current += 1;
-    setStops((list) => addStop(list, place, request.start, `new-${nextKey.current}`));
+    // Khoá ngẫu nhiên: bản nháp khôi phục từ sessionStorage đã có các khoá cũ, bộ đếm sẽ trùng.
+    const key = `new-${crypto.randomUUID()}`;
+    setStops((list) => addStop(list, place, request.start, key, activeDate));
   }
 
   async function save() {
@@ -183,7 +212,7 @@ export function ManualBuilder({
       conversationId,
       tripId: target,
       origin: initial.origin,
-      request,
+      request: effective,
       days: inputs.map((dayStops) => ({ stops: dayStops })),
     };
     try {
@@ -234,6 +263,12 @@ export function ManualBuilder({
   /** Dòng của api cho một điểm dừng: cùng địa điểm, cùng giờ. */
   const viewOf = (s: DraftStop) =>
     dayCheck?.stops.find((v) => v.placeId === s.placeId && v.start === s.start && v.end === s.end);
+
+  /** Từ ô "ngày trống": cuộn tới ô tìm địa điểm và đặt con trỏ vào đó. */
+  function findPlace() {
+    searchRef.current?.focus({ preventScroll: true });
+    searchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 
   function addDay() {
     if (days.length >= ITINERARY_DAYS_MAX) return;
@@ -312,6 +347,19 @@ export function ManualBuilder({
         ) : (
           <span>Xem dòng đỏ dưới từng điểm{multi ? ' của từng ngày' : ''}.</span>
         )}
+        {backHint && violations.some((v) => MONEY_RULES.has(v.rule)) && (
+          <span className={styles.alertHint}>
+            {group
+              ? 'Muốn tăng ngân sách: đổi ở trang nhóm, rồi quay lại đây; lịch đang xếp vẫn còn.'
+              : `Muốn tăng ngân sách hay đổi giờ: bấm "${backHint}", lịch đang xếp được giữ nguyên.`}
+            {group && (
+              <>
+                {' '}
+                <Link href={tripPath(group.id)}>Mở trang nhóm</Link>
+              </>
+            )}
+          </span>
+        )}
       </div>
     );
   } else {
@@ -350,6 +398,7 @@ export function ManualBuilder({
               </span>
             )}
           </div>
+          <GroupChoice groups={groups} value={target} onChange={setTarget} name={f('for')} />
           <div className={styles.row3}>
             <div className={styles.field}>
               <label htmlFor={f('day')} className={styles.label}>
@@ -402,96 +451,129 @@ export function ManualBuilder({
               {reqError('end')}
             </div>
           </div>
-          <div className={styles.row2}>
+          {group ? (
             <div className={styles.field}>
-              <label htmlFor={f('people')} className={styles.label}>
-                Số người
-              </label>
-              <input
-                id={f('people')}
-                type="number"
-                inputMode="numeric"
-                className={styles.input}
-                min={1}
-                max={PEOPLE_MAX}
-                step={1}
-                value={Number.isFinite(request.people) ? request.people : ''}
-                onChange={(e) => patchRequest({ people: e.target.valueAsNumber })}
-                {...reqInvalid('people')}
-              />
-              {reqError('people')}
+              <GroupSummary group={group} multi={multi} />
+              {reqError('budget') ?? reqError('people') ?? (
+                <span className={styles.help}>
+                  Lấy từ nhóm. Đổi tổng ngân sách hay mức chi ở trang nhóm.
+                </span>
+              )}
             </div>
-            <div className={styles.field}>
-              <label htmlFor={f('budget')} className={styles.label}>
-                Trần chi mỗi người{multi ? ' (cả chuyến)' : ''}
-              </label>
-              <div className={styles.inputSuffix}>
+          ) : (
+            <div className={styles.row2}>
+              <div className={styles.field}>
+                <label htmlFor={f('people')} className={styles.label}>
+                  Số người
+                </label>
                 <input
-                  id={f('budget')}
-                  type="text"
+                  id={f('people')}
+                  type="number"
                   inputMode="numeric"
                   className={styles.input}
-                  placeholder="500.000"
-                  value={
-                    request.budgetPerPersonVnd > 0 ? money.format(request.budgetPerPersonVnd) : ''
-                  }
-                  onChange={(e) => patchRequest({ budgetPerPersonVnd: parseVnd(e.target.value) })}
-                  {...reqInvalid('budget')}
+                  min={1}
+                  max={PEOPLE_MAX}
+                  step={1}
+                  value={Number.isFinite(request.people) ? request.people : ''}
+                  onChange={(e) => patchRequest({ people: e.target.valueAsNumber })}
+                  {...reqInvalid('people')}
                 />
-                <span aria-hidden="true">đ</span>
+                {reqError('people')}
               </div>
-              {reqError('budget')}
+              <div className={styles.field}>
+                <label htmlFor={f('budget')} className={styles.label}>
+                  Trần chi mỗi người{multi ? ' (cả chuyến)' : ''}
+                </label>
+                <div className={styles.inputSuffix}>
+                  <input
+                    id={f('budget')}
+                    type="text"
+                    inputMode="numeric"
+                    className={styles.input}
+                    placeholder="500.000"
+                    value={
+                      request.budgetPerPersonVnd > 0 ? money.format(request.budgetPerPersonVnd) : ''
+                    }
+                    onChange={(e) => patchRequest({ budgetPerPersonVnd: parseVnd(e.target.value) })}
+                    {...reqInvalid('budget')}
+                  />
+                  <span aria-hidden="true">đ</span>
+                </div>
+                {reqError('budget')}
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         <section className={styles.card} aria-labelledby={f('stops')}>
           <h2 id={f('stops')} className={styles.sectionTitle}>
-            {multi ? `Các điểm ngày ${active + 1}` : 'Các điểm trong ngày'}{' '}
-            <span className={styles.count}>
-              {stops.length}/{ITINERARY_STOPS_MAX}
-            </span>
+            {multi ? 'Lịch từng ngày' : 'Lịch trong ngày'}
           </h2>
-          <div className={styles.dayTabs} role="group" aria-label="Các ngày của chuyến">
+          <div className={styles.dayStrip} role="group" aria-label="Các ngày của chuyến">
             {dates.map((day, i) => {
               const broken = checked?.days[i]?.violations.length ?? 0;
+              const count = days[i]?.length ?? 0;
               return (
                 <button
                   key={day}
                   type="button"
-                  className={styles.chip}
+                  className={styles.dayCard}
                   aria-pressed={i === active}
                   onClick={() => setActive(i)}
                 >
-                  Ngày {i + 1} · {weekdayName(day) ?? ''} {shortDate(day)}
-                  {broken > 0 && <span className={styles.dayBroken}> · {broken} lỗi</span>}
+                  <span className={styles.dayNo}>Ngày {i + 1}</span>
+                  <strong>{shortDate(day)}</strong>
+                  <span>{weekdayName(day) ?? ''}</span>
+                  <span className={`${styles.dayState} ${broken > 0 ? styles.dayStateBad : ''}`}>
+                    {broken > 0 ? `${broken} lỗi` : count > 0 ? `${count} điểm` : 'Trống'}
+                  </span>
                 </button>
               );
             })}
             {days.length < ITINERARY_DAYS_MAX && (
-              <button type="button" className={styles.textButton} onClick={addDay}>
-                + Thêm ngày
+              <button type="button" className={styles.dayAdd} onClick={addDay}>
+                <PlusIcon size={18} />
+                Thêm ngày
               </button>
             )}
+          </div>
+
+          <div className={styles.dayBar}>
+            <div className={styles.dayBarText}>
+              <h3>
+                {weekdayName(activeDate)}, {shortDate(activeDate)}
+              </h3>
+              <p>
+                {stops.length}/{ITINERARY_STOPS_MAX} điểm
+                {stops[0] && stops[stops.length - 1]
+                  ? ` · ${stops[0].start}–${stops[stops.length - 1]?.end ?? ''}`
+                  : ''}
+                {dayCheck ? ` · ${vnd(dayCheck.cost.perPersonVnd)} mỗi người` : ''}
+              </p>
+            </div>
             {multi && (
-              <button type="button" className={styles.textButton} onClick={() => removeDay(active)}>
+              <button type="button" className={styles.removeDay} onClick={() => removeDay(active)}>
                 Bỏ ngày {active + 1}
               </button>
             )}
           </div>
-          {multi && dayCheck && (
-            <p className={styles.help}>
-              {weekdayName(activeDate)} {activeDate} · ngày này mỗi người{' '}
-              {vnd(dayCheck.cost.perPersonVnd)}
-            </p>
-          )}
+
           {stops.length === 0 ? (
-            <p className={styles.help}>
-              Lịch đang trống. Chọn địa điểm ở phần &quot;Thêm địa điểm&quot; bên dưới; giờ đến và
-              giờ đi được điền sẵn, bạn sửa lại cho vừa ý.
-            </p>
+            <div className={styles.emptyDay}>
+              <span className={styles.emptyDayIcon}>
+                <PinIcon size={22} />
+              </span>
+              <strong>Ngày này chưa có điểm nào</strong>
+              <span>
+                Tìm địa điểm ở phần bên dưới rồi bấm dấu cộng. Giờ đến được đặt sẵn vào lúc nơi đó
+                mở cửa, bạn sửa lại cho vừa ý.
+              </span>
+              <button type="button" className={styles.secondary} onClick={findPlace}>
+                Tìm địa điểm
+              </button>
+            </div>
           ) : (
-            <ol className={styles.mStops}>
+            <ol className={styles.timeline}>
               {stops.map((s, i) => {
                 const place = byId.get(s.placeId);
                 const view = viewOf(s);
@@ -501,163 +583,177 @@ export function ManualBuilder({
                 const own = dayViolations.filter((v) => v.placeId === s.placeId);
                 const menu = place?.menu_items ?? [];
                 const chosen = s.items.reduce((n, it) => n + it.quantity, 0);
+                const bad = own.length > 0 || error !== null;
                 return (
-                  <li key={s.key} className={styles.mStop}>
+                  <li key={s.key} className={styles.tStop}>
                     {view && view.travelMinutesFromPrevious !== null && (
-                      <p className={styles.travel}>{view.travelMinutesFromPrevious} phút xe máy</p>
+                      <>
+                        <span className={styles.tRail} aria-hidden="true" />
+                        <p className={styles.tLeg}>
+                          <RouteIcon size={16} />
+                          {view.travelMinutesFromPrevious} phút xe máy
+                        </p>
+                      </>
                     )}
-                    <div className={styles.mHead}>
-                      <span className={styles.stopNum} aria-hidden="true">
-                        {i + 1}
-                      </span>
-                      <div className={styles.stopMain}>
-                        <Link
-                          href={`/places/${s.placeId}`}
-                          target="_blank"
-                          className={styles.candName}
-                        >
-                          {name}
-                        </Link>
-                        {place && (
-                          <span className={styles.candMeta}>
-                            {CATEGORY_LABEL[place.category] ?? place.category} · {place.district}
+                    <span className={styles.tTime} aria-hidden="true">
+                      <strong>{s.start}</strong>
+                      {s.end}
+                    </span>
+                    <span className={`${styles.tRail} ${styles.tDotRail}`} aria-hidden="true">
+                      <span className={styles.tDot}>{i + 1}</span>
+                    </span>
+                    <div className={`${styles.tCard} ${bad ? styles.tCardBad : ''}`}>
+                      <div className={styles.mHead}>
+                        <div className={styles.stopMain}>
+                          <Link
+                            href={`/places/${s.placeId}`}
+                            target="_blank"
+                            className={styles.candName}
+                          >
+                            {name}
+                          </Link>
+                          {place && (
+                            <span className={styles.candMeta}>
+                              {CATEGORY_LABEL[place.category] ?? place.category} · {place.district}
+                            </span>
+                          )}
+                        </div>
+                        {view && (
+                          <span className={styles.stopCost}>
+                            <strong>{vnd(view.costPerPersonVnd)}</strong>
+                            mỗi người
                           </span>
                         )}
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={`Bỏ ${name} khỏi lịch`}
+                          onClick={() => setStops((list) => list.filter((x) => x.key !== s.key))}
+                        >
+                          <svg
+                            aria-hidden="true"
+                            width="18"
+                            height="18"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          >
+                            <path d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
                       </div>
-                      {view && (
-                        <span className={styles.stopCost}>
-                          <strong>{vnd(view.costPerPersonVnd)}</strong>
-                          mỗi người
+                      <div className={styles.mTimes}>
+                        <div className={styles.field}>
+                          <label htmlFor={f(`${s.key}-start`)} className={styles.help}>
+                            Đến lúc
+                          </label>
+                          <input
+                            id={f(`${s.key}-start`)}
+                            type="time"
+                            className={styles.input}
+                            value={s.start}
+                            aria-invalid={error ? true : undefined}
+                            aria-describedby={error ? f(`${s.key}-error`) : undefined}
+                            onChange={(e) =>
+                              patchStop(s.key, (x) => ({ ...x, start: e.target.value }))
+                            }
+                            // Xếp lại khi rời ô, không phải lúc đang gõ, để dòng không nhảy.
+                            onBlur={() => setStops(sortStops)}
+                          />
+                        </div>
+                        <div className={styles.field}>
+                          <label htmlFor={f(`${s.key}-end`)} className={styles.help}>
+                            Đi lúc
+                          </label>
+                          <input
+                            id={f(`${s.key}-end`)}
+                            type="time"
+                            className={styles.input}
+                            value={s.end}
+                            aria-invalid={error ? true : undefined}
+                            aria-describedby={error ? f(`${s.key}-error`) : undefined}
+                            onChange={(e) =>
+                              patchStop(s.key, (x) => ({ ...x, end: e.target.value }))
+                            }
+                            onBlur={() => setStops(sortStops)}
+                          />
+                        </div>
+                        <div className={`${styles.field} ${styles.mNote}`}>
+                          <label htmlFor={f(`${s.key}-note`)} className={styles.help}>
+                            Ghi chú
+                          </label>
+                          <input
+                            id={f(`${s.key}-note`)}
+                            type="text"
+                            className={styles.input}
+                            placeholder="Không bắt buộc"
+                            value={s.note}
+                            maxLength={ITINERARY_NOTE_MAX}
+                            onChange={(e) =>
+                              patchStop(s.key, (x) => ({ ...x, note: e.target.value }))
+                            }
+                          />
+                        </div>
+                      </div>
+                      {error && (
+                        <span id={f(`${s.key}-error`)} className={styles.error}>
+                          {error}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        className={styles.iconButton}
-                        aria-label={`Bỏ ${name} khỏi lịch`}
-                        onClick={() => setStops((list) => list.filter((x) => x.key !== s.key))}
-                      >
-                        <svg
-                          aria-hidden="true"
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                        >
-                          <path d="M6 6l12 12M18 6L6 18" />
-                        </svg>
-                      </button>
-                    </div>
-
-                    <div className={styles.mTimes}>
-                      <div className={styles.field}>
-                        <label htmlFor={f(`${s.key}-start`)} className={styles.help}>
-                          Đến lúc
-                        </label>
-                        <input
-                          id={f(`${s.key}-start`)}
-                          type="time"
-                          className={styles.input}
-                          value={s.start}
-                          aria-invalid={error ? true : undefined}
-                          aria-describedby={error ? f(`${s.key}-error`) : undefined}
-                          onChange={(e) =>
-                            patchStop(s.key, (x) => ({ ...x, start: e.target.value }))
-                          }
-                          // Xếp lại khi rời ô, không phải lúc đang gõ, để dòng không nhảy.
-                          onBlur={() => setStops(sortStops)}
-                        />
-                      </div>
-                      <div className={styles.field}>
-                        <label htmlFor={f(`${s.key}-end`)} className={styles.help}>
-                          Đi lúc
-                        </label>
-                        <input
-                          id={f(`${s.key}-end`)}
-                          type="time"
-                          className={styles.input}
-                          value={s.end}
-                          aria-invalid={error ? true : undefined}
-                          aria-describedby={error ? f(`${s.key}-error`) : undefined}
-                          onChange={(e) => patchStop(s.key, (x) => ({ ...x, end: e.target.value }))}
-                          onBlur={() => setStops(sortStops)}
-                        />
-                      </div>
-                      <div className={`${styles.field} ${styles.mNote}`}>
-                        <label htmlFor={f(`${s.key}-note`)} className={styles.help}>
-                          Ghi chú
-                        </label>
-                        <input
-                          id={f(`${s.key}-note`)}
-                          type="text"
-                          className={styles.input}
-                          placeholder="Không bắt buộc"
-                          value={s.note}
-                          maxLength={ITINERARY_NOTE_MAX}
-                          onChange={(e) =>
-                            patchStop(s.key, (x) => ({ ...x, note: e.target.value }))
-                          }
-                        />
-                      </div>
-                    </div>
-                    {error && (
-                      <span id={f(`${s.key}-error`)} className={styles.error}>
-                        {error}
-                      </span>
-                    )}
-                    {noItem && <span className={styles.error}>{noItem}</span>}
-                    {own.length > 0 && (
-                      <ul className={styles.mViolations}>
-                        {own.map((v, j) => (
-                          <li key={`${v.rule}-${j}`}>{v.message}</li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {menu.length > 0 && (
-                      <details className={styles.menu}>
-                        <summary>
-                          Vé và món{chosen > 0 ? ` · đã chọn ${chosen}` : ' · chưa chọn'}
-                        </summary>
-                        <ul>
-                          {menu.map((m) => {
-                            const q = quantityOf(s, m.item_id);
-                            const change = (next: number) =>
-                              patchStop(s.key, (x) => setQuantity(x, m.item_id, next));
-                            return (
-                              <li key={m.item_id}>
-                                <span>
-                                  {m.name}
-                                  <small>{vnd(m.price_vnd)}</small>
-                                </span>
-                                <span className={styles.qty}>
-                                  <button
-                                    type="button"
-                                    aria-label={`Bớt một ${m.name}`}
-                                    disabled={q === 0}
-                                    onClick={() => change(q - 1)}
-                                  >
-                                    −
-                                  </button>
-                                  <output aria-label={`Số lượng ${m.name}`}>{q}</output>
-                                  <button
-                                    type="button"
-                                    aria-label={`Thêm một ${m.name}`}
-                                    disabled={q >= ITINERARY_QUANTITY_MAX}
-                                    onClick={() => change(q + 1)}
-                                  >
-                                    +
-                                  </button>
-                                </span>
-                              </li>
-                            );
-                          })}
+                      {noItem && <span className={styles.error}>{noItem}</span>}
+                      {own.length > 0 && (
+                        <ul className={styles.mViolations}>
+                          {own.map((v, j) => (
+                            <li key={`${v.rule}-${j}`}>{v.message}</li>
+                          ))}
                         </ul>
-                        <p className={styles.help}>Số lượng tính cho một người.</p>
-                      </details>
-                    )}
+                      )}
+
+                      {menu.length > 0 && (
+                        <details className={styles.menu}>
+                          <summary>
+                            Vé và món{chosen > 0 ? ` · đã chọn ${chosen}` : ' · chưa chọn'}
+                          </summary>
+                          <ul>
+                            {menu.map((m) => {
+                              const q = quantityOf(s, m.item_id);
+                              const change = (next: number) =>
+                                patchStop(s.key, (x) => setQuantity(x, m.item_id, next));
+                              return (
+                                <li key={m.item_id}>
+                                  <span>
+                                    {m.name}
+                                    <small>{vnd(m.price_vnd)}</small>
+                                  </span>
+                                  <span className={styles.qty}>
+                                    <button
+                                      type="button"
+                                      aria-label={`Bớt một ${m.name}`}
+                                      disabled={q === 0}
+                                      onClick={() => change(q - 1)}
+                                    >
+                                      −
+                                    </button>
+                                    <output aria-label={`Số lượng ${m.name}`}>{q}</output>
+                                    <button
+                                      type="button"
+                                      aria-label={`Thêm một ${m.name}`}
+                                      disabled={q >= ITINERARY_QUANTITY_MAX}
+                                      onClick={() => change(q + 1)}
+                                    >
+                                      +
+                                    </button>
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <p className={styles.help}>Số lượng tính cho một người.</p>
+                        </details>
+                      )}
+                    </div>
                   </li>
                 );
               })}
@@ -666,62 +762,64 @@ export function ManualBuilder({
         </section>
 
         <section className={styles.card} aria-labelledby={f('add')}>
-          <h2 id={f('add')} className={styles.sectionTitle}>
-            Thêm địa điểm
-          </h2>
-          <div className={styles.mSearch}>
-            <div className={styles.field}>
-              <label htmlFor={f('q')} className={styles.label}>
-                Tìm theo tên hoặc quận
-              </label>
-              <input
-                id={f('q')}
-                type="search"
-                className={styles.input}
-                placeholder="Ví dụ: bến thành, quận 3"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setShown(PAGE);
-                }}
-              />
-            </div>
-            <div className={styles.field}>
-              <label htmlFor={f('category')} className={styles.label}>
-                Loại
-              </label>
-              <select
-                id={f('category')}
-                className={styles.input}
-                value={category}
-                onChange={(e) => {
-                  setCategory(categories.find((c) => c === e.target.value) ?? '');
+          <div className={styles.pickHead}>
+            <h2 id={f('add')} className={styles.sectionTitle}>
+              Thêm địa điểm
+            </h2>
+            <span className={styles.help}>
+              vào {multi ? `ngày ${active + 1}, ` : ''}
+              {weekdayName(activeDate)} {shortDate(activeDate)}
+            </span>
+          </div>
+          <label htmlFor={f('q')} className={styles.sr}>
+            Tìm theo tên hoặc quận
+          </label>
+          <div className={styles.pickSearch}>
+            <PinIcon size={18} />
+            <input
+              ref={searchRef}
+              id={f('q')}
+              type="search"
+              className={styles.input}
+              placeholder="Tìm theo tên hoặc quận, ví dụ: bến thành, quận 3"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setShown(PAGE);
+              }}
+            />
+          </div>
+          <div className={styles.catChips} role="group" aria-label="Lọc theo loại">
+            {[null, ...categories].map((c) => (
+              <button
+                key={c ?? 'all'}
+                type="button"
+                className={styles.chip}
+                aria-pressed={category === (c ?? '')}
+                onClick={() => {
+                  setCategory(c ?? '');
                   setShown(PAGE);
                 }}
               >
-                <option value="">Tất cả</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {CATEGORY_LABEL[c] ?? c}
-                  </option>
-                ))}
-              </select>
-            </div>
+                {c === null ? 'Tất cả' : (CATEGORY_LABEL[c] ?? c)}
+              </button>
+            ))}
           </div>
           {!canAddStop(stops) && (
-            <p className={styles.help}>Lịch đã đủ {ITINERARY_STOPS_MAX} điểm.</p>
+            <p className={styles.help}>Ngày này đã đủ {ITINERARY_STOPS_MAX} điểm.</p>
           )}
           {found.length === 0 ? (
             <p className={styles.help}>Không có địa điểm nào khớp.</p>
           ) : (
-            <ul className={styles.mResults}>
+            <ul className={styles.pickList}>
               {found.slice(0, shown).map((p) => {
-                const times = stops.filter((s) => s.placeId === p.id).length;
+                const here = stops.some((s) => s.placeId === p.id);
                 const elsewhere = days.findIndex(
                   (d, i) => i !== active && d.some((s) => s.placeId === p.id),
                 );
+                const hours = openingLine(p.opening_hours, activeDate);
                 return (
-                  <li key={p.id}>
+                  <li key={p.id} className={styles.pickRow}>
                     <div className={styles.stopMain}>
                       <Link href={`/places/${p.id}`} target="_blank" className={styles.candName}>
                         {p.name}
@@ -729,21 +827,30 @@ export function ManualBuilder({
                       <span className={styles.candMeta}>
                         {CATEGORY_LABEL[p.category] ?? p.category} · {p.district} · khoảng{' '}
                         {p.typical_duration_min} phút
-                        {times > 0
-                          ? ' · đã có trong ngày này'
-                          : elsewhere >= 0
-                            ? ` · đã có ở ngày ${elsewhere + 1}`
-                            : ''}
+                      </span>
+                      <span className={styles.pickTags}>
+                        {hours && (
+                          <span className={hours.open ? styles.tagOpen : styles.tagClosed}>
+                            <ClockIcon size={14} />
+                            {hours.open ? hours.text : `Đóng cửa ${weekdayName(activeDate) ?? ''}`}
+                          </span>
+                        )}
+                        {here ? (
+                          <span className={styles.tagAdded}>Đã có trong ngày này</span>
+                        ) : elsewhere >= 0 ? (
+                          <span className={styles.tagAdded}>Đã có ở ngày {elsewhere + 1}</span>
+                        ) : null}
                       </span>
                     </div>
                     <button
                       type="button"
-                      className={styles.secondary}
+                      className={styles.addButton}
                       disabled={!canAddStop(stops)}
                       aria-label={`Thêm ${p.name} vào lịch`}
+                      title="Thêm vào lịch"
                       onClick={() => add(p)}
                     >
-                      Thêm
+                      <PlusIcon size={20} />
                     </button>
                   </li>
                 );
@@ -782,7 +889,7 @@ export function ManualBuilder({
           </div>
         )}
         <div className={styles.actions}>
-          <SaveTarget groups={groups} value={target} onChange={setTarget} disabled={saving} />
+          <SaveTarget groups={groups} value={target} />
           <button
             type="button"
             className={styles.submit}
