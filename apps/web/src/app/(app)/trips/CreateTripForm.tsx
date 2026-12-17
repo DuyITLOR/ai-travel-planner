@@ -10,7 +10,7 @@ import styles from './trips.module.css';
 function Submit() {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className={styles.submit} disabled={pending}>
+    <button type="submit" className={`${styles.submit} ${styles.block}`} disabled={pending}>
       {pending ? 'Đang tạo…' : 'Tạo nhóm'}
     </button>
   );
@@ -20,7 +20,7 @@ export function CreateTripForm() {
   const [state, action] = useActionState<TripFormState, FormData>(createTripAction, {});
   const fe = state.fieldErrors ?? {};
   return (
-    <form action={action} className={styles.form} noValidate>
+    <form action={action} className={`${styles.form} ${styles.formStack}`} noValidate>
       {state.error ? (
         <p role="alert" className={styles.alert}>
           {state.error}

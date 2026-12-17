@@ -120,6 +120,70 @@ export async function newInviteAction(
   }
 }
 
+/** 4.8: tự rời nhóm, rồi về danh sách nhóm. */
+export async function leaveTripAction(
+  tripId: string,
+  _prev: TripFormState,
+  _form: FormData,
+): Promise<TripFormState> {
+  const user = await currentUser();
+  if (!user) return { error: 'Đăng nhập để rời nhóm.' };
+  try {
+    await api.leaveTrip(tripId, user.id);
+  } catch (e) {
+    return failed('leave', e);
+  }
+  revalidatePath(TRIPS_PATH);
+  redirect(TRIPS_PATH);
+}
+
+/** 4.8: người tạo mời một thành viên ra. */
+export async function removeMemberAction(
+  tripId: string,
+  userId: string,
+  _prev: TripFormState,
+  _form: FormData,
+): Promise<TripFormState> {
+  try {
+    await api.removeMember(tripId, userId);
+  } catch (e) {
+    return failed('remove member', e);
+  }
+  revalidatePath(tripPath(tripId));
+  return { notice: 'Đã mời ra khỏi nhóm.' };
+}
+
+/** 4.9: người tạo chuyển quyền cho một thành viên. */
+export async function transferTripAction(
+  tripId: string,
+  userId: string,
+  _prev: TripFormState,
+  _form: FormData,
+): Promise<TripFormState> {
+  try {
+    await api.transferTrip(tripId, userId);
+  } catch (e) {
+    return failed('transfer', e);
+  }
+  revalidatePath(tripPath(tripId));
+  return { notice: 'Đã chuyển quyền người tạo.' };
+}
+
+/** 4.10: người tạo xoá nhóm, rồi về danh sách nhóm. */
+export async function deleteTripAction(
+  tripId: string,
+  _prev: TripFormState,
+  _form: FormData,
+): Promise<TripFormState> {
+  try {
+    await api.deleteTrip(tripId);
+  } catch (e) {
+    return failed('delete', e);
+  }
+  revalidatePath(TRIPS_PATH);
+  redirect(TRIPS_PATH);
+}
+
 /** 4.7: vào nhóm bằng token trong link, rồi chuyển tới trang của nhóm. */
 export async function joinTripAction(
   token: string,

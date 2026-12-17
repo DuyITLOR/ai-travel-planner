@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { UsersIcon } from '@/components/icons/UsersIcon';
 import { joinTripAction } from '../../actions';
 import styles from '../../trips.module.css';
 import { JoinForm } from './JoinForm';
@@ -13,16 +14,21 @@ export default async function JoinTripPage({ params }: { params: Promise<{ token
   const { token } = await params;
   return (
     <main className={styles.page}>
-      <div className={styles.panel}>
-        <header className={styles.intro}>
+      <div className={styles.wrap}>
+        <section className={`${styles.card} ${styles.joinCard}`} aria-labelledby="join-title">
+          <span className={styles.emptyIcon}>
+            <UsersIcon size={28} />
+          </span>
           <span className={styles.eyebrow}>Lời mời</span>
-          <h1 className={styles.title}>Bạn được mời vào một nhóm đi chơi</h1>
+          <h1 id="join-title" className={styles.title}>
+            Bạn được mời vào một nhóm đi chơi
+          </h1>
           <p className={styles.lead}>
             Vào nhóm để xem tổng ngân sách, đặt mức chi tối đa của riêng bạn và cùng lên lịch trình.
             Các thành viên sẽ thấy tên hiển thị và mức chi bạn đặt.
           </p>
-        </header>
-        <JoinForm action={joinTripAction.bind(null, decodeURIComponent(token))} />
+          <JoinForm action={joinTripAction.bind(null, decodeURIComponent(token))} />
+        </section>
       </div>
     </main>
   );

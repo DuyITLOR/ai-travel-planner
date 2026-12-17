@@ -1,5 +1,6 @@
-//! `/trips`: docs/contract/trips.md. The caller is always the token's `sub`; `{userId}` on
-//! the cap path only names whose cap it is, and never grants anything.
+//! `/trips`: docs/contract/trips.md. The caller is always the token's `sub`; a `{userId}` on
+//! the path or a `userId` in the body only names whose cap it is, who goes or who takes over,
+//! and never grants anything.
 
 use axum::{
     body::Body,
@@ -17,7 +18,8 @@ use crate::{
     problem::{Problem, ProblemType},
     trips::{
         model::{
-            Trip, TripListView, TripView, parse_cap, parse_join_token, parse_new_trip, parse_patch,
+            Trip, TripListView, TripView, parse_cap, parse_join_token, parse_new_trip, parse_owner,
+            parse_patch,
         },
         store::StoreError,
     },
@@ -52,6 +54,14 @@ fn to_problem(err: StoreError) -> Problem {
         StoreError::TripFull => {
             Problem::new(ProblemType::TripFull, "This trip already has 8 members.")
         }
+        StoreError::MemberNotFound => Problem::new(
+            ProblemType::MemberNotFound,
+            "This person is not a member of the trip.",
+        ),
+        StoreError::OwnerCannotLeave => Problem::new(
+            ProblemType::OwnerCannotLeave,
+            "Hand the trip over to another member, or delete it, before leaving.",
+        ),
         StoreError::Unavailable => Problem::new(
             ProblemType::DatabaseUnavailable,
             "The database is not available right now. Try again later.",
@@ -79,6 +89,17 @@ fn one_id(path: Result<Path<String>, PathRejection>) -> Result<Uuid, Problem> {
         )]));
     };
     parse_uuid(&raw)
+}
+
+/// `{tripId}` and `{userId}`, both hyphenated UUIDs.
+fn two_ids(path: Result<Path<(String, String)>, PathRejection>) -> Result<(Uuid, Uuid), Problem> {
+    let Ok(Path((trip_raw, user_raw))) = path else {
+        return Err(validation(vec![field_error(
+            "",
+            "the path ids are not UUIDs",
+        )]));
+    };
+    Ok((parse_uuid(&trip_raw)?, parse_uuid(&user_raw)?))
 }
 
 fn view(trip: &Trip, user: Uuid, status: StatusCode) -> Response {
@@ -174,14 +195,7 @@ pub async fn set_cap(
     respond(
         async {
             // 2. Trip id and user id.
-            let Ok(Path((trip_raw, target_raw))) = path else {
-                return Err(validation(vec![field_error(
-                    "",
-                    "the path ids are not UUIDs",
-                )]));
-            };
-            let trip_id = parse_uuid(&trip_raw)?;
-            let target = parse_uuid(&target_raw)?;
+            let (trip_id, target) = two_ids(path)?;
             // 3. Content-Type, 4. size, 5. JSON, 6. fields.
             let obj = read_object(&headers, body).await?;
             let cap = parse_cap(&obj).map_err(validation)?;
@@ -233,6 +247,80 @@ pub async fn join(
             // 6-10. Profile, token, expiry, already in, room: in the store.
             let trip = state.trips.join(user, token).await.map_err(to_problem)?;
             Ok(view(&trip, user, StatusCode::OK))
+        }
+        .await,
+    )
+}
+
+/// 4.8 `DELETE /trips/{tripId}/members/{userId}`: leave, or remove a member. A body is ignored.
+pub async fn remove_member(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Response {
+    respond(
+        async {
+            // 2. Trip id and user id.
+            let (trip_id, target) = two_ids(path)?;
+            // 3. Membership, then owner and member checks: in the store, in that order.
+            let after = state
+                .trips
+                .remove(user, trip_id, target)
+                .await
+                .map_err(to_problem)?;
+            Ok(match after {
+                Some(trip) => view(&trip, user, StatusCode::OK),
+                // The caller left and can no longer read the trip.
+                None => StatusCode::NO_CONTENT.into_response(),
+            })
+        }
+        .await,
+    )
+}
+
+/// 4.9 `PUT /trips/{tripId}/owner`
+pub async fn transfer(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    respond(
+        async {
+            // 2. Trip id.
+            let trip_id = one_id(path)?;
+            // 3. Content-Type, 4. size, 5. JSON, 6. fields.
+            let obj = read_object(&headers, body).await?;
+            let target = parse_owner(&obj).map_err(validation)?;
+            // 7. Membership, 8. owner, 9. target is a member: in the store, in that order.
+            let trip = state
+                .trips
+                .transfer(user, trip_id, target)
+                .await
+                .map_err(to_problem)?;
+            Ok(view(&trip, user, StatusCode::OK))
+        }
+        .await,
+    )
+}
+
+/// 4.10 `DELETE /trips/{tripId}`. A body is ignored.
+pub async fn delete(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    respond(
+        async {
+            // 2. Trip id, 3. membership, 4. owner.
+            let trip_id = one_id(path)?;
+            state
+                .trips
+                .delete(user, trip_id)
+                .await
+                .map_err(to_problem)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
         }
         .await,
     )

@@ -30,10 +30,16 @@ import {
   requestMessage,
   weekdayName,
 } from '@/lib/itinerary/request';
+import {
+  type ManualDraft,
+  draftStopCount,
+  loadManualDraft,
+  saveManualDraft,
+} from '@/lib/itinerary/manualDraft';
 import { type Resume, loadResume, sameRequest, saveResume } from '@/lib/itinerary/resume';
 import { routeDays } from '@/lib/itinerary/route';
 import { interestLabel } from '@/lib/profile/labels';
-import type { GroupOption } from '@/lib/trips/groups';
+import { type GroupOption, groupFormValues } from '@/lib/trips/groups';
 import { AgentWorking } from './AgentWorking';
 import { CandidatePicker } from './CandidatePicker';
 import { DraftReview } from './DraftReview';
@@ -117,13 +123,14 @@ export function ItineraryWizard({
   places: PlannerPlace[];
   /** Các lịch đã lưu của người dùng, hiện dưới form. */
   saved: ItinerarySummary[];
-  /** Các nhóm của người dùng: lịch lưu vào một nhóm qua ô "Lưu vào" ở bước lưu. */
+  /** Các nhóm của người dùng: chọn ở ô "Lập cho" đầu form, lịch lưu vào nhóm đó. */
   groups: GroupOption[];
   /** Nhóm chọn sẵn (mở từ trang nhóm). */
   initialTripId: string | null;
 }) {
   const router = useRouter();
   const [tripId, setTripId] = useState(initialTripId);
+  const initialGroup = groups.find((g) => g.id === initialTripId);
   const [values, setValues] = useState<FormValues>({
     day: today,
     days: 1,
@@ -136,6 +143,8 @@ export function ItineraryWizard({
     lowestCapVnd: 0,
     interests: profileInterests.slice(0, INTERESTS_MAX),
     mode: 'agent',
+    // Mở từ trang nhóm: số người và tiền là của nhóm, không hỏi lại.
+    ...(initialGroup ? groupFormValues(initialGroup) : {}),
   });
   const [saving, setSaving] = useState(false);
   // Bấm Lưu lại với cùng lịch gửi cùng Idempotency-Key: api chỉ lưu một lần.
@@ -158,6 +167,29 @@ export function ItineraryWizard({
    */
   const [trip, setTrip] = useState<{ values: FormValues; done: DoneDay[] } | null>(null);
 
+  /** Lịch đang xếp tay dở: quay lại form hay rời trang rồi về vẫn còn. */
+  const [draft, setDraft] = useState<ManualDraft | null>(null);
+  function keepDraft(next: ManualDraft | null) {
+    setDraft(next);
+    saveManualDraft(typeof window === 'undefined' ? undefined : window.sessionStorage, next);
+  }
+
+  /** Từ màn xếp tay về form: form mở lại với ngày, số ngày và giờ của lịch đang xếp. */
+  function backFromManual(back: Stage) {
+    if (draft) {
+      setValues((v) => ({
+        ...v,
+        day: draft.request.day,
+        days: draft.days.length,
+        start: draft.request.start,
+        end: draft.request.end,
+        mode: 'manual',
+      }));
+      setFormKey((k) => k + 1);
+    }
+    setStage(back);
+  }
+
   function remember(next: Resume | null) {
     setResume(next);
     saveResume(typeof window === 'undefined' ? undefined : window.sessionStorage, next);
@@ -166,6 +198,7 @@ export function ItineraryWizard({
   useEffect(() => () => controller.current?.abort(), []);
   // sessionStorage chỉ có ở trình duyệt: đọc sau khi mount để HTML của server và client khớp.
   useEffect(() => {
+    setDraft(loadManualDraft(window.sessionStorage));
     const kept = loadResume(window.sessionStorage);
     if (!kept) return;
     setResume(kept);
@@ -334,11 +367,13 @@ export function ItineraryWizard({
       source: 'manual',
       conversationId: null,
       back: { name: 'form' },
+      // Có lịch đang xếp dở thì giữ các điểm, chỉ thay yêu cầu (ngày, giờ, mức tiền) bằng form mới.
       initial: {
-        title: defaultTitle(v.day, v.days),
+        title: draft?.title ?? defaultTitle(v.day, v.days),
         origin: v.origin.trim() || null,
         request: tripRequest(v, v.interests),
-        days: Array.from({ length: v.days }, () => []),
+        days: Array.from({ length: v.days }, (_, i) => draft?.days[i] ?? []),
+        activeDay: Math.min(draft?.activeDay ?? 0, v.days - 1),
       },
     });
   }
@@ -462,6 +497,31 @@ export function ItineraryWizard({
         </div>
       )}
 
+      {draft && draftStopCount(draft) > 0 && stage.name === 'form' && (
+        <div role="status" className={`${styles.asked} ${styles.resume}`}>
+          <strong>
+            Bạn đang xếp dở một lịch: {draft.days.length > 1 ? `${draft.days.length} ngày, ` : ''}
+            {draftStopCount(draft)} điểm
+          </strong>
+          <span>
+            Sửa ngày, giờ hay ngân sách ở form rồi bấm &quot;Bắt đầu xếp lịch&quot;: các điểm đã xếp
+            được giữ nguyên.
+          </span>
+          <div className={styles.resumeActions}>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => startManual({ ...values, mode: 'manual' })}
+            >
+              Tiếp tục xếp
+            </button>
+            <button type="button" className={styles.linkButton} onClick={() => keepDraft(null)}>
+              Bỏ lịch đang xếp
+            </button>
+          </div>
+        </div>
+      )}
+
       {trip && trip.done.length > 0 && stage.name === 'form' && (
         <div role="status" className={`${styles.asked} ${styles.resume}`}>
           <strong>
@@ -537,6 +597,9 @@ export function ItineraryWizard({
           today={today}
           rainDays={rainDays}
           initial={values}
+          groups={groups}
+          tripId={tripId}
+          onTripChange={setTripId}
           onSubmit={(v) => (v.mode === 'manual' ? startManual(v) : void score(v))}
         />
       )}
@@ -550,8 +613,15 @@ export function ItineraryWizard({
           groups={groups}
           tripId={tripId}
           backLabel={stage.back.name === 'review' ? 'Về lịch của Agent' : 'Sửa yêu cầu'}
-          onBack={() => setStage(stage.back)}
-          onSaved={(itinerary) => router.push(itineraryHref(itinerary.id))}
+          onBack={() =>
+            stage.source === 'manual' ? backFromManual(stage.back) : setStage(stage.back)
+          }
+          onSaved={(itinerary) => {
+            if (stage.source === 'manual') keepDraft(null);
+            router.push(itineraryHref(itinerary.id));
+          }}
+          onDraftChange={stage.source === 'manual' ? keepDraft : undefined}
+          backHint={stage.source === 'manual' ? 'Sửa yêu cầu' : undefined}
         />
       )}
       {stage.name === 'scoring' && (
@@ -652,9 +722,7 @@ export function ItineraryWizard({
             ) : undefined
           }
           target={
-            dayIndex + 1 < dayCount ? undefined : (
-              <SaveTarget groups={groups} value={tripId} onChange={setTripId} disabled={saving} />
-            )
+            dayIndex + 1 < dayCount ? undefined : <SaveTarget groups={groups} value={tripId} />
           }
           onSave={() =>
             dayIndex + 1 < dayCount

@@ -36,6 +36,9 @@ const SECRET: &str = "trips-contract-test-secret-not-a-real-one";
 const LINH: Uuid = Uuid::from_u128(0x6f1c_2f9e_4f7b_4c8e_9a51_0f8a_2a3b_1c22);
 const AN: Uuid = Uuid::from_u128(0x0b7e_1d2c_1111_4222_8333_9444_5555_6666);
 const BINH: Uuid = Uuid::from_u128(0x1c8f_2e3d_2222_4333_9444_a555_6666_7777);
+/// LINH's `profiles.avatar_path`; the other accounts have no picture.
+const LINH_AVATAR: &str =
+    "6f1c2f9e-4f7b-4c8e-9a51-0f8a2a3b1c22/7c9e6679-7425-40de-944b-e07fc1f90ae7.jpg";
 /// A valid token whose account has no `profiles` row.
 const NO_PROFILE: Uuid = Uuid::from_u128(0x99);
 /// Seven more accounts, to fill a trip to its 8 members.
@@ -70,6 +73,7 @@ fn app_and_clock() -> (Router, TestClock) {
     store.insert_account(LINH, "Linh");
     store.insert_account(AN, "An");
     store.insert_account(BINH, "Bình");
+    store.set_avatar(LINH, Some(LINH_AVATAR));
     for n in 1..=7 {
         store.insert_account(extra(n), &format!("Bạn {n}"));
     }
@@ -145,6 +149,14 @@ fn trip_path(trip: &Value) -> String {
 
 fn cap_path(trip: &Value, user: Uuid) -> String {
     format!("{}/members/{user}/cap", trip_path(trip))
+}
+
+fn member_path(trip: &Value, user: Uuid) -> String {
+    format!("{}/members/{user}", trip_path(trip))
+}
+
+fn owner_path(trip: &Value) -> String {
+    format!("{}/owner", trip_path(trip))
 }
 
 fn invite_token(trip: &Value) -> String {
@@ -274,10 +286,12 @@ async fn s2_405_with_allow_on_every_path() {
     let trip = create(&app, LINH, "Đi chơi", 1).await;
     for (method, path, allow) in [
         (Method::DELETE, "/trips".to_string(), "GET, HEAD, POST"),
-        (Method::PUT, trip_path(&trip), "GET, HEAD, PATCH"),
+        (Method::PUT, trip_path(&trip), "GET, HEAD, PATCH, DELETE"),
         (Method::GET, cap_path(&trip, LINH), "PUT"),
         (Method::GET, format!("{}/invite", trip_path(&trip)), "POST"),
         (Method::GET, "/trips/join".to_string(), "POST"),
+        (Method::GET, member_path(&trip, LINH), "DELETE"),
+        (Method::GET, owner_path(&trip), "PUT"),
     ] {
         let res = call(&app, method, &path, LINH, None).await;
         assert_problem(&res, "method-not-allowed");
@@ -298,8 +312,8 @@ async fn s4_1_the_creator_is_the_only_member_with_no_cap_and_a_7_day_invite() {
     assert_eq!(members.len(), 1);
     assert_eq!(
         members[0],
-        json!({ "userId": LINH.to_string(), "displayName": "Linh", "capVnd": null,
-                "isOwner": true, "isMe": true })
+        json!({ "userId": LINH.to_string(), "displayName": "Linh", "avatarPath": LINH_AVATAR,
+                "capVnd": null, "isOwner": true, "isMe": true })
     );
     let token = invite_token(&trip);
     assert_eq!(token.len(), 43, "{token}");
@@ -841,4 +855,319 @@ async fn s4_7_a_token_is_made_of_base64url_letters_only() {
     let body = json!({ "token": "AZaz09-_" });
     let res = call(&app, Method::POST, "/trips/join", AN, Some(body)).await;
     assert_problem(&res, "invite-not-found");
+}
+
+// ---------- 4.8 DELETE /trips/{tripId}/members/{userId} ----------
+
+fn member_ids(trip: &Value) -> Vec<String> {
+    trip["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["userId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn s4_8_a_member_leaves_with_204_and_can_no_longer_read_the_trip() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let res = call(&app, Method::DELETE, &member_path(&trip, AN), AN, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.json);
+    assert!(res.bytes.is_empty());
+
+    assert_problem(
+        &call(&app, Method::GET, &trip_path(&trip), AN, None).await,
+        "trip-not-found",
+    );
+    let left = call(&app, Method::GET, &trip_path(&trip), LINH, None).await;
+    assert_eq!(member_ids(&left.json), vec![LINH.to_string()]);
+    // Again: no longer a member, so step 3.
+    assert_problem(
+        &call(&app, Method::DELETE, &member_path(&trip, AN), AN, None).await,
+        "trip-not-found",
+    );
+}
+
+#[tokio::test]
+async fn s4_8_the_owner_cannot_leave() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let res = call(&app, Method::DELETE, &member_path(&trip, LINH), LINH, None).await;
+    assert_problem(&res, "owner-cannot-leave");
+    let after = call(&app, Method::GET, &trip_path(&trip), LINH, None).await;
+    assert_eq!(after.json["members"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn s4_8_the_owner_removes_a_member_and_gets_the_trip() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let res = call(&app, Method::DELETE, &member_path(&trip, AN), LINH, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(member_ids(&res.json), vec![LINH.to_string()]);
+    assert_problem(
+        &call(&app, Method::GET, &trip_path(&trip), AN, None).await,
+        "trip-not-found",
+    );
+    // Again, and someone who was never in: step 5.
+    for who in [AN, BINH] {
+        assert_problem(
+            &call(&app, Method::DELETE, &member_path(&trip, who), LINH, None).await,
+            "member-not-found",
+        );
+    }
+}
+
+#[tokio::test]
+async fn s4_8_only_the_owner_removes_someone_else() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    join(&app, BINH, &invite_token(&trip)).await;
+    for target in [BINH, LINH, extra(1)] {
+        // 403 before 404 member-not-found: step 4 comes first.
+        assert_problem(
+            &call(&app, Method::DELETE, &member_path(&trip, target), AN, None).await,
+            "not-trip-owner",
+        );
+    }
+    let after = call(&app, Method::GET, &trip_path(&trip), LINH, None).await;
+    assert_eq!(after.json["members"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn s4_8_membership_before_everything_and_ids_before_membership() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    for target in [AN, BINH] {
+        assert_problem(
+            &call(
+                &app,
+                Method::DELETE,
+                &member_path(&trip, target),
+                BINH,
+                None,
+            )
+            .await,
+            "trip-not-found",
+        );
+    }
+    let bad = format!("{}/members/not-a-uuid", trip_path(&trip));
+    let res = call(&app, Method::DELETE, &bad, LINH, None).await;
+    assert_problem(&res, "validation");
+    assert_eq!(pointers(&res), vec![String::new()]);
+}
+
+#[tokio::test]
+async fn s4_8_someone_removed_can_join_again_as_a_new_member() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let set = call(
+        &app,
+        Method::PUT,
+        &cap_path(&trip, AN),
+        AN,
+        Some(json!({ "capVnd": 800_000 })),
+    )
+    .await;
+    assert_eq!(set.status, StatusCode::OK);
+    call(&app, Method::DELETE, &member_path(&trip, AN), LINH, None).await;
+    let back = join(&app, AN, &invite_token(&trip)).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.json);
+    assert_eq!(member(&back.json, AN).unwrap()["capVnd"], Value::Null);
+}
+
+// ---------- 4.9 PUT /trips/{tripId}/owner ----------
+
+#[tokio::test]
+async fn s4_9_the_owner_hands_over_keeps_their_cap_and_can_then_leave() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    call(
+        &app,
+        Method::PUT,
+        &cap_path(&trip, LINH),
+        LINH,
+        Some(json!({ "capVnd": 500_000 })),
+    )
+    .await;
+    let res = call(
+        &app,
+        Method::PUT,
+        &owner_path(&trip),
+        LINH,
+        Some(json!({ "userId": AN })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["ownerId"], AN.to_string());
+    let linh = member(&res.json, LINH).unwrap();
+    assert_eq!(linh["isOwner"], false);
+    assert_eq!(linh["capVnd"], 500_000);
+    assert_eq!(member(&res.json, AN).unwrap()["isOwner"], true);
+    assert_eq!(res.json["invite"], trip["invite"]);
+
+    // The new owner changes the trip; the old one can leave.
+    let patch = call(
+        &app,
+        Method::PATCH,
+        &trip_path(&trip),
+        AN,
+        Some(json!({ "budgetVnd": 1 })),
+    )
+    .await;
+    assert_eq!(patch.status, StatusCode::OK, "{}", patch.json);
+    let left = call(&app, Method::DELETE, &member_path(&trip, LINH), LINH, None).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn s4_9_handing_over_to_yourself_changes_nothing() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let res = call(
+        &app,
+        Method::PUT,
+        &owner_path(&trip),
+        LINH,
+        Some(json!({ "userId": LINH })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json, trip_as(&app, &trip, LINH).await);
+}
+
+async fn trip_as(app: &Router, trip: &Value, user: Uuid) -> Value {
+    call(app, Method::GET, &trip_path(trip), user, None)
+        .await
+        .json
+}
+
+#[tokio::test]
+async fn s4_9_fields_then_membership_then_owner_then_target() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let path = owner_path(&trip);
+    for body in [
+        json!({}),
+        json!({ "userId": null }),
+        json!({ "userId": 5 }),
+        json!({ "userId": "not-a-uuid" }),
+        json!({ "userId": AN.simple().to_string() }),
+    ] {
+        let res = call(&app, Method::PUT, &path, LINH, Some(body.clone())).await;
+        assert_problem(&res, "validation");
+        assert_eq!(pointers(&res), vec!["/userId".to_string()], "{body}");
+    }
+    // Fields before membership: a stranger with a bad body gets 400.
+    let res = call(&app, Method::PUT, &path, BINH, Some(json!({}))).await;
+    assert_problem(&res, "validation");
+    assert_problem(
+        &call(
+            &app,
+            Method::PUT,
+            &path,
+            BINH,
+            Some(json!({ "userId": BINH })),
+        )
+        .await,
+        "trip-not-found",
+    );
+    assert_problem(
+        &call(&app, Method::PUT, &path, AN, Some(json!({ "userId": AN }))).await,
+        "not-trip-owner",
+    );
+    assert_problem(
+        &call(
+            &app,
+            Method::PUT,
+            &path,
+            LINH,
+            Some(json!({ "userId": BINH })),
+        )
+        .await,
+        "member-not-found",
+    );
+    assert_eq!(
+        trip_as(&app, &trip, LINH).await["ownerId"],
+        LINH.to_string()
+    );
+}
+
+#[tokio::test]
+async fn s4_9_content_type_and_json_are_checked() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let req = Request::put(owner_path(&trip))
+        .header("authorization", format!("Bearer {}", token(LINH)))
+        .header("content-type", "text/plain")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_problem(&send_raw(&app, req).await, "unsupported-media-type");
+    let req = Request::put(owner_path(&trip))
+        .header("authorization", format!("Bearer {}", token(LINH)))
+        .header("content-type", "application/json")
+        .body(Body::from("{"))
+        .unwrap();
+    assert_problem(&send_raw(&app, req).await, "invalid-json");
+}
+
+// ---------- 4.10 DELETE /trips/{tripId} ----------
+
+#[tokio::test]
+async fn s4_10_the_owner_deletes_the_trip_for_everyone() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    let res = call(&app, Method::DELETE, &trip_path(&trip), LINH, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.json);
+    assert!(res.bytes.is_empty());
+    for who in [LINH, AN] {
+        assert_problem(
+            &call(&app, Method::GET, &trip_path(&trip), who, None).await,
+            "trip-not-found",
+        );
+        let list = call(&app, Method::GET, "/trips", who, None).await;
+        assert_eq!(list.json["trips"], json!([]));
+    }
+    // The link went with it.
+    assert_problem(
+        &join(&app, BINH, &invite_token(&trip)).await,
+        "invite-not-found",
+    );
+    // Again.
+    assert_problem(
+        &call(&app, Method::DELETE, &trip_path(&trip), LINH, None).await,
+        "trip-not-found",
+    );
+}
+
+#[tokio::test]
+async fn s4_10_only_the_owner_deletes_and_a_stranger_gets_404() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    assert_problem(
+        &call(&app, Method::DELETE, &trip_path(&trip), AN, None).await,
+        "not-trip-owner",
+    );
+    assert_problem(
+        &call(&app, Method::DELETE, &trip_path(&trip), BINH, None).await,
+        "trip-not-found",
+    );
+    let bad = call(&app, Method::DELETE, "/trips/not-a-uuid", LINH, None).await;
+    assert_problem(&bad, "validation");
+    assert_eq!(trip_as(&app, &trip, AN).await["id"], trip["id"]);
+}
+
+// ---------- section 3: members[].avatarPath ----------
+
+#[tokio::test]
+async fn s3_members_carry_their_avatar_path_or_null() {
+    let app = app();
+    let trip = trip_with_an(&app).await;
+    for who in [LINH, AN] {
+        let seen = trip_as(&app, &trip, who).await;
+        assert_eq!(member(&seen, LINH).unwrap()["avatarPath"], LINH_AVATAR);
+        let an = member(&seen, AN).unwrap();
+        assert!(an.get("avatarPath").is_some_and(Value::is_null), "{an}");
+    }
 }

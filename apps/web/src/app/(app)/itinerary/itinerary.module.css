@@ -68,11 +68,18 @@
 
 /* ---------- Các bước ---------- */
 .steps {
+  /* Dính ở mép trên khi cuộn danh sách điểm hay lịch dài, để luôn thấy đang ở bước nào. */
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
-  margin: 0;
-  padding: 0;
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 10px var(--gutter);
+  background: color-mix(in srgb, var(--page-bg) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line-soft);
   list-style: none;
   font-size: 0.875rem;
   color: var(--ink-muted);
@@ -465,58 +472,108 @@
   gap: 10px;
 }
 
-/* ---------- Thông báo ---------- */
+/* ---------- Thông báo ----------
+   Một kiểu chung cho lỗi (.alert), đạt (.ok), cần chú ý (.asked, .ruleWarnings): nền sáng, viền
+   nhẹ, icon tròn mang màu của loại; tiêu đề màu chữ thường, nội dung xám, để dễ đọc hơn cả khối
+   tô đỏ hay vàng. */
 .alert,
 .ok,
-.asked {
+.asked,
+.ruleWarnings {
+  --tone: var(--brand);
+  --tone-soft: var(--brand-soft);
+  --tone-line: var(--line-soft);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 11v6M12 7h.01'/%3E%3C/svg%3E");
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 16px;
-  border: 1px solid;
-  border-radius: var(--r-md);
+  padding: 14px 16px 14px 50px;
+  border: 1px solid var(--tone-line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(31, 58, 45, 0.05);
+  color: var(--ink-muted);
   font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.alert::before,
+.ok::before,
+.asked::before,
+.ruleWarnings::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 16px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--tone-soft);
+}
+
+.alert::after,
+.ok::after,
+.asked::after,
+.ruleWarnings::after {
+  content: '';
+  position: absolute;
+  top: 17px;
+  left: 20px;
+  width: 16px;
+  height: 16px;
+  background: var(--tone);
+  mask: var(--tone-icon) center / contain no-repeat;
+}
+
+.alert strong,
+.ok strong,
+.asked strong,
+.ruleWarnings strong {
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.alert ul,
+.ruleWarnings ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+
+.alert li::marker,
+.ruleWarnings li::marker {
+  color: var(--tone);
+}
+
+.alert a,
+.asked a,
+.ok a {
+  color: var(--brand);
+  font-weight: 600;
 }
 
 .alert {
-  border-color: var(--danger-line);
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-.alert ul {
-  margin: 4px 0 0;
-  padding-left: 20px;
+  --tone: var(--danger);
+  --tone-soft: var(--danger-bg);
+  --tone-line: var(--danger-line);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 7v6M12 17h.01'/%3E%3C/svg%3E");
 }
 
 .ok {
-  border-color: var(--brand-soft);
-  background: var(--brand-soft);
-  color: var(--brand-dark);
+  --tone: var(--brand);
+  --tone-soft: var(--brand-soft);
+  --tone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4L18 8'/%3E%3C/svg%3E");
 }
 
-.asked {
-  border-color: var(--rainy-line);
-  background: var(--note-bg);
-  color: var(--note-ink);
-}
-
-/* Cảnh báo không chặn lưu của bộ luật (rain-unchecked, ...): ghi chú vàng, không phải đỏ. */
+.asked,
 .ruleWarnings {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--rainy-line);
-  border-radius: var(--r-md);
-  background: var(--note-bg);
-  color: var(--note-ink);
-  font-size: 0.875rem;
-}
-
-.ruleWarnings ul {
-  margin: 0;
-  padding-left: 20px;
+  --tone: var(--meter-warning);
+  --tone-soft: var(--note-bg);
+  --tone-line: var(--rainy-line);
 }
 
 .rainNote {
@@ -1399,30 +1456,14 @@
   color: var(--ink-muted);
 }
 
-.mStops,
-.mResults,
+.timeline,
+.pickList,
 .savedList,
 .menu ul,
 .mViolations {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.mStops {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.mStop {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  background: var(--panel);
 }
 
 .mHead {
@@ -1454,10 +1495,6 @@
   margin: 4px 0 0;
   font-size: 0.8125rem;
   color: var(--ink-muted);
-}
-
-.mStop .travel {
-  padding: 0 0 8px;
 }
 
 .menu summary {
@@ -1522,33 +1559,6 @@
   min-width: 24px;
   font-weight: 600;
   text-align: center;
-}
-
-.mSearch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
-  gap: 12px;
-}
-
-.mResults li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 60px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line-soft);
-}
-
-.mResults .stopMain {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.mResults .secondary {
-  flex: none;
 }
 
 .secondary:disabled {
@@ -1659,19 +1669,6 @@
 
 /* Chuyến nhiều ngày: chọn ngày đang xếp (màn xếp thủ công), tiến độ từng ngày (luồng Agent),
    và tiêu đề mỗi ngày ở lịch đã lưu. */
-.dayTabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 12px;
-}
-
-.dayBroken {
-  color: var(--danger);
-  font-weight: 600;
-}
-
 .dayHead {
   display: flex;
   flex-wrap: wrap;
@@ -1719,6 +1716,8 @@
 
 .routeDays {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -1726,10 +1725,11 @@
 
 .routeDay {
   flex: none;
+  align-self: center;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  min-height: 44px;
+  height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -1823,4 +1823,567 @@
   .routeFrame {
     height: 260px;
   }
+}
+
+/* ---------- "Lập cho": tự nhập hay một nhóm ---------- */
+.groupChoice {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.groupOption {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.groupOption:hover {
+  border-color: var(--brand);
+}
+
+.groupOption:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+
+.groupOption:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.groupOption input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--brand);
+}
+
+.groupOptionText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.groupOptionText strong {
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Số người và tiền của nhóm đang chọn, thay cho các ô nhập. */
+.groupSummary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--brand-soft);
+}
+
+.groupSummaryIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--brand-dark);
+}
+
+.groupSummary dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+
+.groupSummary dt {
+  font-size: 12px;
+  color: var(--brand-dark);
+}
+
+.groupSummary dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Xếp thủ công: dải ngày, dòng thời gian của ngày, chọn địa điểm ----------
+   Theo kiểu các trang lập lịch du lịch: chọn ngày bằng thẻ, điểm của ngày xếp dọc theo giờ với
+   thời gian đi xe giữa hai điểm, danh sách chọn có lọc nhanh và giờ mở cửa của đúng ngày đó. */
+.dayStrip {
+  display: flex;
+  gap: 8px;
+  margin: 0 -4px;
+  padding: 4px 4px 8px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+.dayCard,
+.dayAdd {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 96px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.dayCard strong {
+  font-size: 1.125rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dayNo {
+  font-weight: 600;
+}
+
+.dayState {
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.dayStateBad {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.dayCard:hover,
+.dayAdd:hover {
+  border-color: var(--brand);
+}
+
+.dayCard[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.dayCard[aria-pressed='true'] strong {
+  color: var(--on-brand);
+}
+
+.dayCard[aria-pressed='true'] .dayState {
+  background: rgba(255, 253, 248, 0.18);
+  color: var(--on-brand);
+}
+
+.dayAdd {
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+  color: var(--brand);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.dayCard:focus-visible,
+.dayAdd:focus-visible,
+.addButton:focus-visible,
+.removeDay:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.dayBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dayBarText h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.dayBarText p {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.removeDay {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.removeDay:hover {
+  background: var(--danger-bg);
+}
+
+.emptyDay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 20px;
+  border: 1.5px dashed var(--line);
+  border-radius: var(--r-md);
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.emptyDay strong {
+  font-size: 0.9375rem;
+  color: var(--ink);
+}
+
+.emptyDay span:not(.emptyDayIcon) {
+  max-width: 44ch;
+}
+
+.emptyDay .secondary {
+  margin-top: 8px;
+}
+
+.emptyDayIcon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* Dòng thời gian: cột giờ, đường ray có số thứ tự, thẻ điểm. */
+.tStop {
+  display: grid;
+  grid-template-columns: 48px 28px minmax(0, 1fr);
+  column-gap: 12px;
+}
+
+.tTime {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 4px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tTime strong {
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.tRail {
+  position: relative;
+  grid-column: 2;
+  display: flex;
+  justify-content: center;
+}
+
+.tRail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  background: var(--line);
+}
+
+.tStop:first-child .tDotRail::before {
+  top: 14px;
+}
+
+.tStop:last-child .tDotRail::before {
+  bottom: auto;
+  height: 14px;
+}
+
+.tStop:only-child .tDotRail::before {
+  display: none;
+}
+
+.tDot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.tLeg {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 0 10px;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.tCard {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(31, 58, 45, 0.05);
+}
+
+.tStop:last-child .tCard {
+  margin-bottom: 0;
+}
+
+.tCardBad {
+  border-color: var(--danger-line);
+}
+
+/* Chọn địa điểm. */
+.pickHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.pickSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pickSearch svg {
+  position: absolute;
+  left: 14px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.pickSearch .input {
+  width: 100%;
+  padding-left: 40px;
+}
+
+.catChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catChips .chip {
+  flex: none;
+}
+
+.pickRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pickRow .stopMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pickTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pickTags:empty {
+  display: none;
+}
+
+.tagOpen,
+.tagClosed,
+.tagAdded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.tagOpen {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.tagClosed {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.tagAdded {
+  background: var(--note-bg);
+  color: var(--note-ink);
+}
+
+.addButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--brand);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--brand);
+  cursor: pointer;
+}
+
+.addButton:hover:not(:disabled) {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.addButton:disabled {
+  border-color: var(--line);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .tStop {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .tTime {
+    display: none;
+  }
+
+  .tRail {
+    grid-column: 1;
+  }
+
+  .tLeg,
+  .tCard {
+    grid-column: 2;
+  }
+
+  .dayBar {
+    align-items: flex-start;
+  }
+}
+
+/* Gợi ý dưới lỗi tiền: đổi mức tiền ở bước trước, lịch đang xếp được giữ. */
+.alertHint {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.alertHint a {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+/* "Yêu cầu Agent hiểu" (bước 3): ghi chú về mức chi và sở thích dạng chip. */
+.factNote {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.factInterests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.875rem;
+}
+
+.factInterests > span {
+  color: var(--ink-muted);
+}
+
+.factInterests ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.factInterests li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.panel .asked {
+  margin-top: 12px;
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { TRIP_NAME_MAX } from '@atp/shared';
-import { useActionState, useState } from 'react';
+import { useActionState } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { TripFormState } from '../actions';
 import { MoneyInput } from '../MoneyInput';
@@ -14,7 +14,7 @@ function Submit({ label, busy, secondary }: { label: string; busy: string; secon
   return (
     <button
       type="submit"
-      className={secondary ? styles.secondary : styles.submit}
+      className={`${secondary ? styles.secondary : styles.submit} ${styles.block}`}
       disabled={pending}
     >
       {pending ? busy : label}
@@ -42,7 +42,7 @@ export function CapForm({ action, capVnd }: { action: Action; capVnd: number | n
   const [state, formAction] = useActionState<TripFormState, FormData>(action, {});
   const error = state.fieldErrors?.capVnd;
   return (
-    <form action={formAction} className={styles.form} noValidate>
+    <form action={formAction} className={`${styles.form} ${styles.formStack}`} noValidate>
       <div className={styles.field}>
         <label htmlFor="my-cap" className={styles.label}>
           Mức chi tối đa của bạn (đồng)
@@ -86,7 +86,7 @@ export function TripSettingsForm({
   const [state, formAction] = useActionState<TripFormState, FormData>(action, {});
   const fe = state.fieldErrors ?? {};
   return (
-    <form action={formAction} className={styles.form} noValidate>
+    <form action={formAction} className={`${styles.form} ${styles.formStack}`} noValidate>
       <div className={styles.field}>
         <label htmlFor="edit-name" className={styles.label}>
           Tên nhóm
@@ -128,63 +128,5 @@ export function TripSettingsForm({
         <Status state={state} />
       </div>
     </form>
-  );
-}
-
-/** Link mời: ai trong nhóm cũng chép được; người tạo làm được link mới (contract 4.6). */
-export function InviteBox({
-  link,
-  expiresLabel,
-  newInvite,
-}: {
-  link: string | null;
-  expiresLabel: string | null;
-  /** Chỉ có khi người xem là người tạo. */
-  newInvite: Action | null;
-}) {
-  const [copied, setCopied] = useState(false);
-  const [state, formAction] = useActionState<TripFormState, FormData>(
-    newInvite ?? (async () => ({})),
-    {},
-  );
-
-  async function copy() {
-    if (!link) return;
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
-
-  return (
-    <div className={styles.section}>
-      {link ? (
-        <>
-          <div className={styles.inviteRow}>
-            <label htmlFor="invite-link" className={`${styles.label} ${styles.fullRow}`}>
-              Link mời
-            </label>
-            <input id="invite-link" className={styles.input} value={link} readOnly />
-            <button type="button" className={styles.secondary} onClick={copy}>
-              {copied ? 'Đã chép' : 'Chép link'}
-            </button>
-          </div>
-          <p className={styles.hint}>Dùng được tới {expiresLabel}. Nhóm tối đa 8 người.</p>
-        </>
-      ) : (
-        <p className={styles.hint}>
-          Link mời đã hết hạn.{' '}
-          {newInvite ? 'Tạo link mới để mời thêm người.' : 'Nhờ người tạo nhóm làm link mới.'}
-        </p>
-      )}
-      {newInvite ? (
-        <form action={formAction} className={styles.formFooter}>
-          <Submit label="Tạo link mới" busy="Đang tạo…" secondary />
-          <Status state={state} />
-        </form>
-      ) : null}
-    </div>
   );
 }

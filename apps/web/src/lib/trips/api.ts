@@ -39,3 +39,27 @@ export function listTripItineraries(tripId: string) {
 export function joinTrip(token: string) {
   return apiCall('POST', '/trips/join', Trip, { token });
 }
+
+function memberPath(tripId: string, userId: string) {
+  return `/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`;
+}
+
+/** Rời nhóm (4.8): `userId` là người đang đăng nhập. `204`, lịch của mình trong nhóm bị xoá. */
+export function leaveTrip(tripId: string, userId: string) {
+  return apiCall('DELETE', memberPath(tripId, userId), null);
+}
+
+/** Mời một thành viên khác ra (4.8). Chỉ người tạo; trả nhóm sau khi người đó ra. */
+export function removeMember(tripId: string, userId: string) {
+  return apiCall('DELETE', memberPath(tripId, userId), Trip);
+}
+
+/** Chuyển quyền người tạo cho một thành viên (4.9). Chỉ người tạo. */
+export function transferTrip(tripId: string, userId: string) {
+  return apiCall('PUT', `/trips/${encodeURIComponent(tripId)}/owner`, Trip, { userId });
+}
+
+/** Xoá nhóm cùng mọi lịch của nhóm (4.10). Chỉ người tạo. `204`. */
+export function deleteTrip(tripId: string) {
+  return apiCall('DELETE', `/trips/${encodeURIComponent(tripId)}`, null);
+}
