@@ -1,4 +1,5 @@
 mod agent;
+mod companions;
 mod directions;
 mod health;
 mod itineraries;
@@ -168,6 +169,29 @@ pub fn router() -> Router<AppState> {
         .route(
             "/places/{place_id}/reviews",
             get(notebook::place_reviews).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        // Tìm bạn đồng hành: docs/contract/companions.md.
+        .route(
+            "/me/companion",
+            put(companions::set_public).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
+            "/companions/suggestions",
+            get(companions::suggestions).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/me/blocks",
+            get(companions::blocks).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/me/blocks/{user_id}",
+            put(companions::block)
+                .delete(companions::unblock)
+                .fallback(|| posts::method_not_allowed("PUT, DELETE")),
+        )
+        .route(
+            "/me/reports/{user_id}",
+            put(companions::report).fallback(|| posts::method_not_allowed("PUT")),
         )
         // Thời tiết: docs/contract/weather.md.
         .route(
