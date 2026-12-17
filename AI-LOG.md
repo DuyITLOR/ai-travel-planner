@@ -12,6 +12,8 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)                                 |
 | ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                                                     |
 | Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                            |
+| Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                          |
+| Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                      |
 
 ## Data that leaves our system
 
@@ -1069,3 +1071,60 @@ repo against the PA#4 rubric; these are its findings and what we did.
 - **Rejected:** feeding the text of traveller posts (moments) to the model. It would be a new injection
   surface (anything a stranger writes); only ids and counts go in.
 - **Rejected:** a promo flag on places in `data/`: the data must stay as published, and it has none.
+
+## 2026-12-16 — group management and the itinerary builder rework (Dâng)
+
+**Tool:** PR #81 and its 15 commits name no AI tool, so none is recorded here.
+
+- **Changed:** PR #81 (merged 2026-12-17 as `fb30be8`) redesigned `/trips` and `/trips/[id]` as a
+  dashboard, and added leaving a group, removing a member, handing over ownership and deleting a group:
+  contract first (`docs/contract/trips.md` 4.8–4.10, `9f42249`), then the migration
+  `20261216090000_trips_leave_remove_delete.sql` with its pgTAP test, then the api and the web. Leaving or
+  being removed deletes that member's itineraries in the group, deleting a group deletes all of them
+  (`docs/contract/itineraries.md`, row of 16 Dec 2026). The itinerary form can now plan for a group, taking
+  people, total and lowest cap from the trip, and the manual builder became day cards with a timeline.
+- **Open:** the PR says the migration was not yet applied to the hosted database when it was merged.
+
+## 2026-12-16 — CI on GitHub-hosted runners (Đạt)
+
+**Tool:** Claude Code (the PR body carries its line).
+
+- **Changed:** PR #79 (`cc1d560`, merged 2026-12-17 as `58b75e9`) runs the CI jobs on `ubuntu-latest`
+  again with `Swatinem/rust-cache` always on, and drops the self-hosted `CARGO_TARGET_DIR` step, so CI no
+  longer uses the shared VPS's CPU and RAM. CD still runs on the VPS runner after CI passes on `main`. Job
+  names are unchanged, so the required checks still match.
+
+## 2026-12-17 — PA#4: grading round 2 (Duy)
+
+**Tool:** Claude Code (Opus 5.5 subagent), on branch `fix/pa4-grader-round2`. A second independent grading
+against the PA#4 rubric; criterion 2 bands the held-out p90 at 30 s.
+
+- **Changed:** the first `pa4` tag run (run 49648891710, tag then at `4579f8b`) went red only because
+  Gemini's free tier had used its 500 requests of the day: every ranking call answered `429`, the agent
+  command retried 4 times with 5, 10 and 15 s pauses, and every request took about 30.3 s before falling
+  back. A held-out run like that sits on the 30 s band. Now (`apps/api/src/trip_eval/mod.rs`,
+  `ModelError::is_retryable` in `agent/llm.rs`): a `400`/`401`/`403`/`404` falls back after one call with no
+  pause; a `429`, `408`, `5xx`, timeout or unreachable gateway gets at most 3 attempts with 2 s then 4 s
+  pauses; each attempt at most 12 s (was 40 s); and the whole ranking ends within `RANK_BUDGET` = 20 s
+  (or nine tenths of the 90 s run deadline, if sooner). Worst case 20 s of ranking a request; a gateway
+  that refuses every call fast costs 6 s. A garbage answer still gets 2 attempts, not 3.
+- **Test proven to fail:** with the old ranking code back (old constants, the new constant names only
+  added so the tests compile), `the_ranking_of_one_request_ends_within_its_budget_far_below_30_s` failed
+  (with its constant check skipped, on the measurement: "the run took 81.0s, budget 20s");
+  `a_gateway_that_refuses_the_request_falls_back_at_once` failed (4 calls for a `400`, not 1); and
+  `the_attempts_of_a_full_run_are_bounded_by_the_model_timeout_and_the_deadline` failed (the attempt was
+  given 40 s, over the 20 s budget).
+  With `is_retryable` answering `true` for every 4xx, the unit test
+  `only_a_429_408_5xx_or_transport_error_is_worth_retrying` failed on `400`. Restored, all pass.
+- **Changed:** `three_503s_in_a_row_are_retried_...` became `two_503s_in_a_row_...` (3 attempts now), and
+  the never-recovers test also checks it waits only the two pauses (6 s, was 30 s).
+- **Changed:** README and the `ci.yml` header said four required checks; the ruleset _Protect main_
+  requires five (`lint`, `format`, `typecheck`, `test`, `eval`). `marking.env` is now in `.gitignore`.
+- **Changed (PA4.md):** the runs on `0c5f61c` are kept but titled as before round 2, and the runs on the
+  submitted commit are a `TODO(runs)` to redo, since the agent changed. A known limit of the promo filter
+  (a post's kind is set by the client) and the red-team status (no target assigned as of 2026-12-17) are
+  written out.
+- **Rejected:** retrying a `401` or `404` with back-off "in case": the answer will be the same, and each
+  retry only adds pause time to the request.
+- **Rejected:** a paused tokio clock to make the 20 s budget test fast: it needs the `test-util` feature, a
+  dependency change; the test takes 20 s of real time instead, run alongside the others.
