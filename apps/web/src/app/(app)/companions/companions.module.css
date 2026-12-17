@@ -1,0 +1,640 @@
+/* Bạn đồng hành (F8). Chưa có artboard riêng: theo bố cục và token của Sổ địa điểm
+   (notebook.module.css, artboard so-dia-diem-1) và hộp thoại của components/notebookActions.module.css.
+   Màu là biến của `.shell` trong app.module.css. */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.title {
+  margin: 0;
+  font-size: 44px;
+  line-height: 1.15;
+  color: var(--brand);
+}
+
+.lede {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink-muted);
+}
+
+/* ---------- Công tắc hồ sơ công khai ---------- */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.settingsIcon,
+.emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.settingsIcon {
+  width: 44px;
+  height: 44px;
+}
+
+.settingsText {
+  display: flex;
+  flex: 1 1 240px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settingsTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--brand-dark);
+}
+
+.settingsHint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 18px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.switch:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.switchTrack {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: var(--r-pill);
+  background: var(--meter-track);
+  transition: background 160ms var(--ease-out);
+}
+
+.switchKnob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: transform 160ms var(--ease-out);
+}
+
+.switch[aria-pressed='true'] {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+
+.switch[aria-pressed='true'] .switchTrack {
+  background: var(--brand);
+}
+
+.switch[aria-pressed='true'] .switchKnob {
+  transform: translateX(18px);
+}
+
+/* ---------- Gợi ý ---------- */
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scoredBy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.card:hover {
+  border-color: var(--line);
+  box-shadow: var(--shadow-card);
+}
+
+.cardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cardHead {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cardName {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  color: var(--brand-dark);
+  overflow-wrap: anywhere;
+}
+
+.bio {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.score {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 64px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.score strong {
+  font-size: 24px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.reasons {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent-yellow);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  background: var(--panel);
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.cardFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* ---------- Trạng thái trống ---------- */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  text-align: center;
+}
+
+.emptyIcon {
+  width: 64px;
+  height: 64px;
+  border-radius: var(--r-pill);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 24px;
+  color: var(--brand);
+}
+
+.emptyText {
+  max-width: 44ch;
+  margin: 0 0 4px;
+  color: var(--ink-muted);
+}
+
+/* ---------- Đã chặn ---------- */
+.blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.blockedTitle {
+  margin: 0;
+  font-size: 22px;
+  color: var(--brand);
+}
+
+.blockedHint,
+.blockedEmpty {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.blockedList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.blockedItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.blockedName {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.blockedDate {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+/* ---------- Thông báo ---------- */
+.error {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--r-md);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.notice {
+  margin: 0;
+  font-size: 14px;
+  color: var(--brand-dark);
+}
+
+.notice:empty {
+  display: none;
+}
+
+/* ---------- Nút ---------- */
+.pillButton,
+.outlineButton,
+.textButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: var(--r-pill);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pillButton {
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand) !important;
+}
+
+.pillButton:hover {
+  background: var(--brand-dark);
+}
+
+.outlineButton {
+  border: 1px solid var(--brand);
+  background: var(--surface);
+  color: var(--brand-dark);
+}
+
+.outlineButton:hover {
+  background: var(--brand-soft);
+}
+
+.textButton {
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.textButton:hover {
+  color: var(--danger);
+}
+
+.pillButton:disabled,
+.outlineButton:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.switch:focus-visible,
+.pillButton:focus-visible,
+.outlineButton:focus-visible,
+.textButton:focus-visible,
+.close:focus-visible,
+.radio:has(input:focus-visible),
+.checkbox:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ---------- Hộp thoại báo cáo ---------- */
+.dialog {
+  width: min(520px, calc(100vw - 32px));
+  padding: 28px;
+  border: 0;
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 64px var(--shadow-pop);
+}
+
+/* Trình duyệt cũ không cho ::backdrop thừa hưởng biến của `.shell`, nên màu viết thẳng (--ink, 35%). */
+.dialog::backdrop {
+  background: rgba(24, 36, 30, 0.35);
+}
+
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dialogHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.dialogTitle {
+  flex: 1;
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.25;
+  color: var(--brand);
+  overflow-wrap: anywhere;
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--panel);
+}
+
+.reasonGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.radio,
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.radio:hover,
+.checkbox:hover {
+  background: var(--panel);
+}
+
+.radio input,
+.checkbox input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.textarea {
+  min-height: 112px;
+  padding: 14px 16px 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  resize: vertical;
+}
+
+.textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.counter {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.dialogActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .title {
+    font-size: 34px;
+  }
+  .settings {
+    padding: 14px;
+  }
+  .switch {
+    width: 100%;
+    justify-content: center;
+  }
+  .settings > form {
+    width: 100%;
+  }
+  .card {
+    padding: 14px;
+  }
+  .cardFoot > *,
+  .cardFoot > form > button {
+    flex: 1;
+  }
+  .cardFoot > form {
+    display: flex;
+  }
+  .dialog {
+    padding: 20px;
+  }
+  .dialogTitle {
+    font-size: 21px;
+  }
+}
