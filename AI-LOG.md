@@ -1128,3 +1128,42 @@ against the PA#4 rubric; criterion 2 bands the held-out p90 at 30 s.
   retry only adds pause time to the request.
 - **Rejected:** a paused tokio clock to make the 20 s budget test fast: it needs the `test-util` feature, a
   dependency change; the test takes 20 s of real time instead, run alongside the others.
+
+## 2026-12-17 — PA#4: grading round 3 (Duy)
+
+**Tool:** Claude Code (Opus 5.5 subagent), on branch `fix/pa4-empty-days`. A third independent grading ran
+`agent_eval --no-model` on 432 generated requests (2 to 5 days, morning, day and evening windows,
+individual and group budgets) and scored them with the published `eval.mjs`.
+
+- **Done:** the `TODO(runs)` of round 2: the three full runs on the submitted commit `895dcf4` were made and
+  written into PA4.md in PR #83 (runs 49970816949, 49971175267, 49971591900: 0 plans failing a rule, tool
+  structure 100%, dev p90 0.8 to 1.2 s).
+- **Changed:** `eval.mjs` failed 3 of the 432 with `EMPTY_DAY` (`n5-0369`, `n5-0371`, `n5-0408`): five-day
+  trips with only an evening window (17:00–23:30, 19:00–23:00). Few places are open then, and the greedy
+  scheduler in `apps/api/src/trip_eval/planner.rs` gave all of them to the first days. `schedule` now plans
+  the trip again with one stop a day fewer, down to one, when a date is left empty, and keeps the first plan
+  with a stop on every date. A plan with no empty date is unchanged: the `--no-model` plans of the dev set
+  and our own set are identical before and after, and the 432 go from 3 failures to 0 (the three changed
+  plans keep the same number of stops, spread over the five dates).
+- **Test proven to fail:** `apps/api/tests/trip_eval_empty_day.rs::a_five_day_evening_trip_has_a_stop_on_every_date`
+  (the three requests plus a 17:00–23:00 trip at 100,000 VND, real `data/`, no model) was committed alone
+  before the fix (`02f17ee`) and failed on it:
+
+  ```text
+  "n5-0369: no stop on 2026-12-25",
+  "n5-0369: EMPTY_DAY no stop on 2026-12-25",
+  "n5-0371: no stop on 2026-12-23",
+  "n5-0371: EMPTY_DAY no stop on 2026-12-23",
+  "n5-0408: no stop on 2026-12-24",
+  "n5-0408: EMPTY_DAY no stop on 2026-12-24",
+  "evening-5: no stop on 2026-12-26",
+  "evening-5: EMPTY_DAY no stop on 2026-12-26",
+  ```
+
+  (each `EMPTY_DAY` line appears twice in the output: once from the CLI's `validate_plan`, once from
+  `rules::check` run again on the stops). With the fix it passes.
+
+- **Rejected:** a fixed cap of stops a day for every trip (for example the candidates divided by the
+  days): it would change plans that already passed. The fewer-stops plan is only tried when a date is empty.
+- **Open:** the scheduler change means the agent differs from `895dcf4`; the three full runs are redone
+  on the commit after the fix (PA4.md, `TODO(runs2)`).
