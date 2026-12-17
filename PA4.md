@@ -229,8 +229,8 @@ with the real model; numbers are from each job's `eval-summary.json` artifact.
 
 - **Requests that changed between pass and fail: 0** of 25 across the three runs.
 - **Tool-structure rate:** 100% every run. **Dev p90:** 0.8 s to 1.2 s (own set 0.8 s to 1.1 s). The CI jobs
-  now run on GitHub-hosted runners (PR #79), which reach Gemini faster than the VPS runner did, so these
-  p90s are lower than the 0c5f61c runs above; the agent's own work per request did not grow.
+  now run on GitHub-hosted runners (PR #79), a likely reason why these
+  p90s are lower than in the 0c5f61c runs above (not measured separately); the agent's own work per request did not grow.
 - **Tokens per full run:** 31,717 prompt tokens each time, 2,673 to 2,907 completion tokens: about US$0.016
   per CI run, unchanged.
 - No gateway error in these runs, so the bounded retries were not exercised; their worst case (20 s of
