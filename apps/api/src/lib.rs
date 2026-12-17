@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod auth;
+pub mod companions;
 pub mod config;
 pub mod db;
 pub mod directions;
@@ -39,6 +40,7 @@ use crate::{
         turns::RunningTurns,
     },
     auth::JwtVerifier,
+    companions::{pg::PgCompanionStore, store::CompanionStore},
     config::Config,
     db::Db,
     directions::{
@@ -73,6 +75,8 @@ pub struct AppState {
     pub itineraries: Arc<dyn ItineraryStore>,
     /// The place notebook (docs/contract/notebook.md).
     pub notebook: Arc<dyn NotebookStore>,
+    /// Public profiles, blocks and reports (docs/contract/companions.md).
+    pub companions: Arc<dyn CompanionStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -119,6 +123,7 @@ impl AppState {
             trips: Arc::new(PgTripStore::new(db.clone())),
             itineraries: Arc::new(PgItineraryStore::new(db.clone())),
             notebook: Arc::new(PgNotebookStore::new(db.clone())),
+            companions: Arc::new(PgCompanionStore::new(db.clone())),
             directions: Arc::new(CachedDirections::new(
                 Arc::new(OsrmSource::new(DEFAULT_OSRM_URL)),
                 Arc::new(PgPlaceCoords::new(db.clone())),
@@ -172,6 +177,11 @@ impl AppState {
 
     pub fn with_notebook(mut self, notebook: Arc<dyn NotebookStore>) -> Self {
         self.notebook = notebook;
+        self
+    }
+
+    pub fn with_companions(mut self, companions: Arc<dyn CompanionStore>) -> Self {
+        self.companions = companions;
         self
     }
 
