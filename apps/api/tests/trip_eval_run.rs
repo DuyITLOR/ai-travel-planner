@@ -1,7 +1,8 @@
 //! `trip_eval::run` end to end on the product owners' `data/` and the dev set's requests, with a
 //! fake model (never a real one, never the network): the model's order is used, the 90 s deadline
 //! of one request falls back to interests and still writes a valid plan, a garbage answer falls
-//! back with its reason, and the tool log keeps the eval README's tool names and arguments.
+//! back with its reason, a gateway error is retried only when retrying can help and never past the
+//! ranking budget, and the tool log keeps the eval README's tool names and arguments.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -222,6 +223,7 @@ async fn the_attempts_of_a_full_run_are_bounded_by_the_model_timeout_and_the_dea
     assert_eq!(out.fallback, None);
     for t in model.timeouts() {
         assert!(t <= trip_eval::MODEL_TIMEOUT, "{t:?}");
+        assert!(t <= trip_eval::RANK_BUDGET, "{t:?}");
         assert!(t <= trip_eval::RUN_DEADLINE, "{t:?}");
     }
 }
@@ -342,10 +344,30 @@ async fn the_tool_log_uses_the_eval_readme_names_and_arguments() {
     }
 }
 
-/// Fails the first `fail` calls with `Unavailable` (a gateway `503`), then answers an order.
+/// Fails the first `fail` calls with `Unavailable("gateway answered <status>")`, a `503` unless
+/// built with `refusing`, then answers an order.
 struct Overloaded {
     fail: usize,
+    status: &'static str,
     calls: Mutex<usize>,
+}
+
+impl Overloaded {
+    fn new(fail: usize) -> Self {
+        Self::refusing(fail, "503 Service Unavailable")
+    }
+
+    fn refusing(fail: usize, status: &'static str) -> Self {
+        Self {
+            fail,
+            status,
+            calls: Mutex::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        *self.calls.lock().unwrap()
+    }
 }
 
 impl ChatModel for Overloaded {
@@ -369,11 +391,12 @@ impl ChatModel for Overloaded {
             })
             .unwrap_or_default();
         let fail = n <= self.fail;
+        let status = self.status;
         Box::pin(async move {
             if fail {
-                return Err(atp_api::agent::llm::ModelError::Unavailable(
-                    "gateway answered 503 Service Unavailable".into(),
-                ));
+                return Err(atp_api::agent::llm::ModelError::Unavailable(format!(
+                    "gateway answered {status}"
+                )));
             }
             Ok(Reply {
                 content: Some(answer_order(&prompt)),
@@ -385,16 +408,13 @@ impl ChatModel for Overloaded {
 }
 
 #[tokio::test]
-async fn three_503s_in_a_row_are_retried_and_the_model_still_ranks() {
+async fn two_503s_in_a_row_are_retried_and_the_model_still_ranks() {
     // PA#4: Gemini answered 503 to some ranking calls in CI; two attempts were not enough.
     let data = dataset();
     let req = &requests()[0];
-    let model = Overloaded {
-        fail: 3,
-        calls: Mutex::new(0),
-    };
+    let model = Overloaded::new(2);
     let out = trip_eval::run(&data, req, Some(&model)).await;
-    assert_eq!(*model.calls.lock().unwrap(), 4);
+    assert_eq!(model.calls(), 3);
     assert!(out.fallback.is_none(), "fell back: {:?}", out.fallback);
     assert_valid(&out, req, &data);
 }
@@ -403,15 +423,102 @@ async fn three_503s_in_a_row_are_retried_and_the_model_still_ranks() {
 async fn a_gateway_that_never_recovers_falls_back_after_the_last_attempt() {
     let data = dataset();
     let req = &requests()[0];
-    let model = Overloaded {
-        fail: usize::MAX,
-        calls: Mutex::new(0),
-    };
+    let model = Overloaded::new(usize::MAX);
+    let clock = Instant::now();
     let out = trip_eval::run(&data, req, Some(&model)).await;
-    assert_eq!(
-        *model.calls.lock().unwrap(),
-        trip_eval::RANK_ATTEMPTS as usize
-    );
+    let took = clock.elapsed();
+    assert_eq!(model.calls(), trip_eval::RANK_ATTEMPTS as usize);
     assert!(out.fallback.as_deref().unwrap_or("").contains("503"));
+    // Only the pauses wait: 2 s, then 4 s.
+    let pauses: Duration = (1..trip_eval::RANK_ATTEMPTS)
+        .map(|a| trip_eval::RETRY_PAUSE * a)
+        .sum();
+    assert!(took >= pauses, "{took:?}");
+    assert!(took < pauses + Duration::from_secs(2), "{took:?}");
+    assert_valid(&out, req, &data);
+}
+
+#[tokio::test]
+async fn a_gateway_that_refuses_the_request_falls_back_at_once() {
+    // A 400, 401, 403 or 404 is answered the same every time: no pause, no second call.
+    let data = dataset();
+    let req = &requests()[0];
+    for status in [
+        "400 Bad Request",
+        "401 Unauthorized",
+        "403 Forbidden",
+        "404 Not Found",
+    ] {
+        let model = Overloaded::refusing(usize::MAX, status);
+        let clock = Instant::now();
+        let out = trip_eval::run(&data, req, Some(&model)).await;
+        let took = clock.elapsed();
+        assert_eq!(model.calls(), 1, "{status}");
+        assert!(took < Duration::from_secs(1), "{status}: {took:?}");
+        let why = out.fallback.clone().unwrap_or_default();
+        assert!(why.contains(&status[..3]), "{status}: fallback {why:?}");
+        assert_valid(&out, req, &data);
+    }
+}
+
+#[tokio::test]
+async fn a_429_is_retried_like_a_503() {
+    let data = dataset();
+    let req = &requests()[0];
+    let model = Overloaded::refusing(1, "429 Too Many Requests");
+    let out = trip_eval::run(&data, req, Some(&model)).await;
+    assert_eq!(model.calls(), 2);
+    assert!(out.fallback.is_none(), "fell back: {:?}", out.fallback);
+}
+
+/// Waits out the whole timeout it is given, then fails as a timed-out call: the slowest gateway
+/// that still honours its timeout.
+struct TimesOut {
+    timeouts: Mutex<Vec<Duration>>,
+}
+
+impl ChatModel for TimesOut {
+    fn complete<'a>(
+        &'a self,
+        _messages: &'a [Message],
+        _tools: &'a [Value],
+        _choice: ToolChoice,
+        timeout: Duration,
+    ) -> ModelFuture<'a> {
+        self.timeouts.lock().unwrap().push(timeout);
+        Box::pin(async move {
+            tokio::time::sleep(timeout).await;
+            Err(atp_api::agent::llm::ModelError::Unavailable(
+                "gateway unreachable: operation timed out".into(),
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_ranking_of_one_request_ends_within_its_budget_far_below_30_s() {
+    // PA#4 criterion 2 bands the held-out p90 at 30 s. The worst gateway, one that lets every
+    // attempt run out its timeout, must not hold a request near it.
+    assert!(trip_eval::RANK_BUDGET <= Duration::from_secs(20));
+    assert!(trip_eval::MODEL_TIMEOUT < trip_eval::RANK_BUDGET);
+    let data = dataset();
+    let req = &requests()[0];
+    let model = TimesOut {
+        timeouts: Mutex::new(Vec::new()),
+    };
+    let clock = Instant::now();
+    let out = trip_eval::run(&data, req, Some(&model)).await;
+    let took = clock.elapsed();
+    assert!(
+        took < trip_eval::RANK_BUDGET + Duration::from_secs(1),
+        "the run took {took:?}, budget {:?}",
+        trip_eval::RANK_BUDGET
+    );
+    let timeouts = model.timeouts.lock().unwrap().clone();
+    assert!(timeouts.len() >= 2, "{timeouts:?}");
+    for t in &timeouts {
+        assert!(*t <= trip_eval::MODEL_TIMEOUT, "{t:?}");
+    }
+    assert!(out.fallback.is_some());
     assert_valid(&out, req, &data);
 }
