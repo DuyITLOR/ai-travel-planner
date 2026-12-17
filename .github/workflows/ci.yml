@@ -1,6 +1,6 @@
 # Each job runs exactly one of the commands in README.md / CLAUDE.md, so a red job
-# names the check that failed. lint, format, typecheck and test are the required
-# status checks on `main` (Settings → Branches). No step may use `continue-on-error`,
+# names the check that failed. lint, format, typecheck, test and eval are the five
+# required status checks on `main` (ruleset "Protect main"). No step may use `continue-on-error`,
 # `|| true` or `--passWithNoTests`: a check that cannot fail is not a check.
 # The Rust version is pinned in apps/api/rust-toolchain.toml and here, so a re-run of a tag
 # uses the same clippy and rustfmt.

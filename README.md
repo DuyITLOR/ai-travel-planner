@@ -148,7 +148,8 @@ Mỗi lệnh kiểm tra chạy cả phần TypeScript lẫn Rust.
 
 CI (`.github/workflows/ci.yml`) chạy **đúng các lệnh trên** (bốn lệnh kiểm tra + build), mỗi lệnh một job: `lint` → `pnpm lint`,
 `format` → `pnpm format:check`, `typecheck` → `pnpm typecheck`, `test` → `pnpm test`, cộng job `build` → `pnpm build` (web và api).
-Bốn job đầu là required check của `main`: PR đỏ thì không merge được.
+Ruleset "Protect main" có 5 required check: bốn job đầu và job `eval` (agent CLI chạy model thật trên dev set rồi chấm bằng
+`eval/eval.mjs`, xem _Agent CLI_). Một check đỏ thì PR không merge được.
 
 Clone mới, cài Node 20 + pnpm 10 + rustup, chạy `pnpm install --frozen-lockfile` (như CI) rồi bốn lệnh kiểm tra là xanh; không cần `.env`.
 `pnpm install` không tải toolchain Rust hay crate nào. Để chạy bốn lệnh kiểm tra khi đã ngắt mạng, cài đủ trước khi ngắt:
@@ -265,7 +266,7 @@ cargo build --manifest-path apps/api/Cargo.toml --release --locked --bin agent_e
 ## Quy trình
 
 - Mỗi việc là một issue trên GitHub Projects; nhánh đặt tên `feat/<issue>-mo-ta`, `fix/...`, `chore/...`.
-- Mở PR vào `main`; ruleset "Protect main" chỉ cho merge khi 4 check `lint`, `format`, `typecheck`, `test` xanh. Chưa bắt buộc approval: nhóm 3 người, merge bằng merge commit.
+- Mở PR vào `main`; ruleset "Protect main" chỉ cho merge khi 5 check `lint`, `format`, `typecheck`, `test`, `eval` xanh. Chưa bắt buộc approval: nhóm 3 người, merge bằng merge commit.
 - Không commit `.env` hay key dịch vụ; key chỉ nằm ở backend.
 
 ## Deploy
