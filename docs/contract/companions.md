@@ -140,7 +140,8 @@ mọi người ngay ở lần đọc sau. Chưa lưu hồ sơ du lịch → `404
 
 `200`: Suggestions. Không bao giờ `404`: thiếu hồ sơ hay chưa công khai là một `state`. Người được gợi ý là
 người đã công khai, không phải người gọi, và không có lượt chặn nào giữa hai người (ai chặn ai cũng vậy).
-Mỗi lần đọc chấm lại điểm; hai lần đọc có thể ra điểm khác nhau khi model chấm.
+Điểm luật được tính lại mỗi lần đọc; điểm model được dùng lại theo mục 5 bước 5, nên hai lần đọc chỉ ra
+điểm model khác nhau khi đã hết hạn dùng lại hoặc ứng viên đã đổi. `HEAD` không gọi model.
 
 ### 4.3 `GET /me/blocks` — người gọi đã chặn ai
 
@@ -183,6 +184,10 @@ Rồi:
 3. Model cho điểm **mọi** ứng viên được gửi → `scoredBy: "model"` với điểm đó. Không có model, model lỗi, hết
    giờ, hay thiếu điểm của một ứng viên → `scoredBy: "rules"` với điểm luật của mọi ứng viên.
 4. Xếp theo điểm, trả 20 người đầu. `reasons` và `sharedInterests` luôn do code tính, kể cả khi model chấm.
+5. Điểm model của cùng người gọi và cùng ứng viên được dùng lại tối đa **10 phút**, không gọi model lại.
+   "Cùng ứng viên" là cùng danh sách gửi ở bước 2 (cùng người, cùng mã) và cùng mã của A: ai đó chặn, bỏ
+   chặn, công khai, ẩn hay đổi hồ sơ du lịch làm danh sách đổi, và lần đọc sau gọi model lại. Chỉ điểm khi
+   model chấm đủ (bước 3) được dùng lại; lần rơi về điểm luật thì không.
 
 Request tới model ở đây **không** được ghi vào nhật ký prompt của Agent (`AGENT_PROMPT_LOG`,
 `docs/contract/agent.md` mục 4.9): nhật ký đó chỉ có lượt của Agent.
@@ -195,3 +200,4 @@ lạ, hiện được mã lạ, và xử lý `type` lạ theo `status`.
 | Ngày        | Thay đổi |
 | ----------- | -------- |
 | 18 Dec 2026 | Bản đầu. |
+| 18 Dec 2026 | Mục 5 bước 5: điểm model được dùng lại tối đa 10 phút; `HEAD` không gọi model. |
