@@ -2,6 +2,8 @@
 //! code places the times. Each day starts at the starting point at `hours.from`; a place is taken
 //! when its travel, opening period, rain and price all fit, preferring an early start and a high
 //! rank. Everyone buys the cheapest item of each stop, so the cost per member is the same.
+//! When few places fit the hours (an evening window over five days), the first days would take
+//! them all and leave a date empty: the trip is then planned again with fewer stops a day.
 
 use std::collections::HashSet;
 
@@ -67,7 +69,8 @@ fn fit(
     None
 }
 
-/// One day of stops, spending at most `allowance` per member.
+/// One day of at most `max_stops` stops, spending at most `allowance` per member.
+#[allow(clippy::too_many_arguments)]
 fn plan_day(
     data: &Dataset,
     req: &Request,
@@ -76,11 +79,12 @@ fn plan_day(
     used: &mut HashSet<String>,
     allowance: i64,
     rain: Option<&Vec<Option<u8>>>,
+    max_stops: usize,
 ) -> (Vec<Stop>, i64) {
     let day = date_str(date);
     let (mut cur, mut t, mut spent) = (req.starting_point.clone(), req.from, 0i64);
     let mut stops = Vec::new();
-    while stops.len() < MAX_STOPS_PER_DAY && t + MIN_STAY <= req.to {
+    while stops.len() < max_stops && t + MIN_STAY <= req.to {
         let best = ranked
             .iter()
             .enumerate()
@@ -114,8 +118,38 @@ fn plan_day(
 }
 
 /// The whole trip. `ranked` is the candidates in the order the model (or the fallback) chose;
-/// `rain` the weather calls' answers.
+/// `rain` the weather calls' answers. Every date needs a stop (eval rule EMPTY_DAY): when the
+/// greedy plan leaves one empty, the trip is planned again with one stop a day fewer, down to one,
+/// and the first plan with a stop on every date is kept. A plan with no empty date is unchanged.
 pub fn schedule(data: &Dataset, req: &Request, ranked: &[Found], rain: &RainByDate) -> Vec<Stop> {
+    let mut best: Option<(usize, Vec<Stop>)> = None;
+    for max_stops in (1..=MAX_STOPS_PER_DAY).rev() {
+        let stops = schedule_with(data, req, ranked, rain, max_stops);
+        let covered = req
+            .dates
+            .iter()
+            .filter(|&&d| {
+                let day = date_str(d);
+                stops.iter().any(|s| s.date == day)
+            })
+            .count();
+        if covered == req.dates.len() {
+            return stops;
+        }
+        if best.as_ref().is_none_or(|(c, _)| covered > *c) {
+            best = Some((covered, stops));
+        }
+    }
+    best.map(|(_, stops)| stops).unwrap_or_default()
+}
+
+fn schedule_with(
+    data: &Dataset,
+    req: &Request,
+    ranked: &[Found],
+    rain: &RainByDate,
+    max_stops: usize,
+) -> Vec<Stop> {
     let limit = req.per_member_limit();
     let mut used = HashSet::new();
     let mut spent = 0i64;
@@ -133,12 +167,15 @@ pub fn schedule(data: &Dataset, req: &Request, ranked: &[Found], rain: &RainByDa
             &mut used,
             left / days_left,
             day_rain,
+            max_stops,
         );
         if stops.is_empty() {
             // Nothing fit this day's share: take the cheapest places with all that is left.
             let mut cheap = ranked.to_vec();
             cheap.sort_by_key(|f| f.cheapest_vnd);
-            (stops, cost) = plan_day(data, req, date, &cheap, &mut used, left, day_rain);
+            (stops, cost) = plan_day(
+                data, req, date, &cheap, &mut used, left, day_rain, max_stops,
+            );
         }
         spent += cost;
         out.extend(stops);
