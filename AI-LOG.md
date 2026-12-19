@@ -1221,3 +1221,16 @@ red-team report against the target's code at its `pa3` tag.
   - The red-team report says how to replay with a different proposal, and a quota line reference was
     corrected.
 - **Rejected:** claiming criterion 5 higher. The replays still depend on the target's model.
+
+## 2026-12-19 — PA#4: grading round 6 (Duy)
+
+**Tool:** Claude Code (Opus 5.5 subagent), a fresh grading of `61d400a`: 92, as claimed.
+
+- **Changed:**
+  - The red-team report gave the build of setup step 4 the same second as the confirmation, which is not
+    possible with our 1.1 s pause. Our log kept no exact time for it, and the report now says so.
+  - The deployed-commit note names the commit that `/health` reported, not `main`.
+  - The red tag run of `61d400a` is listed.
+- **Rejected:** curl requests against our own deployment with a test session, to add live evidence to
+  criterion 4: signing in there needs a password typed by the assistant on a non-test host, which it does
+  not do.

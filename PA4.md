@@ -138,10 +138,12 @@ of the earlier tag commits, all with the same agent code, on all 25 requests:
   was red only on `own o09: no model answer` (0 of 25 plans failing a rule); the re-run, attempt 2
   ([job 155749092738](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50476023044/job/155749092738)),
   was green (dev: 0 of 12, 75/75, p90 0.9 s; own: 0 of 13, 82/82, p90 0.9 s).
+- `61d400a`: run 50477334310, red only on `own o11: no model answer` after a `429` (0 of 25 plans failing a
+  rule).
 - `4579f8b` (run 49648891710) and `dab7c1f` (run 49978216148) were red on Gemini's daily quota (`429`), not on
   a rule.
 
-**Deployed commit.** From 2026-12-19 the deployment runs `main` (`aa5090d` on `/health` that day), which
+**Deployed commit.** On 2026-12-19 the deployment ran `aa5090d` (its `/health`), a `main` commit that
 merges the F8 companions feature with the PA#4 commits. F8 adds `apps/api/src/companions/`,
 `routes/companions.rs`, a migration and a web page, and wires them in (`lib.rs`, `problem.rs`, `routes/mod.rs`,
 `Cargo.toml`, the web layout and `packages/shared`). It does not change the agent, the schedule, Save or the
