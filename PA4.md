@@ -128,14 +128,24 @@ date; a plan with no empty date is unchanged (the dev and own plans are identica
 (failed before the fix with an empty last or middle date in all four of its requests).
 
 CI run for the tag: the agent code of the tag is that of `05afe1c` (the commits after it change only
-documentation), measured in [After the empty-day fix](#after-the-empty-day-fix). Its green `eval` job on all
-25 requests: [run 50473889936, job 155740857183](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50473889936/job/155740857183)
-(dev: 0 of 12 failing a rule, tool structure 75/75, p90 4.9 s; own: 0 of 13, 82/82, p90 3.1 s). Earlier
-tag runs 49648891710 and 49978216148 were red on Gemini's daily quota (`429`), not on a rule.
+documentation), measured in [After the empty-day fix](#after-the-empty-day-fix). Pushing the tag starts a
+CI run on the tag commit itself; the docs cannot name that run, since they are part of the commit. The runs
+of the earlier tag commits, all with the same agent code, on all 25 requests:
 
-**Deployed commit.** From 2026-12-19 the deployment runs `main` (`aa5090d`, `/health`), which adds the F8
-companions feature on top of the tag. It adds new files and routes only (`apps/api/src/companions/`,
-`routes/companions.rs`); the agent, the schedule, Save and the validator are the tagged code.
+- `af766d0`: [run 50473889936, job 155740857183](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50473889936/job/155740857183),
+  green (dev: 0 of 12 failing a rule, tool structure 75/75, p90 4.9 s; own: 0 of 13, 82/82, p90 3.1 s).
+- `c627a13`: run 50476023044. Attempt 1 ([job 155747497539](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50476023044/job/155747497539))
+  was red only on `own o09: no model answer` (0 of 25 plans failing a rule); the re-run, attempt 2
+  ([job 155749092738](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50476023044/job/155749092738)),
+  was green (dev: 0 of 12, 75/75, p90 0.9 s; own: 0 of 13, 82/82, p90 0.9 s).
+- `4579f8b` (run 49648891710) and `dab7c1f` (run 49978216148) were red on Gemini's daily quota (`429`), not on
+  a rule.
+
+**Deployed commit.** From 2026-12-19 the deployment runs `main` (`aa5090d` on `/health` that day), which
+merges the F8 companions feature with the PA#4 commits. F8 adds `apps/api/src/companions/`,
+`routes/companions.rs`, a migration and a web page, and wires them in (`lib.rs`, `problem.rs`, `routes/mod.rs`,
+`Cargo.toml`, the web layout and `packages/shared`). It does not change the agent, the schedule, Save or the
+validator, which are the tagged code.
 
 ## Blocked PR
 
@@ -344,12 +354,13 @@ data and the validator checks every rule of `eval.mjs` (hours, travel, rain abov
 lowest cap, the total, items). Before a merge, the `eval` job runs the real model on 17 requests (25 on
 the tag) and `eval.mjs` must say `PASS`. Our numbers: the PA#3 dev run had 0 plans over a cap or the
 total, 0 violations, 75/75 tool calls with the correct structure, p90 5.1 s, slowest 7.4 s, at most 10
-tool calls in a plan; the web group run used 7 of 12 tool calls and 6.9 of 90 s and came to 231,000 a
-person against the lowest cap of 300,000. In PA#4 CI the gate ran the real model on every pull request: in the three full
+tool calls in a plan; the web group run (`runs/web/group`, a local test group with caps 350,000 / 300,000 /
+400,000, not the grading group above) used 7 of 12 tool calls and 6.9 of 90 s and came to 231,000 a person
+against its lowest cap of 300,000. In PA#4 CI the gate ran the real model on every pull request: in the three full
 runs of `d368764`, 0 rule violations in 75 plans, dev p90 6.7 s to 15.5 s; in the three full runs of
 `0c5f61c`, 0 plans failing a rule and dev p90 2.4 s to 6.6 s; for the submitted agent `05afe1c`, in three full runs
 (49974741147, 49975170112, 49975596681) 0 of 12 dev plans failing a rule and dev p90 0.9 s to 1.0 s, and on
-the tag (run 50473889936) 0 of 25 plans failing a rule, dev p90 4.9 s; and it went red on PR #73 when
+the earlier tag commits (runs 50473889936 and 50476023044) 0 of 25 plans failing a rule, dev p90 0.9 s to 4.9 s; and it went red on PR #73 when
 the agent planned a group to its highest cap (`OVER_CAP` on `o12` and `d03`). What code cannot know is whether the places fit the group:
 `eval.mjs` does not score interests, so only the user can judge that.
 

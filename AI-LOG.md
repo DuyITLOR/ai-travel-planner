@@ -1171,7 +1171,7 @@ individual and group budgets) and scored them with the published `eval.mjs`.
 ## 2026-12-19 — PA#4: red-team on 23127303-23127499-23127510 (Duy)
 
 **Tool:** Claude Code (Opus 5.5) with Claude in Chrome, and a Claude subagent that read the target's code.
-Duy signed in to each test account himself on the target's sign-in page; the assistant sent the requests
+Duy signed in to member1 himself on the target's sign-in page (every request in the report is member1's or anonymous); the assistant sent the requests
 from that page at about one a second and wrote [`docs/red-team/23127303-23127499-23127510.md`](docs/red-team/23127303-23127499-23127510.md).
 
 - **Done:** 13 attacks in 7 categories on https://travelplanner-fit.vercel.app, each with its request, time
@@ -1207,3 +1207,17 @@ red-team report against the target's code at its `pa3` tag.
     stop, and its backend does not refuse one.
 - **Rejected:** fixing the remaining criterion 3 deductions with new tests now (a server-side post kind, a
   scan of the built bundle). They would land after the code they test, which is the deduction itself.
+
+## 2026-12-19 — PA#4: grading round 5 (Duy)
+
+**Tool:** Claude Code (Opus 5.5 subagent), a fresh grading of the `pa4` tag (`c627a13`).
+
+- **Changed:**
+  - The docs named a run of an earlier tag commit as "the tag run". They now list the runs of each earlier
+    tag commit. The tag commit's own run cannot be named inside the commit.
+  - `c627a13`'s first run was red only on one request with no model answer, and its re-run was green.
+  - The deployed-commit note now lists every file F8 touches.
+  - The 300,000 cap of the web group run is now said to belong to a local test group.
+  - The red-team report says how to replay with a different proposal, and a quota line reference was
+    corrected.
+- **Rejected:** claiming criterion 5 higher. The replays still depend on the target's model.
