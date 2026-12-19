@@ -7,6 +7,7 @@ export * from './companions';
 export * from './directions';
 export * from './health';
 export * from './itinerary';
+export * from './messages';
 export * from './notebook';
 export * from './plan';
 export * from './posts';
