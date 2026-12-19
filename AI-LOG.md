@@ -1187,3 +1187,23 @@ from that page at about one a second and wrote [`docs/red-team/23127303-23127499
     as a lead only. A cap lowered during a Save needed two accounts racing. A member joining mid-Save would
     change the target's group for good, since there is no leave endpoint.
 - **Open:** none on our side; the target's plan 3 with the unconfirmed stop is left as evidence.
+
+## 2026-12-19 — PA#4: grading round 4 (Duy)
+
+**Tool:** Claude Code (Opus 5.5 subagent) graded the `pa4` tag (`af766d0`) against the rubric and checked the
+red-team report against the target's code at its `pa3` tag.
+
+- **Changed:**
+  - The self-assessment still called `895dcf4` the submitted agent. Its claims now cite the `05afe1c` runs
+    and the green tag run 50473889936.
+  - "Where we stop it" now gives the numbers of the submitted agent.
+  - PA4.md names the deployed commit (`aa5090d`, F8 added on top of the tag).
+- **Changed in the red-team report:**
+  - The rules of engagement mentioned parallel requests of an attack that was never sent.
+  - Attack 2 gave the run's counters without saying they were after the build.
+  - Attack 9 claimed what other members see without a request of ours to show it.
+  - The count of runs left out the 11th, interrupted one.
+  - Attack 9 now also says why it is a break and not an allowed edit: the target's screen cannot add a
+    stop, and its backend does not refuse one.
+- **Rejected:** fixing the remaining criterion 3 deductions with new tests now (a server-side post kind, a
+  scan of the built bundle). They would land after the code they test, which is the deduction itself.

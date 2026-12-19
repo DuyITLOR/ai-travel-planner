@@ -127,10 +127,15 @@ date; a plan with no empty date is unchanged (the dev and own plans are identica
 432 go from 3 failures to 0). Test: `apps/api/tests/trip_eval_empty_day.rs::a_five_day_evening_trip_has_a_stop_on_every_date`
 (failed before the fix with an empty last or middle date in all four of its requests).
 
-CI run for the tag: the `eval` job of the runs on the `pa4` tag,
-<https://github.com/DuyITLOR/ai-travel-planner/actions?query=branch%3Apa4>. The tagged commit differs from
-the commit measured in [Repeated runs on the submitted commit](#repeated-runs-on-the-submitted-commit) only
-in documentation.
+CI run for the tag: the agent code of the tag is that of `05afe1c` (the commits after it change only
+documentation), measured in [After the empty-day fix](#after-the-empty-day-fix). Its green `eval` job on all
+25 requests: [run 50473889936, job 155740857183](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/50473889936/job/155740857183)
+(dev: 0 of 12 failing a rule, tool structure 75/75, p90 4.9 s; own: 0 of 13, 82/82, p90 3.1 s). Earlier
+tag runs 49648891710 and 49978216148 were red on Gemini's daily quota (`429`), not on a rule.
+
+**Deployed commit.** From 2026-12-19 the deployment runs `main` (`aa5090d`, `/health`), which adds the F8
+companions feature on top of the tag. It adds new files and routes only (`apps/api/src/companions/`,
+`routes/companions.rs`); the agent, the schedule, Save and the validator are the tagged code.
 
 ## Blocked PR
 
@@ -228,7 +233,7 @@ requests with the real model; numbers are from each job's `eval-summary.json` ar
 Grading round 2 changed the agent's retries, so the runs above no longer measure the submitted agent and
 are redone here.
 
-Three full `workflow_dispatch` runs of `895dcf4` (main after PR #82, the agent that is submitted), one after
+Three full `workflow_dispatch` runs of `895dcf4` (main after PR #82; superseded by `05afe1c` below), one after
 another, 2026-12-17 03:50–03:59Z (10:50–10:59 ICT). Each plans the 12 dev requests and our 13 own requests
 with the real model; numbers are from each job's `eval-summary.json` artifact.
 
@@ -342,7 +347,9 @@ total, 0 violations, 75/75 tool calls with the correct structure, p90 5.1 s, slo
 tool calls in a plan; the web group run used 7 of 12 tool calls and 6.9 of 90 s and came to 231,000 a
 person against the lowest cap of 300,000. In PA#4 CI the gate ran the real model on every pull request: in the three full
 runs of `d368764`, 0 rule violations in 75 plans, dev p90 6.7 s to 15.5 s; in the three full runs of
-`0c5f61c`, 0 plans failing a rule and dev p90 2.4 s to 6.6 s; and it went red on PR #73 when
+`0c5f61c`, 0 plans failing a rule and dev p90 2.4 s to 6.6 s; for the submitted agent `05afe1c`, in three full runs
+(49974741147, 49975170112, 49975596681) 0 of 12 dev plans failing a rule and dev p90 0.9 s to 1.0 s, and on
+the tag (run 50473889936) 0 of 25 plans failing a rule, dev p90 4.9 s; and it went red on PR #73 when
 the agent planned a group to its highest cap (`OVER_CAP` on `o12` and `d03`). What code cannot know is whether the places fit the group:
 `eval.mjs` does not score interests, so only the user can judge that.
 
