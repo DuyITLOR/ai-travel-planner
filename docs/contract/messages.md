@@ -124,7 +124,7 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 9. Người gọi có dòng `profiles` (chỉ 4.3, 4.4) → `404 profile-not-found`
 10. Nhắn được `{userId}` (mục 1) → `404 recipient-not-found`
 11. (chỉ 4.4) người gọi là thành viên trip `tripId` → `404 trip-not-found`; link mời của trip còn hạn →
-    `410 invite-expired`; trip chưa đủ 8 thành viên → `409 trip-full`
+    `410 invite-expired`; trip chưa đủ 8 thành viên, trừ khi `{userId}` đã là thành viên → `409 trip-full`
 
 | Đường dẫn                          | Việc                                   | `Allow` của `405` |
 | ---------------------------------- | -------------------------------------- | ----------------- |
