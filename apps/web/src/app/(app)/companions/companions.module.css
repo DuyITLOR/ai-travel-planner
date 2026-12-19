@@ -296,6 +296,11 @@
   margin-top: auto;
 }
 
+/* "Nhắn tin" đứng đầu bên trái; Báo cáo và Chặn dồn về phải. */
+.messageButton {
+  margin-right: auto;
+}
+
 /* ---------- Trạng thái trống ---------- */
 .empty {
   display: flex;
