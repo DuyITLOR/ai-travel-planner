@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useId, useState } from 'react';
+import { useActionState, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ChatIcon } from '@/components/icons/ChatIcon';
 import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
-import { TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
+import { TRAVEL_PROFILE_PATH, messagePath } from '@/lib/auth/routes';
 import { type ActionState, changeBlock, setPublic } from '@/lib/companions/actions';
 import { lora } from '@/lib/fonts';
 import { ReportDialog } from './ReportDialog';
+import { ScanDialog, type ScanPhase } from './ScanDialog';
 import styles from './companions.module.css';
 
 /** Một người được gợi ý, đã định dạng trên server. */
@@ -59,6 +61,17 @@ export function CompanionsView({
   );
   // Lifted out of the card: reporting with "Chặn luôn người này" removes the card it came from.
   const [reportNotice, setReportNotice] = useState('');
+  // Turning public on reloads the suggestions, which waits for the model: show the scan dialog
+  // from the submit until the action (and the revalidated page with the new rows) has finished.
+  const [scan, setScan] = useState<ScanPhase>('closed');
+  const closeScan = useCallback(() => setScan('closed'), []);
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !publicPending) {
+      setScan((s) => (s === 'scanning' ? (publicState.error ? 'closed' : 'done') : s));
+    }
+    wasPending.current = publicPending;
+  }, [publicPending, publicState.error]);
 
   return (
     <>
@@ -81,7 +94,12 @@ export function CompanionsView({
             Điền hồ sơ du lịch
           </Link>
         ) : (
-          <form action={publicAction}>
+          <form
+            action={publicAction}
+            onSubmit={() => {
+              if (!isPublic) setScan('scanning');
+            }}
+          >
             <input type="hidden" name="isPublic" value={isPublic ? '0' : '1'} />
             <button
               type="submit"
@@ -97,6 +115,7 @@ export function CompanionsView({
           </form>
         )}
       </section>
+      <ScanDialog phase={scan} found={rows.length} scoredBy={scoredBy} onClose={closeScan} />
       {publicState.error && (
         <p role="alert" className={styles.error}>
           {publicState.error}
@@ -188,6 +207,14 @@ export function CompanionsView({
                 )}
 
                 <div className={styles.cardFoot}>
+                  <Link
+                    href={messagePath(r.userId)}
+                    className={`${styles.pillButton} ${styles.messageButton}`}
+                    aria-label={`Nhắn tin cho ${r.name}`}
+                  >
+                    <ChatIcon size={20} />
+                    Nhắn tin
+                  </Link>
                   <ReportDialog userId={r.userId} name={r.name} onReported={setReportNotice} />
                   <form action={blockAction}>
                     <input type="hidden" name="userId" value={r.userId} />
@@ -228,8 +255,8 @@ export function CompanionsView({
           Đã chặn
         </h2>
         <p className={styles.blockedHint}>
-          Người bị chặn và bạn không thấy nhau trong gợi ý. Tên và bài đăng cộng đồng vẫn hiện như
-          bình thường.
+          Người bị chặn và bạn không thấy nhau trong gợi ý, và không nhắn tin được cho nhau. Tên và
+          bài đăng cộng đồng vẫn hiện như bình thường.
         </p>
         {blocked.length === 0 ? (
           <p className={styles.blockedEmpty}>Bạn chưa chặn ai.</p>

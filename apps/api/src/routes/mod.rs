@@ -3,6 +3,7 @@ mod companions;
 mod directions;
 mod health;
 mod itineraries;
+mod messages;
 mod notebook;
 mod plans;
 mod posts;
@@ -192,6 +193,21 @@ pub fn router() -> Router<AppState> {
         .route(
             "/me/reports/{user_id}",
             put(companions::report).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        // Nhắn tin 1-1: docs/contract/messages.md.
+        .route(
+            "/messages",
+            get(messages::conversations).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/messages/{user_id}",
+            get(messages::thread)
+                .post(messages::send)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, POST")),
+        )
+        .route(
+            "/messages/{user_id}/trip-invite",
+            post(messages::invite).fallback(|| posts::method_not_allowed("POST")),
         )
         // Thời tiết: docs/contract/weather.md.
         .route(

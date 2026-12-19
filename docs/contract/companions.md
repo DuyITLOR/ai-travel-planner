@@ -1,7 +1,8 @@
 # Tìm bạn đồng hành (`/me/companion`, `/companions/suggestions`, `/me/blocks`, `/me/reports`) — contract, version 1
 
 Tìm bạn đồng hành (F8): người dùng **bật hồ sơ công khai**, xem danh sách người cũng bật công khai xếp theo
-**điểm hợp nhau** 0–100 (AI chấm, có lý do), **chặn** và **báo cáo** một người. Không có nhắn tin.
+**điểm hợp nhau** 0–100 (AI chấm, có lý do), **chặn** và **báo cáo** một người. Nhắn tin 1-1 và mời vào nhóm
+từ thẻ gợi ý: `docs/contract/messages.md`.
 
 Mặc định **không** công khai. Chỉ người bật công khai mới xuất hiện trong gợi ý, và chỉ người bật công khai
 mới xem được gợi ý (có qua có lại). Hồ sơ du lịch (`docs/contract/travel-profile.md`) vẫn riêng tư: api đọc
@@ -19,8 +20,10 @@ Test: `apps/api/tests/companions_contract.rs` đọc bảng lỗi ở mục 2 c�
   (16384 byte), là một object. Trường lạ bị bỏ qua.
 - Người gọi luôn là `sub` của token. `{userId}` trên đường dẫn chỉ nói chặn hay báo cáo **ai**; nó không bao
   giờ cho thêm quyền. `{userId}` là UUID dạng có gạch, 36 ký tự.
-- Chặn chỉ ẩn hai người khỏi **gợi ý bạn đồng hành** của nhau. Tên, giới thiệu và ảnh đại diện vẫn hiện ở bài
-  đăng cộng đồng và review (`profiles` đọc công khai, `docs/contract/posts.md`).
+- Chặn ẩn hai người khỏi **gợi ý bạn đồng hành** của nhau, và ẩn **cuộc trò chuyện 1-1** của hai người với cả
+  hai: không ai gửi được tin cho người kia nữa (`docs/contract/messages.md` mục 1). Người bị chặn không được
+  báo, nhưng thẻ gợi ý và cuộc trò chuyện đang có biến mất, nên họ có thể đoán mình bị chặn. Tên, giới thiệu
+  và ảnh đại diện vẫn hiện ở bài đăng cộng đồng và review (`profiles` đọc công khai, `docs/contract/posts.md`).
 
 ## 2. Lỗi
 
@@ -201,3 +204,4 @@ lạ, hiện được mã lạ, và xử lý `type` lạ theo `status`.
 | ----------- | -------- |
 | 18 Dec 2026 | Bản đầu. |
 | 18 Dec 2026 | Mục 5 bước 5: điểm model được dùng lại tối đa 10 phút; `HEAD` không gọi model. |
+| 19 Dec 2026 | Có nhắn tin 1-1 (`docs/contract/messages.md`). Mục 1: chặn cũng ẩn cuộc trò chuyện của hai người và dừng nhắn tin. |

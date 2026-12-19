@@ -296,6 +296,11 @@
   margin-top: auto;
 }
 
+/* "Nhắn tin" đứng đầu bên trái; Báo cáo và Chặn dồn về phải. */
+.messageButton {
+  margin-right: auto;
+}
+
 /* ---------- Trạng thái trống ---------- */
 .empty {
   display: flex;
@@ -605,6 +610,203 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+/* ---------- Hộp thoại "AI đang rà danh sách" (bật công khai) ---------- */
+.scanDialog {
+  position: relative;
+  width: min(420px, calc(100vw - 32px));
+  padding: 36px 28px 28px;
+  text-align: center;
+}
+
+.scanDialog[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  animation: scan-pop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.scanClose {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.radar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 148px;
+  margin-bottom: 8px;
+}
+
+.radarRing {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--brand);
+  border-radius: 50%;
+  opacity: 0;
+  animation: radar-ring 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.radarRing:nth-child(2) {
+  animation-delay: 0.8s;
+}
+
+.radarRing:nth-child(3) {
+  animation-delay: 1.6s;
+}
+
+.radarSweep {
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 280deg,
+    var(--brand-soft) 340deg,
+    var(--brand) 360deg
+  );
+  opacity: 0.55;
+  animation: radar-sweep 1.6s linear infinite;
+}
+
+.radarCore {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow-pop);
+  animation: radar-core 1.2s ease-in-out infinite alternate;
+}
+
+.radarCore strong {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.radar[data-done='true'] .radarRing,
+.radar[data-done='true'] .radarSweep {
+  animation: none;
+  opacity: 0;
+}
+
+.radar[data-done='true'] .radarCore {
+  animation: scan-pop 320ms cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+.scanTitle {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.25;
+  color: var(--brand);
+}
+
+.scanStatus {
+  min-height: 3em;
+  margin: 0;
+  color: var(--ink-muted);
+  line-height: 1.5;
+  animation: scan-fade 320ms ease-out;
+}
+
+.scanSteps {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scanSteps li {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  transition:
+    width 240ms ease,
+    background-color 240ms ease;
+}
+
+.scanSteps li[data-past='true'] {
+  background: var(--brand);
+}
+
+.scanSteps li[data-active='true'] {
+  width: 24px;
+  border-radius: 4px;
+  background: var(--brand);
+}
+
+@keyframes radar-ring {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes radar-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes radar-core {
+  to {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes scan-pop {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes scan-fade {
+  from {
+    transform: translateY(4px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scanDialog[open],
+  .radarCore,
+  .radar[data-done='true'] .radarCore,
+  .scanStatus {
+    animation: none;
+  }
+  .radarRing,
+  .radarSweep {
+    animation: none;
+  }
+  .radarRing:first-child {
+    opacity: 0.35;
+  }
+  .scanSteps li {
+    transition: none;
+  }
 }
 
 @media (max-width: 720px) {

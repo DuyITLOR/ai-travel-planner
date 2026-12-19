@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { type ReactNode, Suspense } from 'react';
 import { DataCredits } from '@/components/DataCredits';
 import { BookmarkIcon } from '@/components/icons/BookmarkIcon';
+import { ChatIcon } from '@/components/icons/ChatIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UserPlusIcon } from '@/components/icons/UserPlusIcon';
@@ -13,6 +14,7 @@ import { LogoMark } from '@/components/LogoMark';
 import {
   COMPANIONS_PATH,
   ITINERARY_PATH,
+  MESSAGES_PATH,
   NOTEBOOK_PATH,
   SIGN_IN_PATH,
   TRIPS_PATH,
@@ -90,6 +92,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <NavLink href={COMPANIONS_PATH} className={styles.navLink}>
             <UserPlusIcon size={22} />
             <span className={styles.navLabel}>Bạn đồng hành</span>
+          </NavLink>
+          <NavLink href={MESSAGES_PATH} className={styles.navLink}>
+            <ChatIcon size={22} />
+            <span className={styles.navLabel}>Tin nhắn</span>
           </NavLink>
           <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
             <FlagIcon size={22} />
