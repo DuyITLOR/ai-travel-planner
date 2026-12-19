@@ -305,7 +305,8 @@ impl MessageStore for InMemoryMessageStore {
             if stored.expired {
                 return Err(StoreError::InviteExpired);
             }
-            if stored.members.len() >= MAX_MEMBERS {
+            // Contract 4.4 step 11: a recipient already in the trip still gets the invite.
+            if stored.members.len() >= MAX_MEMBERS && !stored.members.contains(&other) {
                 return Err(StoreError::TripFull);
             }
             let snapshot = InviteSnapshot {
