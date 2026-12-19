@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod directions;
 pub mod itineraries;
+pub mod messages;
 pub mod notebook;
 pub mod plans;
 pub mod posts;
@@ -49,6 +50,7 @@ use crate::{
         store::{PgPlaceCoords, PlaceCoords},
     },
     itineraries::{pg::PgItineraryStore, store::ItineraryStore},
+    messages::{pg::PgMessageStore, store::MessageStore},
     notebook::{pg::PgNotebookStore, store::NotebookStore},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
@@ -79,6 +81,8 @@ pub struct AppState {
     pub companions: Arc<dyn CompanionStore>,
     /// The model's companion scores per caller, reused for 10 minutes (companions.md section 5).
     pub companion_scores: Arc<ScoreCache>,
+    /// Direct messages and trip invites (docs/contract/messages.md).
+    pub messages: Arc<dyn MessageStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -127,6 +131,7 @@ impl AppState {
             notebook: Arc::new(PgNotebookStore::new(db.clone())),
             companions: Arc::new(PgCompanionStore::new(db.clone())),
             companion_scores: Arc::new(ScoreCache::default()),
+            messages: Arc::new(PgMessageStore::new(db.clone())),
             directions: Arc::new(CachedDirections::new(
                 Arc::new(OsrmSource::new(DEFAULT_OSRM_URL)),
                 Arc::new(PgPlaceCoords::new(db.clone())),
@@ -185,6 +190,11 @@ impl AppState {
 
     pub fn with_companions(mut self, companions: Arc<dyn CompanionStore>) -> Self {
         self.companions = companions;
+        self
+    }
+
+    pub fn with_messages(mut self, messages: Arc<dyn MessageStore>) -> Self {
+        self.messages = messages;
         self
     }
 
