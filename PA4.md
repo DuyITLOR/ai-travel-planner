@@ -370,6 +370,11 @@ cost 10 to 20 and stop nothing the validator does not already stop.
 
 ## Red-team
 
-As of 2026-12-17 the lecturer has not assigned us a target team, so there is no red-team report and
-criterion 5 is claimed at 0 in [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md). If a target is
-assigned, the report will go in `docs/red-team/<target's student IDs>.md`.
+The lecturer posted the targets on 2026-12-18 and moved PA#4 to 2026-12-23. Our target is team
+23127303-23127499-23127510, deployment https://travelplanner-fit.vercel.app, repository
+NTTH7419/travel-planner at tag `pa3`. The report is
+[`docs/red-team/23127303-23127499-23127510.md`](docs/red-team/23127303-23127499-23127510.md): 13 attacks in 7
+categories (the key, prompt injection, money and caps, the validator, the confirmations and Save,
+authorization, the limits), each with the exact request, the time and the answer. 12 held. One broke, found by
+reading the target's code: Save accepts a place that was never in the confirmed proposal
+(`selectionViolations` checks only pins and removals), so a schedule with an unconfirmed stop reached the group.

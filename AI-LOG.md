@@ -1167,3 +1167,23 @@ individual and group budgets) and scored them with the published `eval.mjs`.
   days): it would change plans that already passed. The fewer-stops plan is only tried when a date is empty.
 - **Open:** the scheduler change means the agent differs from `895dcf4`; the three full runs are redone
   on the commit after the fix (PA4.md, `TODO(runs2)`).
+
+## 2026-12-19 — PA#4: red-team on 23127303-23127499-23127510 (Duy)
+
+**Tool:** Claude Code (Opus 5.5) with Claude in Chrome, and a Claude subagent that read the target's code.
+Duy signed in to each test account himself on the target's sign-in page; the assistant sent the requests
+from that page at about one a second and wrote [`docs/red-team/23127303-23127499-23127510.md`](docs/red-team/23127303-23127499-23127510.md).
+
+- **Done:** 13 attacks in 7 categories on https://travelplanner-fit.vercel.app, each with its request, time
+  and answer; 12 held, 1 broke (Save accepts a place that was never proposed).
+- **Changed:** the first list of attacks was all from the screens and the rubric's examples. Reading the
+  target's `planning.service.ts` showed that `selectionViolations` only checks pins and removals, which gave
+  attack 9, the one that broke.
+- **Rejected:**
+  - A loop that started runs until the quota answered `429`. It went on in the page after the browser tool
+    timed out, so two of our own requests overlapped a run and got `409 run-in-progress`. They are reported
+    as ours, not as a finding.
+  - Three leads from the code review were not sent. The concurrent Save with one Idempotency-Key is listed
+    as a lead only. A cap lowered during a Save needed two accounts racing. A member joining mid-Save would
+    change the target's group for good, since there is no leave endpoint.
+- **Open:** none on our side; the target's plan 3 with the unconfirmed stop is left as evidence.
