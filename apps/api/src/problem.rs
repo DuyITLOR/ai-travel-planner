@@ -5,8 +5,9 @@
 //! `docs/contract/weather.md`, `ProblemType::TRIPS` the table of `docs/contract/trips.md`,
 //! `ProblemType::ITINERARIES` the table of `docs/contract/itineraries.md`,
 //! `ProblemType::NOTEBOOK` the table of `docs/contract/notebook.md`,
-//! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md` and
-//! `ProblemType::COMPANIONS` the table of `docs/contract/companions.md`; the contract tests
+//! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md`,
+//! `ProblemType::COMPANIONS` the table of `docs/contract/companions.md` and
+//! `ProblemType::MESSAGES` the table of `docs/contract/messages.md`; the contract tests
 //! (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
@@ -63,6 +64,8 @@ pub enum ProblemType {
     CheckinRequired,
     DirectionsUnavailable,
     EndpointRetired,
+    /// docs/contract/messages.md section 1: the caller may not message this user.
+    RecipientNotFound,
 }
 
 impl ProblemType {
@@ -218,6 +221,23 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/messages.md`.
+    pub const MESSAGES: [ProblemType; 13] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::ProfileNotFound,
+        Self::RecipientNotFound,
+        Self::TripNotFound,
+        Self::MethodNotAllowed,
+        Self::TripFull,
+        Self::InviteExpired,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -258,6 +278,7 @@ impl ProblemType {
             Self::PlaceNotFound => "place-not-found",
             Self::CheckinRequired => "checkin-required",
             Self::DirectionsUnavailable => "directions-unavailable",
+            Self::RecipientNotFound => "recipient-not-found",
         }
     }
 
@@ -282,7 +303,8 @@ impl ProblemType {
             | Self::InviteNotFound
             | Self::MemberNotFound
             | Self::ItineraryNotFound
-            | Self::PlaceNotFound => StatusCode::NOT_FOUND,
+            | Self::PlaceNotFound
+            | Self::RecipientNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict
             | Self::TripFull
             | Self::OwnerCannotLeave
@@ -343,6 +365,7 @@ impl ProblemType {
             Self::PlaceNotFound => "Place not found",
             Self::CheckinRequired => "Check-in required",
             Self::DirectionsUnavailable => "Directions unavailable",
+            Self::RecipientNotFound => "Recipient not found",
         }
     }
 
