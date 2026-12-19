@@ -886,6 +886,26 @@ async fn s4_step11_trip_checks_in_order() {
 }
 
 #[tokio::test]
+async fn s4_step11_a_full_trip_still_invites_one_of_its_members() {
+    let store = store();
+    let mut eight = vec![LINH, TUAN];
+    eight.extend((1..7).map(|n| Uuid::from_u128(0x2000 + n)));
+    let full_with_tuan = Uuid::from_u128(0x7a3e_9c10_55b2_4d7e_9f00_3c2b_1a0d_0004);
+    store.insert_trip(full_with_tuan, "Đủ người", TOKEN, false, &eight);
+    let app = app_with(store.clone());
+    let res = send(
+        &app,
+        Method::POST,
+        &format!("/messages/{TUAN}/trip-invite"),
+        LINH,
+        Some(json!({ "tripId": full_with_tuan })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    assert_eq!(res.json["tripInvite"]["tripName"], "Đủ người");
+}
+
+#[tokio::test]
 async fn s4_step10_the_recipient_is_checked_before_the_trip() {
     let app = app();
     let res = send(
