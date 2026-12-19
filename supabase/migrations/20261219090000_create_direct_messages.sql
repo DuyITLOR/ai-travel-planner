@@ -31,6 +31,11 @@ create table public.direct_messages (
 -- Một cuộc trò chuyện là một cặp không thứ tự; đọc mới nhất trước (contract 4.2).
 create index direct_messages_pair_idx on public.direct_messages
   (least(sender_id, recipient_id), greatest(sender_id, recipient_id), id desc);
+-- Danh sách cuộc trò chuyện đọc theo từng phía (message_threads), và xoá profile hay trip dò theo khoá
+-- ngoài: không có các index này thì mỗi lần là quét cả bảng.
+create index direct_messages_sender_idx on public.direct_messages (sender_id, id desc);
+create index direct_messages_recipient_idx on public.direct_messages (recipient_id, id desc);
+create index direct_messages_trip_idx on public.direct_messages (trip_id) where trip_id is not null;
 
 -- ---------- chặn giữa hai người ----------
 
@@ -174,7 +179,11 @@ begin
   if v_trip.invite_expires_at <= now() then
     raise exception 'invite expired' using errcode = 'ATP22';
   end if;
-  if (select count(*) from public.trip_members where trip_id = p_trip) >= 8 then
+  -- Người nhận đã ở trong trip thì trip đủ người cũng không sao (contract 4.4, bước 11).
+  if (select count(*) from public.trip_members where trip_id = p_trip) >= 8
+     and not exists (
+       select 1 from public.trip_members where trip_id = p_trip and user_id = p_recipient
+     ) then
     raise exception 'trip full' using errcode = 'ATP23';
   end if;
 
