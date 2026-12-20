@@ -1,7 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  useActionState,
+  useCallback,
+  useEffect,
+  useId,
+  useOptimistic,
+  useRef,
+  useState,
+} from 'react';
 import { ChatIcon } from '@/components/icons/ChatIcon';
 import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
@@ -11,6 +19,7 @@ import { lora } from '@/lib/fonts';
 import { ReportDialog } from './ReportDialog';
 import { ScanDialog, type ScanPhase } from './ScanDialog';
 import styles from './companions.module.css';
+import { type CompanionsState, currentPublic, visibleState } from './visible-state';
 
 /** Một người được gợi ý, đã định dạng trên server. */
 export type CompanionRow = {
@@ -30,20 +39,18 @@ export type CompanionRow = {
 
 export type BlockedRow = { userId: string; name: string; blockedLabel: string };
 
-type State = 'needs-travel-profile' | 'not-public' | 'ok';
-
 /**
  * Trang /companions (docs/contract/companions.md): công tắc hồ sơ công khai ở đầu, rồi gợi ý (hay
  * lời giải thích khi chưa xem được), rồi danh sách đã chặn.
  */
 export function CompanionsView({
-  state,
-  isPublic,
+  state: pageState,
+  isPublic: pagePublic,
   scoredBy,
   rows,
   blocked,
 }: {
-  state: State;
+  state: CompanionsState;
   isPublic: boolean;
   scoredBy: 'model' | 'rules' | null;
   rows: CompanionRow[];
@@ -59,6 +66,10 @@ export function CompanionsView({
     changeBlock,
     {},
   );
+  // The switch flips on click and the save runs behind it (each api call is several round trips
+  // to the database). A failed save ends the transition and the switch falls back by itself.
+  const [isPublic, showPublic] = useOptimistic(currentPublic(pagePublic, publicState.isPublic));
+  const state = visibleState(pageState, isPublic);
   // Lifted out of the card: reporting with "Chặn luôn người này" removes the card it came from.
   const [reportNotice, setReportNotice] = useState('');
   // Turning public on reloads the suggestions, which waits for the model: show the scan dialog
@@ -95,7 +106,10 @@ export function CompanionsView({
           </Link>
         ) : (
           <form
-            action={publicAction}
+            action={(form) => {
+              showPublic(form.get('isPublic') === '1');
+              publicAction(form);
+            }}
             onSubmit={() => {
               if (!isPublic) setScan('scanning');
             }}
