@@ -86,9 +86,9 @@
   cursor: pointer;
 }
 
+/* The switch already shows the new value while it saves (useOptimistic): no dimming. */
 .switch:disabled {
   cursor: progress;
-  opacity: 0.7;
 }
 
 .switchTrack {
