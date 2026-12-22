@@ -218,6 +218,8 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
   "limitReached": false,
   "toolCalls": 3,
   "seconds": 4.218,
+  "repairRounds": 1,
+  "violationsBlocked": ["closed"],
   "warnings": [],
   "ruleWarnings": [
     {
@@ -244,6 +246,8 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
 | `limitReached`              | `true` khi lượt đã thật sự chạm một giới hạn của mục 4.4: một lần gọi tool bị từ chối vì kế hoạch đã hết 12 lần (kể cả một lần server tự chạy khi mở lượt 4.2 mà không còn phần để chạy), hết 90 giây, hết 2 vòng sửa mà còn vi phạm, hoặc lịch do server tự xếp. Dùng đúng tới lần gọi tool cuối cùng rồi trả lời là **không** chạm giới hạn: `false`. Khi `true` web hiện cảnh báo đỏ, kể cả khi `complete` là `true`. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `false` |
 | `toolCalls`                 | số lần gọi tool của lượt 4.2 này (số nguyên 0–12), kể cả các lần server tự chạy (mục 4.4 "Mở lượt 4.2"). Tính vào giới hạn của kế hoạch: một lượt 4.2 nữa từ cùng tin `candidates` chỉ còn phần còn lại (mục 4.4). Tin lưu trước 14 Dec 2026 không có: đọc là `0` |
 | `seconds`                   | thời gian Agent của lượt 4.2 này (số ≥ 0, làm tròn lên tới mili giây), tính vào kế hoạch như `toolCalls`. Tin lưu trước 14 Dec 2026 không có: đọc là `0` |
+| `repairRounds`              | số vòng sửa của lượt 4.2 này (số nguyên 0–2): số lần server gửi vi phạm của một bản nháp lại cho Agent sửa (mục 4.4). Lịch server tự xếp mà không gọi model: `0`. Tin lưu trước 22 Dec 2026 không có: đọc là `0` |
+| `violationsBlocked`         | `rule` (mã luật, mục 4.5) của mọi Violation tìm thấy ở các bản nháp đã gửi lại cho Agent sửa, theo thứ tự gặp, **giữ trùng** (một luật bắt ở hai vòng thì có hai lần). Vi phạm của bản nháp cuối (bản trả về, hay bản dừng vì hết vòng sửa) không có ở đây mà ở `violations`. Chỉ có mã luật, không tên người hay địa điểm. Không sửa vòng nào: `[]`. Tin lưu trước 22 Dec 2026 không có: đọc là `[]` |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
 | `ruleWarnings`              | cảnh báo của bộ luật (RuleWarning, bên dưới), theo thứ tự các điểm. **Không chặn**: không tính vào `complete`, không gửi lại cho Agent sửa. Luôn có mặt, có thể rỗng. Ví dụ trên: ngày không có dự báo nên luật mưa chưa chạy ở điểm ngoài trời p091. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `[]` |
 
@@ -409,7 +413,7 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   "role": "assistant",
   "kind": "error",
   "text": "Agent chưa trả lời được, bạn thử lại nhé.",
-  "payload": { "type": "agent-failed", "status": 502, "toolCalls": 3, "seconds": 41.207 },
+  "payload": { "type": "agent-failed", "status": 502, "toolCalls": 3, "seconds": 41.207, "repairRounds": 0, "violationsBlocked": [] },
   "contextTokens": null,
   "createdAt": "2026-12-05T02:15:52.870Z"
 }
@@ -800,8 +804,8 @@ mà không vướng `no-item`.
 | `user`      | `selection`  | `{ "placeIds", "pinnedIds", "droppedIds" }` của request 4.2 (hai mảng sau là `[]` khi request không gửi) |
 | `assistant` | `question`   | `{ "questions": [...], "toolCalls", "seconds" }`: các Question (mục 3) của câu trả lời và phần giới hạn lượt đã dùng (4.1); thêm `"limitReached": true` ở tin kết thúc kế hoạch (4.4) |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings", "limitReached", "toolCalls", "seconds" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
-| `assistant` | `schedule`   | một ScheduleReply (mục 3), có `toolCalls` và `seconds` của lượt |
-| `assistant` | `error`      | `{ "type", "status", "toolCalls", "seconds" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp, và phần giới hạn lượt đó đã dùng (4.1). `text` là một câu tiếng Việt cho người dùng |
+| `assistant` | `schedule`   | một ScheduleReply (mục 3), có `toolCalls`, `seconds`, `repairRounds` và `violationsBlocked` của lượt |
+| `assistant` | `error`      | `{ "type", "status", "toolCalls", "seconds", "repairRounds", "violationsBlocked" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp, phần giới hạn lượt đó đã dùng (4.1), và các vòng sửa cùng vi phạm đã chặn trước khi lỗi như ScheduleReply (mục 3; lượt 4.1 luôn `0`, `[]`; tin cũ đọc là `0`, `[]`). `text` là một câu tiếng Việt cho người dùng |
 
 - `text` của `selection` do server viết theo mẫu cố định, để client cũng dựng được đúng chữ đó:
   `Xếp lịch với <n> điểm: <tên>, <tên>.` với `<n>` là số phần tử của `placeIds` và tên lấy từ database
@@ -985,3 +989,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
+| 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`. Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
