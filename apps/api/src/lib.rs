@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod agent;
 pub mod auth;
 pub mod companions;
@@ -32,6 +33,7 @@ use tower_http::{
 };
 
 use crate::{
+    admin::{pg::PgAdminStore, store::AdminStore},
     agent::{
         conversations::ConversationStore,
         conversations_pg::PgConversationStore,
@@ -83,6 +85,8 @@ pub struct AppState {
     pub companion_scores: Arc<ScoreCache>,
     /// Direct messages and trip invites (docs/contract/messages.md).
     pub messages: Arc<dyn MessageStore>,
+    /// Admin review and business applications (docs/contract/admin.md).
+    pub admin: Arc<dyn AdminStore>,
     pub auth: JwtVerifier,
     /// Place data the agent reads (docs/contract/agent.md).
     pub places: Arc<dyn PlaceStore>,
@@ -132,6 +136,7 @@ impl AppState {
             companions: Arc::new(PgCompanionStore::new(db.clone())),
             companion_scores: Arc::new(ScoreCache::default()),
             messages: Arc::new(PgMessageStore::new(db.clone())),
+            admin: Arc::new(PgAdminStore::new(db.clone())),
             directions: Arc::new(CachedDirections::new(
                 Arc::new(OsrmSource::new(DEFAULT_OSRM_URL)),
                 Arc::new(PgPlaceCoords::new(db.clone())),
@@ -195,6 +200,11 @@ impl AppState {
 
     pub fn with_messages(mut self, messages: Arc<dyn MessageStore>) -> Self {
         self.messages = messages;
+        self
+    }
+
+    pub fn with_admin(mut self, admin: Arc<dyn AdminStore>) -> Self {
+        self.admin = admin;
         self
     }
 

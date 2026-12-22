@@ -1,3 +1,4 @@
+mod admin;
 mod agent;
 mod companions;
 mod directions;
@@ -66,6 +67,49 @@ pub fn router() -> Router<AppState> {
             get(posts::me)
                 .patch(posts::update_me)
                 .fallback(|| posts::method_not_allowed("GET, HEAD, PATCH")),
+        )
+        // Quản trị và đơn doanh nghiệp: docs/contract/admin.md.
+        .route(
+            "/me/business-application",
+            get(admin::my_application)
+                .post(admin::apply)
+                .fallback(|| posts::method_not_allowed("GET, HEAD, POST")),
+        )
+        .route(
+            "/admin/overview",
+            get(admin::overview).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/posts",
+            get(admin::posts).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/posts/{post_id}/review",
+            post(admin::review_post).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/admin/business-applications",
+            get(admin::applications).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/business-applications/{application_id}/review",
+            post(admin::review_application).fallback(|| posts::method_not_allowed("POST")),
+        )
+        .route(
+            "/admin/businesses",
+            get(admin::businesses).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/users/{user_id}/business",
+            put(admin::set_business).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
+            "/admin/reports",
+            get(admin::reports).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/reports/{report_id}/review",
+            post(admin::review_report).fallback(|| posts::method_not_allowed("POST")),
         )
         // Hồ sơ du lịch: docs/contract/travel-profile.md.
         .route(

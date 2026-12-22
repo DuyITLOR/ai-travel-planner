@@ -8,7 +8,8 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::model::{
-    BLOCKS_MAX, Block, CANDIDATES_MAX, Candidate, Lookup, Report, ReportInput, Standing, Traits,
+    BLOCKS_MAX, Block, CANDIDATES_MAX, Candidate, Lookup, Report, ReportInput, ReportReason,
+    ReportStatus, Standing, Traits,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,9 @@ pub trait CompanionStore: Send + Sync {
 struct Account {
     display_name: String,
     bio: Option<String>,
+    /// `profiles.hidden_from_companions`: set only by an admin (docs/contract/admin.md 5.9), on the
+    /// account rather than the travel profile, so it also holds for a travel profile made later.
+    hidden_from_companions: bool,
 }
 
 /// A travel profile as stored: codes as text, like the table.
@@ -70,6 +74,44 @@ impl StoredProfile {
     }
 }
 
+/// A report with what an admin did about it (`user_reports`, docs/contract/admin.md 5.8).
+#[derive(Debug, Clone)]
+struct StoredReport {
+    id: Uuid,
+    report: Report,
+    created_at: DateTime<Utc>,
+    status: ReportStatus,
+    resolution_note: Option<String>,
+    resolved_by: Option<Uuid>,
+    resolved_at: Option<DateTime<Utc>>,
+}
+
+/// A report as the in-memory admin store reads it.
+#[derive(Debug, Clone)]
+pub struct ReportRecord {
+    pub id: Uuid,
+    pub reporter: Uuid,
+    pub reported: Uuid,
+    pub reason: ReportReason,
+    pub detail: Option<String>,
+    pub status: ReportStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub resolution_note: Option<String>,
+    pub resolved_by: Option<Uuid>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    /// The reported user's travel profile is hidden by an admin.
+    pub reported_hidden: bool,
+}
+
+/// Why an admin's handling of a report did not happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportRefusal {
+    NotFound,
+    /// The report is no longer `open`.
+    AlreadyReviewed,
+}
+
 /// Companions kept in memory, for tests. Follows the rules of
 /// `supabase/migrations/*_create_companions.sql`, `companion_candidates()` included.
 #[derive(Default)]
@@ -85,7 +127,7 @@ struct Inner {
     /// (blocker, blocked) → when.
     blocks: HashMap<(Uuid, Uuid), DateTime<Utc>>,
     /// (reporter, reported) → the report.
-    reports: HashMap<(Uuid, Uuid), Report>,
+    reports: HashMap<(Uuid, Uuid), StoredReport>,
     /// Each write is one millisecond after the previous one, so times always move.
     clock: i64,
 }
@@ -101,6 +143,26 @@ impl Inner {
 
     fn blocked_either_way(&self, a: Uuid, b: Uuid) -> bool {
         self.blocks.contains_key(&(a, b)) || self.blocks.contains_key(&(b, a))
+    }
+
+    fn record(&self, (reporter, reported): (Uuid, Uuid), r: &StoredReport) -> ReportRecord {
+        ReportRecord {
+            id: r.id,
+            reporter,
+            reported,
+            reason: r.report.reason,
+            detail: r.report.detail.clone(),
+            status: r.status,
+            created_at: r.created_at,
+            updated_at: r.report.updated_at,
+            resolution_note: r.resolution_note.clone(),
+            resolved_by: r.resolved_by,
+            resolved_at: r.resolved_at,
+            reported_hidden: self
+                .accounts
+                .get(&reported)
+                .is_some_and(|a| a.hidden_from_companions),
+        }
     }
 
     fn both_accounts(&self, user: Uuid, target: Uuid) -> StoreResult<&Account> {
@@ -130,6 +192,7 @@ impl InMemoryCompanionStore {
             Account {
                 display_name: display_name.to_string(),
                 bio: bio.map(str::to_string),
+                hidden_from_companions: false,
             },
         );
     }
@@ -161,7 +224,52 @@ impl InMemoryCompanionStore {
 
     /// The stored report, as an admin would read it (F9).
     pub fn report_of(&self, reporter: Uuid, reported: Uuid) -> Option<Report> {
-        self.lock().reports.get(&(reporter, reported)).cloned()
+        self.lock()
+            .reports
+            .get(&(reporter, reported))
+            .map(|r| r.report.clone())
+    }
+
+    /// Every report, for the in-memory admin store (docs/contract/admin.md 5.1, 5.8).
+    pub fn report_records(&self) -> Vec<ReportRecord> {
+        let inner = self.lock();
+        inner
+            .reports
+            .iter()
+            .map(|(key, r)| inner.record(*key, r))
+            .collect()
+    }
+
+    /// Resolves or dismisses an open report in one lock; `hide` sets `hidden_from_companions` on
+    /// the reported account (docs/contract/admin.md 5.9).
+    pub fn review_report(
+        &self,
+        id: Uuid,
+        admin: Uuid,
+        status: ReportStatus,
+        note: Option<String>,
+        hide: bool,
+    ) -> Result<ReportRecord, ReportRefusal> {
+        let mut inner = self.lock();
+        let now = inner.tick();
+        let (key, report) = inner
+            .reports
+            .iter_mut()
+            .find(|(_, r)| r.id == id)
+            .ok_or(ReportRefusal::NotFound)?;
+        if report.status != ReportStatus::Open {
+            return Err(ReportRefusal::AlreadyReviewed);
+        }
+        report.status = status;
+        report.resolution_note = note;
+        report.resolved_by = Some(admin);
+        report.resolved_at = Some(now);
+        let key = *key;
+        if hide && let Some(a) = inner.accounts.get_mut(&key.1) {
+            a.hidden_from_companions = true;
+        }
+        let report = inner.reports.get(&key).ok_or(ReportRefusal::NotFound)?;
+        Ok(inner.record(key, report))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -203,7 +311,10 @@ impl CompanionStore for InMemoryCompanionStore {
                 .filter(|(id, p)| p.is_public && **id != user)
                 .filter(|(id, _)| !inner.blocked_either_way(user, **id))
                 .filter_map(|(id, p)| {
-                    let account = inner.accounts.get(id)?;
+                    let account = inner
+                        .accounts
+                        .get(id)
+                        .filter(|a| !a.hidden_from_companions)?;
                     Some((
                         p.updated_at,
                         *id,
@@ -268,13 +379,30 @@ impl CompanionStore for InMemoryCompanionStore {
         Box::pin(async move {
             let mut inner = self.lock();
             inner.both_accounts(user, target)?;
+            let now = inner.tick();
             let report = Report {
                 user_id: target,
                 reason: input.reason,
                 detail: input.detail,
-                updated_at: inner.tick(),
+                updated_at: now,
             };
-            inner.reports.insert((user, target), report.clone());
+            // Reporting again reopens a handled report (the trigger `user_reports_reopen`).
+            let (id, created_at) = inner
+                .reports
+                .get(&(user, target))
+                .map_or((Uuid::new_v4(), now), |r| (r.id, r.created_at));
+            inner.reports.insert(
+                (user, target),
+                StoredReport {
+                    id,
+                    report: report.clone(),
+                    created_at,
+                    status: ReportStatus::Open,
+                    resolution_note: None,
+                    resolved_by: None,
+                    resolved_at: None,
+                },
+            );
             Ok(report)
         })
     }

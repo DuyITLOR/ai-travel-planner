@@ -4,6 +4,8 @@
 //! (`authenticated` with the caller's id as `sub`, or `anon` for a guest), the way PostgREST
 //! does. RLS and the column grants of `supabase/migrations/*_posts*.sql` therefore still
 //! decide what a user may do; the checks here only turn their refusals into clear errors.
+//! The visibility of a post that is not `approved` (section 4.10) is also spelled out in the
+//! queries, so it does not rest on RLS alone.
 
 use serde::de::DeserializeOwned;
 use sqlx::{Postgres, Transaction};
@@ -67,6 +69,7 @@ macro_rules! time {
         )
     };
 }
+pub(crate) use time;
 
 /// A comment `c` (joined with its author `ca`) as contract JSON.
 macro_rules! comment_json {
@@ -85,12 +88,16 @@ macro_rules! comment_json {
 }
 
 /// A post `p` (joined with its author `a` and place `pl`) as contract JSON.
-/// `$1` is the viewer's id as text, or null for a guest.
+/// `$1` is the viewer's id as text, or null for a guest. `review_note` is not readable by the
+/// caller's role (`*_create_admin.sql`): `private.own_review_note` gives it to the author of a
+/// rejected post only (section 3).
 macro_rules! post_json {
     () => {
         concat!(
             "json_build_object(
-               'id', p.id, 'kind', p.kind, 'body', p.body,
+               'id', p.id, 'kind', p.kind, 'status', p.status,
+               'reviewNote', private.own_review_note(p.id),
+               'body', p.body,
                'imagePaths', to_json(p.image_paths), 'imagePath', p.image_paths[1],
                'createdAt', ",
             time!("p.created_at"),
@@ -113,12 +120,16 @@ macro_rules! post_json {
         )
     };
 }
+pub(crate) use {comment_json, post_json};
 
-/// `$1` viewer, `$2` filter, `$3` before, `$4` limit.
+/// `$1` viewer, `$2` filter, `$3` before, `$4` limit. Section 4.1: only `approved` posts,
+/// except for `mine`.
 const FEED_SQL: &str = concat!(
     "with page as (
-       select * from public.posts p
+       select p.id, p.author_id, p.kind, p.body, p.place_id, p.image_paths, p.status, p.created_at
+       from public.posts p
        where ($3::timestamptz is null or p.created_at < $3::timestamptz)
+         and (p.status = 'approved' or $2 = 'mine')
          and case $2
                when 'photos' then cardinality(p.image_paths) > 0
                when 'promo' then p.kind = 'promo'
@@ -158,7 +169,7 @@ const ONE_COMMENT_SQL: &str = concat!(
 const MENTIONED_SQL: &str = "
   with recent as (
     select place_id from public.posts
-    where place_id is not null
+    where place_id is not null and status = 'approved'
     order by created_at desc
     limit 200),
   top as (
@@ -177,7 +188,8 @@ macro_rules! profile_json {
     () => {
         "json_build_object('id', id, 'displayName', display_name, 'bio', bio,
                            'avatarPath', avatar_path,
-                           'isVerifiedBusiness', is_verified_business)::text"
+                           'isVerifiedBusiness', is_verified_business,
+                           'isAdmin', private.is_admin())::text"
     };
 }
 
@@ -213,13 +225,21 @@ async fn author_of(
         .map_err(db_error)
 }
 
-async fn post_exists(tx: &mut Transaction<'static, Postgres>, id: Uuid) -> StoreResult<()> {
-    author_of(
-        tx,
-        "select author_id::text from public.posts where id = $1::uuid",
-        id,
+/// Section 4.10: a post that is not `approved` exists for its author only.
+async fn post_exists(
+    tx: &mut Transaction<'static, Postgres>,
+    id: Uuid,
+    user: Uuid,
+) -> StoreResult<()> {
+    sqlx::query_scalar::<_, bool>(
+        "select true from public.posts
+         where id = $1::uuid and (status = 'approved' or author_id = $2::uuid)",
     )
-    .await?
+    .bind(id.to_string())
+    .bind(user.to_string())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
     .map(|_| ())
     .ok_or(StoreError::PostNotFound)
 }
@@ -294,9 +314,11 @@ impl PostStore for PgPostStore {
         Box::pin(async move {
             let mut tx = self.begin(Some(user)).await?;
             let row: Option<(String, Vec<String>)> = sqlx::query_as(
-                "select author_id::text, image_paths from public.posts where id = $1::uuid",
+                "select author_id::text, image_paths from public.posts
+                 where id = $1::uuid and (status = 'approved' or author_id = $2::uuid)",
             )
             .bind(post_id.to_string())
+            .bind(user.to_string())
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
@@ -323,7 +345,7 @@ impl PostStore for PgPostStore {
     fn set_like(&self, user: Uuid, post_id: Uuid, liked: bool) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let mut tx = self.begin(Some(user)).await?;
-            post_exists(&mut tx, post_id).await?;
+            post_exists(&mut tx, post_id, user).await?;
             let sql = if liked {
                 "insert into public.post_likes (post_id, user_id) values ($1::uuid, $2::uuid)
                  on conflict do nothing"
@@ -343,7 +365,7 @@ impl PostStore for PgPostStore {
     fn add_comment(&self, user: Uuid, post_id: Uuid, body: String) -> StoreFuture<'_, Comment> {
         Box::pin(async move {
             let mut tx = self.begin(Some(user)).await?;
-            post_exists(&mut tx, post_id).await?;
+            post_exists(&mut tx, post_id, user).await?;
             let id: String = sqlx::query_scalar(
                 "insert into public.post_comments (post_id, author_id, body)
                  values ($1::uuid, $2::uuid, $3)
