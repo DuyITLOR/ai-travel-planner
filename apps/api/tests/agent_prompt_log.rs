@@ -437,10 +437,11 @@ async fn pa4_promotional_posts_never_count_in_the_traveller_note() {
         agent::run::TRAVELLER_NOTE_LEAD,
         posts::{
             memory::InMemoryPostStore,
-            model::{Kind, NewPost},
+            model::{Kind, NewPost, ReviewStatus},
             store::PostStore,
         },
     };
+    const ADMIN: Uuid = Uuid::from_u128(0xad00_0000_0000_4000_8000_0000_0000_0004);
     const SHOP: Uuid = Uuid::from_u128(0x5b0b_0000_0000_4000_8000_0000_0000_0002);
     const TRAVELLER: Uuid = Uuid::from_u128(0x7a7e_0000_0000_4000_8000_0000_0000_0003);
     let posts = Arc::new(InMemoryPostStore::default());
@@ -459,8 +460,10 @@ async fn pa4_promotional_posts_never_count_in_the_traveller_note() {
         place_id: Some(place.into()),
         image_paths: vec![],
     };
+    // Approved, so the feed shows them (admin.md 5.3) and only the agent's own promo filter
+    // (`traveller_posts`) keeps them out of the note.
     for n in 0..3 {
-        posts
+        let promo = posts
             .create_post(
                 SHOP,
                 new(
@@ -471,6 +474,9 @@ async fn pa4_promotional_posts_never_count_in_the_traveller_note() {
             )
             .await
             .expect("the promo is stored");
+        posts
+            .review_post(ADMIN, promo.id, ReviewStatus::Approved, None)
+            .expect("the promo is approved");
     }
     posts
         .create_post(

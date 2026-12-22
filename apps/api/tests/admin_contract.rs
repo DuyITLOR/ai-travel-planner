@@ -11,7 +11,7 @@ use atp_api::{
     admin::{
         model::{
             AdminApplication, AdminPost, AdminReport, Application, Business, BusinessFlag,
-            NewApplication, Overview, ReportReview, Review,
+            CompanionVisibility, NewApplication, Overview, ReportReview, Review,
         },
         store::{AdminStore, InMemoryAdminStore, PostQuery, StoreError, StoreFuture},
     },
@@ -59,6 +59,7 @@ fn config() -> Config {
 
 struct Fixture {
     app: Router,
+    posts: Arc<InMemoryPostStore>,
     companions: Arc<InMemoryCompanionStore>,
 }
 
@@ -83,12 +84,13 @@ fn fixture() -> Fixture {
 
     let admin = Arc::new(InMemoryAdminStore::new(posts.clone(), companions.clone()));
     let state = AppState::new(Db::disabled())
-        .with_posts(posts)
+        .with_posts(posts.clone())
         .with_companions(companions.clone())
         .with_admin(admin)
         .with_auth(JwtVerifier::new(Some(SECRET)));
     Fixture {
         app: build_app(&config(), state),
+        posts,
         companions,
     }
 }
@@ -148,6 +150,9 @@ impl AdminStore for Broken {
         boom()
     }
     fn set_business(&self, _: Uuid, _: bool) -> StoreFuture<'_, BusinessFlag> {
+        boom()
+    }
+    fn set_companion_visibility(&self, _: Uuid, _: bool) -> StoreFuture<'_, CompanionVisibility> {
         boom()
     }
     fn reports(&self, _: ReportStatus) -> StoreFuture<'_, Vec<AdminReport>> {
@@ -258,6 +263,11 @@ fn every_endpoint() -> Vec<(Method, String, Option<Value>)> {
             Method::PUT,
             format!("/admin/users/{id}/business"),
             Some(json!({ "isVerifiedBusiness": true })),
+        ),
+        (
+            Method::PUT,
+            format!("/admin/users/{id}/companion-visibility"),
+            Some(json!({ "hidden": false })),
         ),
         (Method::GET, "/admin/reports".into(), None),
         (
@@ -425,6 +435,7 @@ async fn s2_403_comes_before_the_body_the_query_and_the_path_id() {
         (Method::POST, "/admin/posts/nope/review"),
         (Method::POST, "/admin/business-applications/nope/review"),
         (Method::PUT, "/admin/users/nope/business"),
+        (Method::PUT, "/admin/users/nope/companion-visibility"),
         (Method::POST, "/admin/reports/nope/review"),
     ] {
         let req = Request::builder()
@@ -469,6 +480,11 @@ async fn s2_405_names_the_allowed_methods() {
         ),
         (Method::DELETE, "/admin/businesses".into(), "GET, HEAD"),
         (Method::POST, format!("/admin/users/{id}/business"), "PUT"),
+        (
+            Method::GET,
+            format!("/admin/users/{id}/companion-visibility"),
+            "PUT",
+        ),
         (Method::PUT, "/admin/reports".into(), "GET, HEAD"),
         (Method::GET, format!("/admin/reports/{id}/review"), "POST"),
     ] {
@@ -517,6 +533,12 @@ async fn s2_a_malformed_or_unknown_id_is_the_404_of_its_resource() {
                 ProblemType::ProfileNotFound,
             ),
             (
+                Method::PUT,
+                format!("/admin/users/{id}/companion-visibility"),
+                json!({ "hidden": true }),
+                ProblemType::ProfileNotFound,
+            ),
+            (
                 Method::POST,
                 format!("/admin/reports/{id}/review"),
                 json!({ "decision": "resolve" }),
@@ -541,6 +563,7 @@ async fn s2_body_checks_run_in_order_content_type_size_json_fields_then_id() {
             ADMIN,
         ),
         (Method::PUT, "/admin/users/nope/business", ADMIN),
+        (Method::PUT, "/admin/users/nope/companion-visibility", ADMIN),
         (Method::POST, "/admin/reports/nope/review", ADMIN),
     ];
     for (method, path, user) in cases {
@@ -1113,6 +1136,91 @@ async fn s5_7_grant_and_revoke_a_business() {
     promo(&app, SHOP, "Trở lại").await;
 }
 
+#[tokio::test]
+async fn s5_6_approved_at_is_the_latest_approved_application() {
+    let app = app();
+    let apply_and_approve = || {
+        let app = app.clone();
+        async move {
+            let id = ok(
+                &app,
+                Method::POST,
+                "/me/business-application",
+                KHOA,
+                Some(json!({ "businessName": "Quán", "contact": "0901" })),
+            )
+            .await["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            ok(
+                &app,
+                Method::POST,
+                &format!("/admin/business-applications/{id}/review"),
+                ADMIN,
+                Some(json!({ "decision": "approve" })),
+            )
+            .await["reviewedAt"]
+                .clone()
+        }
+    };
+    let approved_at = |list: &Value, user: Uuid| {
+        list["businesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == json!(user))
+            .map(|b| b["approvedAt"].clone())
+    };
+
+    let first = apply_and_approve().await;
+    let revoke = format!("/admin/users/{KHOA}/business");
+    ok(
+        &app,
+        Method::PUT,
+        &revoke,
+        ADMIN,
+        Some(json!({ "isVerifiedBusiness": false })),
+    )
+    .await;
+    let second = apply_and_approve().await;
+    assert_ne!(first, second);
+    let list = ok(&app, Method::GET, "/admin/businesses", ADMIN, None).await;
+    assert_eq!(approved_at(&list, KHOA), Some(second));
+
+    // Granted through 5.7 without an approved application: `null`.
+    ok(
+        &app,
+        Method::PUT,
+        &format!("/admin/users/{LINH}/business"),
+        ADMIN,
+        Some(json!({ "isVerifiedBusiness": true })),
+    )
+    .await;
+    let list = ok(&app, Method::GET, "/admin/businesses", ADMIN, None).await;
+    assert_eq!(approved_at(&list, LINH), Some(Value::Null));
+}
+
+#[tokio::test]
+async fn s5_6_at_most_200_businesses_by_name_then_id() {
+    let Fixture { app, posts, .. } = fixture();
+    for n in 0..205u128 {
+        posts.insert_profile(Uuid::from_u128(0xb000 + n), &format!("Biz {n:03}"), true);
+    }
+    let list = ok(&app, Method::GET, "/admin/businesses", ADMIN, None).await;
+    let names: Vec<&str> = list["businesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["displayName"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 200);
+    assert_eq!(names.first(), Some(&"Biz 000"));
+    assert_eq!(names.last(), Some(&"Biz 199"));
+    // "Phở Hoà" sorts after every "Biz …" and is past the limit.
+    assert!(!names.contains(&"Phở Hoà"));
+}
+
 // ---------- 5.8 / 5.9 reports ----------
 
 async fn report(app: &Router, reporter: Uuid, reported: Uuid, reason: &str) {
@@ -1148,7 +1256,9 @@ async fn go_public(app: &Router, user: Uuid, is_public: bool) {
 
 #[tokio::test]
 async fn s5_9_resolve_and_hide_keeps_the_user_out_of_suggestions() {
-    let Fixture { app, companions } = fixture();
+    let Fixture {
+        app, companions, ..
+    } = fixture();
     for user in [LINH, TUAN, AN] {
         go_public(&app, user, true).await;
     }
@@ -1242,7 +1352,9 @@ async fn s5_9_resolve_and_hide_keeps_the_user_out_of_suggestions() {
 
 #[tokio::test]
 async fn s5_9_hiding_holds_for_a_travel_profile_made_later() {
-    let Fixture { app, companions } = fixture();
+    let Fixture {
+        app, companions, ..
+    } = fixture();
     // Khoa has an account but no travel profile yet when he is reported.
     companions.insert_account(KHOA, "Khoa", None);
     go_public(&app, LINH, true).await;
@@ -1286,6 +1398,94 @@ async fn s5_9_dismiss_leaves_the_profile_alone() {
     assert_eq!(res.json["status"], "dismissed");
     assert_eq!(res.json["reportedHidden"], false);
     assert!(suggested(&app, LINH).await.contains(&TUAN.to_string()));
+}
+
+// ---------- 5.10 companion visibility ----------
+
+async fn set_hidden(app: &Router, user: Uuid, body: Value) -> Res {
+    send(
+        app,
+        Method::PUT,
+        &format!("/admin/users/{user}/companion-visibility"),
+        ADMIN,
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn s5_10_unhide_brings_a_hidden_user_back_and_hide_hides_again() {
+    let app = app();
+    for user in [LINH, TUAN] {
+        go_public(&app, user, true).await;
+    }
+    report(&app, LINH, TUAN, "spam").await;
+    let open = ok(&app, Method::GET, "/admin/reports", ADMIN, None).await;
+    let id = open["reports"][0]["id"].as_str().unwrap().to_string();
+    ok(
+        &app,
+        Method::POST,
+        &format!("/admin/reports/{id}/review"),
+        ADMIN,
+        Some(json!({ "decision": "resolve", "hideProfile": true })),
+    )
+    .await;
+    assert!(!suggested(&app, LINH).await.contains(&TUAN.to_string()));
+
+    // Sending the same value again changes nothing.
+    for _ in 0..2 {
+        let res = set_hidden(&app, TUAN, json!({ "hidden": false, "note": "x" })).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        assert_eq!(res.json, json!({ "userId": TUAN, "hidden": false }));
+    }
+    assert!(suggested(&app, LINH).await.contains(&TUAN.to_string()));
+    // No report changes: it stays resolved, and now shows the user as not hidden.
+    let resolved = ok(
+        &app,
+        Method::GET,
+        "/admin/reports?status=resolved",
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(resolved["reports"][0]["id"], id);
+    assert_eq!(resolved["reports"][0]["reportedHidden"], false);
+    let open = ok(&app, Method::GET, "/admin/reports", ADMIN, None).await;
+    assert!(open["reports"].as_array().unwrap().is_empty());
+
+    let res = set_hidden(&app, TUAN, json!({ "hidden": true })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json, json!({ "userId": TUAN, "hidden": true }));
+    assert!(!suggested(&app, LINH).await.contains(&TUAN.to_string()));
+    // Like 5.9: the hidden user still sees their own suggestions.
+    assert!(suggested(&app, TUAN).await.contains(&LINH.to_string()));
+}
+
+#[tokio::test]
+async fn s5_10_hidden_must_be_a_boolean() {
+    let app = app();
+    for body in [
+        json!({}),
+        json!({ "hidden": null }),
+        json!({ "hidden": "true" }),
+        json!({ "hidden": 1 }),
+    ] {
+        let res = set_hidden(&app, TUAN, body).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), ["/hidden"]);
+    }
+    // 6. Fields come before 7. existence.
+    let res = set_hidden(&app, Uuid::new_v4(), json!({ "hidden": "no" })).await;
+    assert_eq!(pointers(&res), ["/hidden"]);
+}
+
+#[tokio::test]
+async fn s5_10_unknown_user_is_404_profile_not_found() {
+    let app = app();
+    for user in [Uuid::new_v4(), NOBODY] {
+        let res = set_hidden(&app, user, json!({ "hidden": false })).await;
+        assert_problem(&res, ProblemType::ProfileNotFound);
+    }
 }
 
 // ---------- 503 / 500 ----------
