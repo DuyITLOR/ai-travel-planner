@@ -14,6 +14,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                            |
 | Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                          |
 | Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                      |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                           |
 
 ## Data that leaves our system
 
@@ -1234,3 +1235,33 @@ red-team report against the target's code at its `pa3` tag.
 - **Rejected:** curl requests against our own deployment with a test session, to add live evidence to
   criterion 4: signing in there needs a password typed by the assistant on a non-test host, which it does
   not do.
+
+## 2026-12-22 — PA#5: F9-01 admin review (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) with implementer subagents, and a fresh reviewer subagent that had not written the code.
+
+- **Built:** `docs/contract/admin.md`, the `posts.md` change (post `status`, author-only `reviewNote`, `isAdmin`),
+  the migration `20261222090000_create_admin.sql`, the api module `admin/` with its routes, the Zod schemas and the
+  `/admin` pages, the business application block on the profile page and the pending badges in the community feed.
+- **Changed after the review:**
+  - The companion hide was a column of `travel_profiles`, so a user reported before making a travel profile came
+    back in suggestions once they made one. It is now `profiles.hidden_from_companions`.
+  - The anon key could read `is_admin`, review notes and reviewers through PostgREST. Select on `profiles`,
+    `posts` and `user_reports` is granted per column; the api reads the caller's own flag and rejection note
+    through two `security definer` functions.
+  - Two pgTAP checks could not fail (one `now()` per transaction; the guest check ran after every post was
+    approved). They now use a fixed past `updated_at` and a post that stays pending.
+  - The test of PA#4 that promotional posts never reach the agent's note still passed, but only because pending
+    posts leave the feed first. Its promos are now approved first; breaking the filter makes it fail.
+  - The businesses list has a bound of 200, and an admin can undo a hide (`admin.md` 5.10).
+- **Checked:** the four CI commands; pgTAP on a local Postgres (7 files, 157 tests); and the api against a local
+  Postgres with the migrations and the shared data, 47 steps over every admin flow, signed with a made-up local
+  secret and test accounts that exist only on that local database.
+- **Pushed to the cloud database (asked first):** this migration, and `20261216090000_trips_leave_remove_delete.sql`,
+  which had been merged on December 16 but never pushed; the CLI does not push one without the other.
+- **Model trial, local only:** the four Qwen models of a self-hosted OpenAI-compatible gateway ran the dev set
+  through `agent_eval` (all PASS, 0 violations) and one web turn through `web_agent_live`. Only the dev-set requests
+  and the shared place data were sent, no user data. The local `.env` now names `qwen3.6-27b-jarvis`; the deployed
+  api and the held-out run still use `gemini-3.5-flash-lite` (README, "Model và spending cap").
+- **Rejected:** keeping the promo feed readable to everyone while pending (brief scope 9 says approved by an
+  admin), and hiding a profile by turning `is_public` off (the user could turn it back on).
