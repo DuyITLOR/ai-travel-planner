@@ -37,7 +37,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
 | `report-not-found`          | 404    | Report not found               | 5.9: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
-| `profile-not-found`         | 404    | Profile not found              | 4.2: người gọi chưa có dòng `profiles`. 5.7: không có tài khoản `{userId}`, hoặc id không phải UUID      |                                                                                                |
+| `profile-not-found`         | 404    | Profile not found              | 4.2: người gọi chưa có dòng `profiles`. 5.7, 5.10: không có tài khoản `{userId}`, hoặc id không phải UUID |                                                                                                |
 | `method-not-allowed`        | 405    | Method not allowed             | method không có ở mục 3 cho đường dẫn đó. Kèm header `Allow`                                            |                                                                                                |
 | `already-reviewed`          | 409    | Already reviewed               | duyệt bài, đơn hay báo cáo không còn ở trạng thái chờ (`pending` / `open`)                               |                                                                                                |
 | `application-pending`       | 409    | Application already pending    | 4.2: người gọi đã có một đơn `pending`                                                                  |                                                                                                |
@@ -72,6 +72,7 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/business-applications/{applicationId}/review` | duyệt đơn (5.5)              | `POST`            |
 | `/admin/businesses`                             | doanh nghiệp hiện có (5.6)         | `GET, HEAD`       |
 | `/admin/users/{userId}/business`                | cấp, thu hồi doanh nghiệp (5.7)    | `PUT`             |
+| `/admin/users/{userId}/companion-visibility`    | ẩn, bỏ ẩn khỏi gợi ý (5.10)        | `PUT`             |
 | `/admin/reports`                                | báo cáo người dùng (5.8)           | `GET, HEAD`       |
 | `/admin/reports/{reportId}/review`              | xử lý báo cáo (5.9)                | `POST`            |
 
@@ -133,7 +134,8 @@ Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin`
 ảnh, `isVerifiedBusiness` hiện tại).
 
 **Business**: `{ "id": "6f1c…", "displayName": "Cà phê Phố Cũ", "avatarPath": null, "approvedAt": "…" | null }`.
-`approvedAt` là `reviewedAt` của đơn được duyệt gần nhất, `null` khi được cấp bằng SQL hay qua 5.7.
+`approvedAt` là `reviewedAt` của đơn `approved` gần nhất của người này, `null` khi họ chưa có đơn nào được duyệt
+(được cấp bằng SQL hay qua 5.7).
 
 **AdminReport**
 
@@ -202,7 +204,7 @@ application-not-found`; đơn không còn `pending` → `409 already-reviewed`.
 
 ### 5.6 `GET /admin/businesses` — doanh nghiệp hiện có
 
-`200`: `{ "businesses": [Business] }`, mọi tài khoản có `isVerifiedBusiness`, theo tên rồi theo `id`.
+`200`: `{ "businesses": [Business] }`, các tài khoản có `isVerifiedBusiness`, theo tên rồi theo `id`, tối đa 200.
 
 ### 5.7 `PUT /admin/users/{userId}/business` — cấp hoặc thu hồi doanh nghiệp
 
@@ -227,7 +229,13 @@ Query `status`: `open` (mặc định), `resolved`, `dismissed`. `200`: `{ "repo
 `200`: AdminReport sau khi xử lý. `hideProfile: true` ẩn người bị báo khỏi **gợi ý bạn đồng hành** của mọi người
 (`docs/contract/companions.md` 4.2), kể cả khi họ tự bật lại công khai; họ vẫn xem được gợi ý của mình, bài đăng
 và tin nhắn không đổi. Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` → `409
-already-reviewed`.
+already-reviewed`. Bỏ ẩn: 5.10.
+
+### 5.10 `PUT /admin/users/{userId}/companion-visibility` — ẩn hoặc bỏ ẩn khỏi gợi ý
+
+Body `{ "hidden": bool }` (bắt buộc, `pointer` `/hidden`). `200`: `{ "userId": "…", "hidden": bool }`. `hidden: true`
+có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý nếu họ đang công khai. Gửi lại cùng
+giá trị không đổi gì, không đổi báo cáo nào. Không có tài khoản → `404 profile-not-found`.
 
 ## 6. Thay đổi
 
@@ -237,3 +245,4 @@ xử lý `type` lạ theo `status`.
 | Ngày        | Thay đổi |
 | ----------- | -------- |
 | 22 Dec 2026 | Bản đầu. |
+| 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
