@@ -218,8 +218,8 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
   "limitReached": false,
   "toolCalls": 3,
   "seconds": 4.218,
-  "repairRounds": 1,
-  "violationsBlocked": ["closed"],
+  "repairRounds": 0,
+  "violationsBlocked": [],
   "warnings": [],
   "ruleWarnings": [
     {
