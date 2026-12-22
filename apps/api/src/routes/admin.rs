@@ -21,7 +21,10 @@ use super::posts::{
 use crate::{
     AppState,
     admin::{
-        model::{parse_application, parse_business_flag, parse_report_review, parse_review},
+        model::{
+            parse_application, parse_business_flag, parse_hidden_flag, parse_report_review,
+            parse_review,
+        },
         store::{PostQuery, StoreError},
     },
     auth::AuthUser,
@@ -436,4 +439,40 @@ async fn handle_review_report(
         .map_err(to_problem)?;
     log_review("report", id, decision, user);
     Ok(json_response(StatusCode::OK, &report))
+}
+
+/// 5.10 `PUT /admin/users/{userId}/companion-visibility`
+pub async fn set_companion_visibility(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    finish(handle_set_companion_visibility(state, user, path, headers, body).await)
+}
+
+async fn handle_set_companion_visibility(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 2. Admin.
+    require_admin(&state, user).await?;
+    // 3.–5. Content-Type, size, JSON object.
+    let obj = read_object(&headers, body).await?;
+    // 6. Fields.
+    let hidden = parse_hidden_flag(&obj).map_err(validation)?;
+    // 7. Path id; existence in the store.
+    let target = parse_id(path).ok_or_else(profile_not_found)?;
+    let visibility = state
+        .admin
+        .set_companion_visibility(target, hidden)
+        .await
+        .map_err(to_problem)?;
+    let decision = if hidden { "hide" } else { "unhide" };
+    log_review("companion_visibility", target, decision, user);
+    Ok(json_response(StatusCode::OK, &visibility))
 }

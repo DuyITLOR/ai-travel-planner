@@ -47,8 +47,9 @@ pub trait CompanionStore: Send + Sync {
 struct Account {
     display_name: String,
     bio: Option<String>,
-    /// `profiles.hidden_from_companions`: set only by an admin (docs/contract/admin.md 5.9), on the
-    /// account rather than the travel profile, so it also holds for a travel profile made later.
+    /// `profiles.hidden_from_companions`: set only by an admin (docs/contract/admin.md 5.9, 5.10),
+    /// on the account rather than the travel profile, so it also holds for a travel profile made
+    /// later.
     hidden_from_companions: bool,
 }
 
@@ -270,6 +271,15 @@ impl InMemoryCompanionStore {
         }
         let report = inner.reports.get(&key).ok_or(ReportRefusal::NotFound)?;
         Ok(inner.record(key, report))
+    }
+
+    /// Sets `hidden_from_companions` on an account (docs/contract/admin.md 5.10); `None` when the
+    /// account has no `profiles` row. Reports are left as they are.
+    pub fn set_hidden_from_companions(&self, user: Uuid, hidden: bool) -> Option<bool> {
+        let mut inner = self.lock();
+        let account = inner.accounts.get_mut(&user)?;
+        account.hidden_from_companions = hidden;
+        Some(hidden)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {

@@ -13,8 +13,8 @@ use chrono::{DateTime, Duration, SecondsFormat, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::model::{
-    AdminApplication, AdminPost, AdminReport, Application, Business, BusinessFlag, Decision,
-    LIST_MAX, NewApplication, Overview, ReportReview, Review,
+    AdminApplication, AdminPost, AdminReport, Application, BUSINESSES_MAX, Business, BusinessFlag,
+    CompanionVisibility, Decision, LIST_MAX, NewApplication, Overview, ReportReview, Review,
 };
 use crate::{
     companions::{
@@ -33,7 +33,7 @@ pub enum StoreError {
     PostNotFound,
     ApplicationNotFound,
     ReportNotFound,
-    /// 4.2: the caller has no `profiles` row; 5.7: no account with this id.
+    /// 4.2: the caller has no `profiles` row; 5.7, 5.10: no account with this id.
     ProfileNotFound,
     /// 4.2: `placeId` names no place.
     PlaceNotFound,
@@ -84,10 +84,16 @@ pub trait AdminStore: Send + Sync {
         application_id: Uuid,
         review: Review,
     ) -> StoreFuture<'_, AdminApplication>;
-    /// 5.6.
+    /// 5.6: by name then id, at most `BUSINESSES_MAX`.
     fn businesses(&self) -> StoreFuture<'_, Vec<Business>>;
     /// 5.7.
     fn set_business(&self, user: Uuid, verified: bool) -> StoreFuture<'_, BusinessFlag>;
+    /// 5.10: sets `hidden_from_companions`; no report changes.
+    fn set_companion_visibility(
+        &self,
+        user: Uuid,
+        hidden: bool,
+    ) -> StoreFuture<'_, CompanionVisibility>;
     /// 5.8.
     fn reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminReport>>;
     /// 5.9.
@@ -436,6 +442,7 @@ impl AdminStore for InMemoryAdminStore {
                 .cmp(&b.display_name)
                 .then_with(|| a.id.cmp(&b.id))
         });
+        list.truncate(usize::try_from(BUSINESSES_MAX).unwrap_or(usize::MAX));
         ready(Ok(list))
     }
 
@@ -446,6 +453,23 @@ impl AdminStore for InMemoryAdminStore {
                 .map(|is_verified_business| BusinessFlag {
                     user_id: user,
                     is_verified_business,
+                })
+                .ok_or(StoreError::ProfileNotFound),
+        )
+    }
+
+    /// The flag lives on the companions store's account, which stands for the `profiles` row.
+    fn set_companion_visibility(
+        &self,
+        user: Uuid,
+        hidden: bool,
+    ) -> StoreFuture<'_, CompanionVisibility> {
+        ready(
+            self.companions
+                .set_hidden_from_companions(user, hidden)
+                .map(|hidden| CompanionVisibility {
+                    user_id: user,
+                    hidden,
                 })
                 .ok_or(StoreError::ProfileNotFound),
         )

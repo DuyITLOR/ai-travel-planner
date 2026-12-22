@@ -104,6 +104,10 @@ pub fn router() -> Router<AppState> {
             put(admin::set_business).fallback(|| posts::method_not_allowed("PUT")),
         )
         .route(
+            "/admin/users/{user_id}/companion-visibility",
+            put(admin::set_companion_visibility).fallback(|| posts::method_not_allowed("PUT")),
+        )
+        .route(
             "/admin/reports",
             get(admin::reports).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )

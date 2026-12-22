@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use super::{
     model::{
-        AdminApplication, AdminPost, AdminReport, Application, Business, BusinessFlag, Decision,
-        LIST_MAX, NewApplication, Overview, ReportDecision, ReportReview, Review,
+        AdminApplication, AdminPost, AdminReport, Application, BUSINESSES_MAX, Business,
+        BusinessFlag, CompanionVisibility, Decision, LIST_MAX, NewApplication, Overview,
+        ReportDecision, ReportReview, Review,
     },
     store::{AdminStore, PostQuery, StoreError, StoreFuture, StoreResult},
 };
@@ -236,18 +237,23 @@ const ONE_APPLICATION_SQL: &str = concat!(
      where a.id = $1::uuid"
 );
 
-/// Every verified business with its last approved application (5.6).
+/// `$1` limit. Verified businesses by name then id, each with the `reviewedAt` of its latest
+/// approved application (5.6).
 const BUSINESSES_SQL: &str = concat!(
-    "select coalesce(json_agg(json_build_object(
+    "with page as (
+       select p.id, p.display_name, p.avatar_path from public.profiles p
+       where p.is_verified_business
+       order by p.display_name, p.id
+       limit $1)
+     select coalesce(json_agg(json_build_object(
               'id', p.id, 'displayName', p.display_name, 'avatarPath', p.avatar_path,
               'approvedAt', ",
     time!("x.approved_at"),
     ") order by p.display_name, p.id), '[]'::json)::text
-     from public.profiles p
+     from page p
      left join lateral (
        select max(a.reviewed_at) as approved_at from public.business_applications a
-       where a.user_id = p.id and a.status = 'approved') x on true
-     where p.is_verified_business"
+       where a.user_id = p.id and a.status = 'approved') x on true"
 );
 
 /// `$1` status, `$2` limit.
@@ -513,6 +519,7 @@ impl AdminStore for PgAdminStore {
     fn businesses(&self) -> StoreFuture<'_, Vec<Business>> {
         Box::pin(async move {
             let text: String = sqlx::query_scalar(BUSINESSES_SQL)
+                .bind(i64::from(BUSINESSES_MAX))
                 .fetch_one(self.pool()?)
                 .await
                 .map_err(db_error)?;
@@ -535,6 +542,30 @@ impl AdminStore for PgAdminStore {
             Ok(BusinessFlag {
                 user_id: user,
                 is_verified_business,
+            })
+        })
+    }
+
+    /// As the api's role, like 5.7: no user grant covers `hidden_from_companions`.
+    fn set_companion_visibility(
+        &self,
+        user: Uuid,
+        hidden: bool,
+    ) -> StoreFuture<'_, CompanionVisibility> {
+        Box::pin(async move {
+            let stored: Option<bool> = sqlx::query_scalar(
+                "update public.profiles set hidden_from_companions = $2
+                 where id = $1::uuid returning hidden_from_companions",
+            )
+            .bind(user.to_string())
+            .bind(hidden)
+            .fetch_optional(self.pool()?)
+            .await
+            .map_err(db_error)?;
+            let hidden = stored.ok_or(StoreError::ProfileNotFound)?;
+            Ok(CompanionVisibility {
+                user_id: user,
+                hidden,
             })
         })
     }

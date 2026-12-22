@@ -1,5 +1,5 @@
 //! JSON shapes of docs/contract/admin.md (sections 4.0 and 5.0) and the rules of its request
-//! bodies and queries (sections 1, 4.2, 5.2–5.9). The Zod mirror is `packages/shared/src/admin.ts`.
+//! bodies and queries (sections 1, 4.2, 5.2–5.10). The Zod mirror is `packages/shared/src/admin.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,6 +17,8 @@ pub const BUSINESS_NAME_MAX: usize = 80;
 pub const CONTACT_MAX: usize = 120;
 /// Sections 5.4 and 5.8: at most this many applications or reports per list.
 pub const LIST_MAX: u32 = 100;
+/// Section 5.6: at most this many businesses.
+pub const BUSINESSES_MAX: u32 = 200;
 
 /// Section 4.0 Application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +99,14 @@ pub struct Overview {
 pub struct BusinessFlag {
     pub user_id: Uuid,
     pub is_verified_business: bool,
+}
+
+/// Section 5.10 response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionVisibility {
+    pub user_id: Uuid,
+    pub hidden: bool,
 }
 
 /// A body of `POST /me/business-application` that passed section 4.2 (strings trimmed).
@@ -348,6 +358,13 @@ pub fn parse_business_flag(obj: &Map<String, Value>) -> Result<bool, Vec<Value>>
     obj.get("isVerifiedBusiness")
         .and_then(Value::as_bool)
         .ok_or_else(|| vec![field_error("/isVerifiedBusiness", "must be true or false")])
+}
+
+/// Section 5.10: `hidden`, a JSON boolean.
+pub fn parse_hidden_flag(obj: &Map<String, Value>) -> Result<bool, Vec<Value>> {
+    obj.get("hidden")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| vec![field_error("/hidden", "must be true or false")])
 }
 
 #[cfg(test)]
