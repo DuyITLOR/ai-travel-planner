@@ -12,6 +12,7 @@ import {
   BusinessApplicationInput,
   BusinessFlag,
   Businesses,
+  CompanionVisibility,
   MyBusinessApplication,
   REPORT_STATUSES,
   ReportReviewInput,
@@ -151,6 +152,16 @@ describe('response của admin', () => {
     expect(AdminReports.parse({ reports: [report] }).reports[0]?.otherReportCount).toBe(2);
     expect(AdminReport.safeParse({ ...report, otherReportCount: -1 }).success).toBe(false);
     expect(AdminReport.safeParse({ ...report, reportedHidden: undefined }).success).toBe(false);
+  });
+
+  it('ẩn, bỏ ẩn khỏi gợi ý (mục 5.10): hidden là boolean', () => {
+    expect(admin).toContain('`{ "userId": "…", "hidden": bool }`');
+    expect(CompanionVisibility.parse({ userId: USER, hidden: false })).toEqual({
+      userId: USER,
+      hidden: false,
+    });
+    expect(CompanionVisibility.safeParse({ userId: USER, hidden: 'false' }).success).toBe(false);
+    expect(CompanionVisibility.safeParse({ userId: USER }).success).toBe(false);
   });
 });
 

@@ -163,6 +163,12 @@ export const BusinessFlag = z
   .passthrough();
 export type BusinessFlag = z.infer<typeof BusinessFlag>;
 
+/** `PUT /admin/users/{userId}/companion-visibility` (mục 5.10). */
+export const CompanionVisibility = z
+  .object({ userId: z.string(), hidden: z.boolean() })
+  .passthrough();
+export type CompanionVisibility = z.infer<typeof CompanionVisibility>;
+
 /** Mục 5.0. `reason` là chuỗi mở như Report của companions.md. */
 export const AdminReport = z
   .object({
