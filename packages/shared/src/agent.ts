@@ -170,6 +170,16 @@ export type RuleWarning = z.infer<typeof RuleWarning>;
 
 /** Section 4.4: tool calls of one plan. Same as `MAX_TOOL_CALLS` in apps/api/src/agent/run.rs. */
 export const AGENT_TOOL_CALLS_MAX = 12;
+/** Section 4.4: repair rounds of a schedule turn. Same as `REPAIR_ROUNDS` in apps/api/src/agent/run.rs. */
+export const AGENT_REPAIR_ROUNDS_MAX = 2;
+/** Section 3 `repairRounds`: messages stored before 22 Dec 2026 lack it. */
+const RepairRounds = z.number().int().min(0).max(AGENT_REPAIR_ROUNDS_MAX).default(0);
+/**
+ * Section 3 `violationsBlocked`: the rule codes of the drafts sent back for repair, in order,
+ * repeats kept. Open set, like `rule`. Messages stored before 22 Dec 2026 lack it.
+ */
+const ViolationsBlocked = z.array(z.string()).default([]);
+
 export const ScheduleReply = z
   .object({
     text: z.string(),
@@ -191,6 +201,8 @@ export const ScheduleReply = z
     toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
     /** Section 3 ScheduleReply: agent seconds of this schedule turn. Messages stored before 14 Dec 2026 lack it. */
     seconds: z.number().min(0).default(0),
+    repairRounds: RepairRounds,
+    violationsBlocked: ViolationsBlocked,
     warnings: z.array(z.string()),
     /** Section 3 ScheduleReply: the rules' warnings. Messages stored before 13 Dec 2026 lack it. */
     ruleWarnings: z.array(RuleWarning).default([]),
@@ -343,6 +355,9 @@ export const StoredMessage = z.discriminatedUnion('kind', [
         toolCalls: z.number().int().min(0).max(AGENT_TOOL_CALLS_MAX).default(0),
         /** Section 4.1: agent seconds of the failed turn; they count toward the plan (4.4). */
         seconds: z.number().min(0).default(0),
+        /** Section 4.7: the repairs before the failure; a 4.1 turn has `0` and `[]`. */
+        repairRounds: RepairRounds,
+        violationsBlocked: ViolationsBlocked,
       })
       .passthrough(),
   ),
