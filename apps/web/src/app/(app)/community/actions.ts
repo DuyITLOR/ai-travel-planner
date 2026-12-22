@@ -17,7 +17,7 @@ import { supabaseServer } from '@/lib/supabase/server';
 // Mọi thao tác ghi đi qua api Rust (docs/contract/posts.md). Supabase chỉ còn dùng để biết
 // ai đang đăng nhập và để xoá ảnh trong Storage (ảnh không đi qua api).
 
-export type ActionState = { error?: string; ok?: boolean; at?: number };
+export type ActionState = { error?: string; notice?: string; ok?: boolean; at?: number };
 
 const FEED = '/community';
 const SIGN_IN_FIRST: ActionState = { error: 'Đăng nhập để dùng tính năng này.' };
@@ -96,7 +96,10 @@ export async function createPost(_prev: ActionState, form: FormData): Promise<Ac
   }
 
   revalidatePath(FEED);
-  return { ok: true, at: Date.now() };
+  // Bài quảng bá chờ admin duyệt mới hiện với người khác (docs/contract/posts.md mục 4.2).
+  return parsed.data.kind === 'promo'
+    ? { ok: true, at: Date.now(), notice: 'Bài quảng bá đang chờ admin duyệt.' }
+    : { ok: true, at: Date.now() };
 }
 
 export async function toggleLike(form: FormData): Promise<void> {

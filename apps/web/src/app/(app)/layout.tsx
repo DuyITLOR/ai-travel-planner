@@ -10,8 +10,10 @@ import { HomeIcon } from '@/components/icons/HomeIcon';
 import { UserPlusIcon } from '@/components/icons/UserPlusIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { RouteIcon } from '@/components/icons/RouteIcon';
+import { ShieldIcon } from '@/components/icons/ShieldIcon';
 import { LogoMark } from '@/components/LogoMark';
 import {
+  ADMIN_PATH,
   COMPANIONS_PATH,
   ITINERARY_PATH,
   MESSAGES_PATH,
@@ -52,7 +54,20 @@ async function AccountCard({ user }: { user: SessionUser }) {
       email={user.email ?? ''}
       name={me?.displayName || accountName(user)}
       avatarSrc={avatarUrl(SUPABASE_URL, me?.avatarPath ?? null)}
+      isAdmin={me?.isAdmin ?? false}
     />
+  );
+}
+
+/** Mục Quản trị của thanh bên, chỉ cho admin. Cùng `GET /me` (đã cache) với thẻ tài khoản. */
+async function AdminNavLink() {
+  const me = await fetchMe().catch(() => null);
+  if (!me?.isAdmin) return null;
+  return (
+    <NavLink href={ADMIN_PATH} className={styles.navLink}>
+      <ShieldIcon size={22} />
+      <span className={styles.navLabel}>Quản trị</span>
+    </NavLink>
   );
 }
 
@@ -101,6 +116,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <FlagIcon size={22} />
             <span className={styles.navLabel}>Nhóm</span>
           </NavLink>
+          {user && (
+            <Suspense fallback={null}>
+              <AdminNavLink />
+            </Suspense>
+          )}
         </nav>
         {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}
         <div className={styles.sideArt} aria-hidden="true">

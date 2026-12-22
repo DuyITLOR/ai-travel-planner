@@ -1,6 +1,7 @@
 'use client';
 
 import { POST_BODY_MAX } from '@atp/shared';
+import Link from 'next/link';
 import { useActionState, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import {
   checkPostImage,
@@ -9,6 +10,7 @@ import {
   POST_IMAGES_MAX,
 } from '@/lib/posts/image';
 import { insertEmoji } from '@/lib/posts/emoji';
+import { FEED_FILTER_LABEL, feedHref } from '@/lib/posts/feed';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import appStyles from '../app.module.css';
 import { createPost, type ActionState } from './actions';
@@ -319,6 +321,11 @@ export function Composer({
       {error && (
         <p role="alert" className={`${styles.error} ${styles.composerError}`}>
           {error}
+        </p>
+      )}
+      {!error && !busy && text === '' && state.notice && (
+        <p role="status" className={`${styles.notice} ${styles.composerError}`}>
+          {state.notice} <Link href={feedHref('mine')}>Xem trong {FEED_FILTER_LABEL.mine}</Link>
         </p>
       )}
     </form>

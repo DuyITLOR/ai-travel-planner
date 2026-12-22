@@ -1020,6 +1020,40 @@ img.avatar {
   margin-left: 42px;
 }
 
+.notice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--brand-dark);
+}
+
+/* Trạng thái duyệt của bài quảng bá, chỉ tác giả thấy (Bài của tôi). */
+.reviewBadge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--note-bg);
+  color: var(--note-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.reviewRejected {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.reviewNote {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .emptyHint {
   padding: 8px 12px;
 }
