@@ -5,6 +5,9 @@ api chạy mọi truy vấn **dưới quyền của người gọi** (vai trò `
 kèm `sub` của token), nên RLS và quyền cột trong `supabase/migrations/*_posts*.sql` vẫn là lớp chặn cuối.
 Test: `apps/api/tests/posts_contract.rs` đọc bảng lỗi ở mục 2 của file này.
 
+Bài quảng bá phải được admin duyệt mới hiện với người khác (`docs/contract/admin.md` mục 5.3). Bài khoảnh khắc
+không cần duyệt. Bài chưa duyệt hay bị từ chối chỉ tác giả thấy; với người khác nó như không tồn tại.
+
 ## 1. Quy ước
 
 - JSON, tên trường `camelCase`. Mọi thời điểm là chuỗi RFC 3339 theo UTC, có micro giây, kết thúc bằng `Z`
@@ -53,6 +56,8 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 {
   "id": "3f0c…",
   "kind": "moment",
+  "status": "approved",
+  "reviewNote": null,
   "body": "Cà phê sáng ở quận 1",
   "imagePaths": ["6f1c…/2222….jpg", "6f1c…/3333….png"],
   "imagePath": "6f1c…/2222….jpg",
@@ -68,6 +73,8 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 | Trường       | Luật                                                                                  |
 | ------------ | ------------------------------------------------------------------------------------- |
 | `kind`       | `"moment"` (khoảnh khắc) hoặc `"promo"` (quảng bá, chỉ doanh nghiệp đã duyệt)         |
+| `status`     | `"approved"` (hiện với mọi người), `"pending"` (bài quảng bá chờ admin duyệt) hoặc `"rejected"` (admin từ chối). Bài khoảnh khắc luôn `"approved"`. Người khác chỉ thấy bài `"approved"` |
+| `reviewNote` | lý do admin từ chối, chỉ khi `status` là `"rejected"` và người gọi là tác giả; còn lại `null` |
 | `imagePaths` | 0–4 đường dẫn trong bucket `post-images`, theo thứ tự lúc đăng                        |
 | `imagePath`  | cũ, giữ cho client bản trước: phần tử đầu của `imagePaths`, hoặc `null` khi không có ảnh |
 | `author`     | Author (xem dưới)                                                                     |
@@ -99,8 +106,9 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 
 ### Profile
 
-Author cộng thêm `bio`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.", "avatarPath": null,
-"isVerifiedBusiness": false }`. `bio` là `null` hoặc chuỗi 1–160 ký tự, có thể có xuống dòng.
+Author cộng thêm `bio` và `isAdmin`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.",
+"avatarPath": null, "isVerifiedBusiness": false, "isAdmin": false }`. `bio` là `null` hoặc chuỗi 1–160 ký tự, có thể
+có xuống dòng. `isAdmin`: người này dùng được `/admin/*` (`docs/contract/admin.md`); chỉ đặt được bằng SQL.
 
 ## 4. Endpoint
 
@@ -108,12 +116,13 @@ Author cộng thêm `bio`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "M�
 
 | Query    | Luật                                                                                                               |
 | -------- | ------------------------------------------------------------------------------------------------------------------ |
-| `filter` | `all` (mặc định), `photos` (có ảnh), `promo` (quảng bá), `mine` (bài của người gọi; **khách gọi là `401`**)        |
+| `filter` | `all` (mặc định), `photos` (có ảnh), `promo` (quảng bá), `mine` (bài của người gọi, mọi `status`; **khách gọi là `401`**) |
 | `before` | `createdAt` của bài cuối trang trước, RFC 3339 có múi giờ. Chỉ trả bài **cũ hơn** thời điểm này                    |
 | `limit`  | số nguyên 1–50, mặc định 20                                                                                        |
 
 Giá trị sai luật là `400 validation` (`pointer` = `?filter`, `?before`, `?limit`). Tham số khác bị bỏ qua.
 
+Trừ `mine`, chỉ có bài `status` `"approved"`.
 `200`: `{ "posts": [Post], "nextBefore": string | null }`. Bài mới trước. `nextBefore` là `createdAt` của
 bài cuối trang khi còn bài cũ hơn, `null` khi hết.
 
@@ -128,12 +137,14 @@ bài cuối trang khi còn bài cũ hơn, `null` khi hết.
 | `imagePath`  | cũ: `null` (mặc định) hoặc một đường dẫn cùng luật, coi như `imagePaths` một phần tử. Gửi cả hai mà cùng khác rỗng: `validation` ở `/imagePath` |
 
 Trường khác bị bỏ qua (kể cả `id`, `authorId`, `createdAt`: server đặt). `kind: "promo"` khi chưa là doanh nghiệp
-đã duyệt: `403 not-verified-business`. `201`: Post vừa tạo (`likeCount` 0, `comments` rỗng).
+đã duyệt: `403 not-verified-business`. `201`: Post vừa tạo (`likeCount` 0, `comments` rỗng). Bài `promo` có
+`status` `"pending"` và chỉ tác giả thấy tới khi admin duyệt; bài `moment` có `status` `"approved"`. Gửi `status` bị bỏ qua.
 
 ### 4.3 `DELETE /posts/{postId}` — xoá bài (cần đăng nhập)
 
 `200`: `{ "imagePaths": [string], "imagePath": string | null }`, đường dẫn ảnh của bài để client xoá khỏi
-Storage (`imagePath` như ở Post). Bình luận và lượt thích bị xoá theo. Bài của người khác: `403 not-post-author`.
+Storage (`imagePath` như ở Post). Bình luận và lượt thích bị xoá theo. Bài của người khác: `403 not-post-author`;
+bài chưa duyệt hay bị từ chối của người khác: `404 post-not-found` (mục 4.10). Tác giả xoá được bài của mình ở mọi `status`.
 
 ### 4.4 `PUT /posts/{postId}/like`, `DELETE /posts/{postId}/like` — thích, bỏ thích (cần đăng nhập)
 
@@ -149,7 +160,7 @@ Body `{ "body": string }`: sau khi bỏ khoảng trắng hai đầu dài 1–500
 
 ### 4.7 `GET /posts/mentioned-places` — địa điểm được nhắc nhiều (khách được)
 
-Query `limit`: 1–20, mặc định 5. Đếm trong 200 bài gần nhất có gắn địa điểm.
+Query `limit`: 1–20, mặc định 5. Đếm trong 200 bài `"approved"` gần nhất có gắn địa điểm.
 `200`: `{ "places": [{ "id", "name", "category", "district", "count" }] }`, `count` giảm dần, bằng nhau thì theo `id`.
 
 ### 4.8 `GET /me` — hồ sơ của người gọi (cần đăng nhập)
@@ -170,7 +181,16 @@ Body là object; trường nào thiếu thì giữ nguyên, object rỗng không
 `200`: Profile sau khi sửa. Chưa có hồ sơ: `404 profile-not-found`. Method khác `GET`, `HEAD`, `PATCH` trên `/me`:
 `405`, `Allow: GET, HEAD, PATCH`. Ảnh cũ không bị xoá khỏi Storage; client tự xoá sau khi `PATCH` thành công.
 
+### 4.10 Bài chưa duyệt
+
+Với người không phải tác giả, bài `status` khác `"approved"` không tồn tại: 4.3, 4.4 và 4.5 trên bài đó trả
+`404 post-not-found`, giống bài không có. Tác giả thích, bình luận và xoá được bài của mình ở mọi `status`.
+
 ## 5. Thay đổi
 
 Bản sau có thể **thêm** trường vào response, thêm `type` lỗi hay giá trị `filter`; client bỏ qua trường lạ và xử lý
 `type` lạ theo `status`.
+
+| Ngày        | Thay đổi |
+| ----------- | -------- |
+| 22 Dec 2026 | F9: bài quảng bá chờ admin duyệt. Post thêm `status`, `reviewNote`; Profile thêm `isAdmin`; bảng tin, 4.7 chỉ đếm bài `"approved"`; mục 4.10. |

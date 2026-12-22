@@ -1,5 +1,6 @@
 //! Posts kept in memory, for tests. Follows the same rules as the RLS policies of
-//! `supabase/migrations/*_posts*.sql` (pgTAP covers the real ones).
+//! `supabase/migrations/*_posts*.sql` and `*_create_admin.sql` (pgTAP covers the real ones):
+//! a post that is not `approved` exists only for its author.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -12,6 +13,7 @@ use uuid::Uuid;
 use super::{
     model::{
         Author, Comment, Kind, MentionedPlace, NewPost, PlaceRef, Post, Profile, ProfileUpdate,
+        ReviewStatus,
     },
     store::{FeedQuery, Filter, PostStore, StoreError, StoreFuture, StoreResult},
 };
@@ -40,6 +42,36 @@ struct Row {
     place_id: Option<String>,
     image_paths: Vec<String>,
     created_at: DateTime<Utc>,
+    status: ReviewStatus,
+    review_note: Option<String>,
+    reviewed_by: Option<Uuid>,
+    reviewed_at: Option<DateTime<Utc>>,
+}
+
+impl Row {
+    /// The select policy of `*_create_admin.sql`.
+    fn visible_to(&self, viewer: Option<Uuid>) -> bool {
+        self.status == ReviewStatus::Approved || Some(self.author) == viewer
+    }
+}
+
+/// A promo post as an admin reads it (docs/contract/admin.md 5.0): the post with its
+/// `reviewNote` always shown, when it was reviewed and by whom.
+#[derive(Debug, Clone)]
+pub struct ReviewedPost {
+    pub post: Post,
+    pub reviewed_at: Option<String>,
+    pub reviewed_by: Option<Uuid>,
+}
+
+/// Why an admin's review of a post did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewRefusal {
+    /// No promo post with this id.
+    NotFound,
+    /// The post is no longer `pending`.
+    AlreadyReviewed,
+    Internal(String),
 }
 
 struct CommentRow {
@@ -77,6 +109,7 @@ impl Inner {
         })
     }
 
+    /// `viewer` reads `p`; an admin reads its `reviewNote` through [`Inner::reviewed`].
     fn post(&self, p: &Row, viewer: Option<Uuid>) -> StoreResult<Post> {
         let mut comments: Vec<&CommentRow> =
             self.comments.iter().filter(|c| c.post_id == p.id).collect();
@@ -84,6 +117,11 @@ impl Inner {
         Ok(Post {
             id: p.id,
             kind: p.kind,
+            status: p.status,
+            review_note: p
+                .review_note
+                .clone()
+                .filter(|_| p.status == ReviewStatus::Rejected && Some(p.author) == viewer),
             body: p.body.clone(),
             image_paths: p.image_paths.clone(),
             image_path: p.image_paths.first().cloned(),
@@ -104,18 +142,29 @@ impl Inner {
         })
     }
 
-    fn find_post(&self, id: Uuid) -> StoreResult<&Row> {
+    /// Section 4.10: a post `user` may not see is a post that does not exist.
+    fn find_post(&self, id: Uuid, user: Uuid) -> StoreResult<&Row> {
         self.posts
             .iter()
-            .find(|p| p.id == id)
+            .find(|p| p.id == id && p.visible_to(Some(user)))
             .ok_or(StoreError::PostNotFound)
+    }
+
+    fn reviewed(&self, p: &Row, admin: Uuid) -> StoreResult<ReviewedPost> {
+        let mut post = self.post(p, Some(admin))?;
+        post.review_note = p.review_note.clone();
+        Ok(ReviewedPost {
+            post,
+            reviewed_at: p.reviewed_at.map(time),
+            reviewed_by: p.reviewed_by,
+        })
     }
 }
 
 impl InMemoryPostStore {
     /// What the sign-up trigger does in Postgres.
     pub fn insert_profile(&self, id: Uuid, display_name: &str, is_verified_business: bool) {
-        self.inner.lock().unwrap().profiles.insert(
+        self.lock().profiles.insert(
             id,
             Profile {
                 id,
@@ -123,12 +172,109 @@ impl InMemoryPostStore {
                 bio: None,
                 avatar_path: None,
                 is_verified_business,
+                is_admin: false,
             },
         );
     }
 
+    /// What `update public.profiles set is_admin = ...` does in Postgres.
+    pub fn set_admin(&self, id: Uuid, is_admin: bool) {
+        if let Some(p) = self.lock().profiles.get_mut(&id) {
+            p.is_admin = is_admin;
+        }
+    }
+
+    // ---------- what the in-memory admin store reads and writes (docs/contract/admin.md) ----------
+
+    /// The account's profile, or `None` when it has no `profiles` row.
+    pub fn profile_of(&self, id: Uuid) -> Option<Profile> {
+        self.lock().profiles.get(&id).cloned()
+    }
+
+    pub fn place_exists(&self, id: &str) -> bool {
+        self.lock().places.contains_key(id)
+    }
+
+    /// Every profile, for the admin's list of businesses.
+    pub fn profiles(&self) -> Vec<Profile> {
+        self.lock().profiles.values().cloned().collect()
+    }
+
+    /// Sets `is_verified_business`; `None` when the account has no profile.
+    pub fn set_verified_business(&self, id: Uuid, verified: bool) -> Option<bool> {
+        let mut inner = self.lock();
+        let p = inner.profiles.get_mut(&id)?;
+        p.is_verified_business = verified;
+        Some(verified)
+    }
+
+    pub fn pending_promo_count(&self) -> i64 {
+        let inner = self.lock();
+        let n = inner
+            .posts
+            .iter()
+            .filter(|p| p.kind == Kind::Promo && p.status == ReviewStatus::Pending)
+            .count();
+        i64::try_from(n).unwrap_or(i64::MAX)
+    }
+
+    /// Promo posts with `status`, created before `before`, newest first, at most `limit`.
+    pub fn promo_posts(
+        &self,
+        admin: Uuid,
+        status: ReviewStatus,
+        before: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> Result<Vec<ReviewedPost>, ReviewRefusal> {
+        let inner = self.lock();
+        let mut rows: Vec<&Row> = inner
+            .posts
+            .iter()
+            .filter(|p| p.kind == Kind::Promo && p.status == status)
+            .filter(|p| before.is_none_or(|b| p.created_at < b))
+            .collect();
+        rows.sort_by_key(|p| std::cmp::Reverse((p.created_at, p.id)));
+        rows.into_iter()
+            .take(limit)
+            .map(|p| inner.reviewed(p, admin))
+            .collect::<StoreResult<_>>()
+            .map_err(|e| ReviewRefusal::Internal(format!("{e:?}")))
+    }
+
+    /// Approves (`note` optional) or rejects a pending promo post, in one lock.
+    pub fn review_post(
+        &self,
+        admin: Uuid,
+        post_id: Uuid,
+        status: ReviewStatus,
+        note: Option<String>,
+    ) -> Result<ReviewedPost, ReviewRefusal> {
+        let mut inner = self.lock();
+        let at = inner.tick();
+        let row = inner
+            .posts
+            .iter_mut()
+            .find(|p| p.id == post_id && p.kind == Kind::Promo)
+            .ok_or(ReviewRefusal::NotFound)?;
+        if row.status != ReviewStatus::Pending {
+            return Err(ReviewRefusal::AlreadyReviewed);
+        }
+        row.status = status;
+        row.review_note = note;
+        row.reviewed_by = Some(admin);
+        row.reviewed_at = Some(at);
+        let row = inner
+            .posts
+            .iter()
+            .find(|p| p.id == post_id)
+            .ok_or_else(|| ReviewRefusal::Internal("the reviewed post is gone".into()))?;
+        inner
+            .reviewed(row, admin)
+            .map_err(|e| ReviewRefusal::Internal(format!("{e:?}")))
+    }
+
     pub fn insert_place(&self, id: &str, name: &str, category: &str, district: &str) {
-        self.inner.lock().unwrap().places.insert(
+        self.lock().places.insert(
             id.into(),
             MentionedPlace {
                 id: id.into(),
@@ -140,8 +286,12 @@ impl InMemoryPostStore {
         );
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Inner) -> StoreResult<T>) -> StoreResult<T> {
-        f(&mut self.inner.lock().unwrap())
+        f(&mut self.lock())
     }
 }
 
@@ -165,10 +315,13 @@ impl PostStore for InMemoryPostStore {
                 .iter()
                 .filter(|p| before.is_none_or(|b| p.created_at < b))
                 .filter(|p| match query.filter {
-                    Filter::All => true,
+                    Filter::Mine => Some(p.author) == viewer,
+                    _ => p.status == ReviewStatus::Approved,
+                })
+                .filter(|p| match query.filter {
+                    Filter::All | Filter::Mine => true,
                     Filter::Photos => !p.image_paths.is_empty(),
                     Filter::Promo => p.kind == Kind::Promo,
-                    Filter::Mine => Some(p.author) == viewer,
                 })
                 .collect();
             rows.sort_by_key(|p| std::cmp::Reverse((p.created_at, p.id)));
@@ -198,6 +351,14 @@ impl PostStore for InMemoryPostStore {
                 place_id: post.place_id,
                 image_paths: post.image_paths,
                 created_at: s.tick(),
+                // The trigger `posts_set_new_status`.
+                status: match post.kind {
+                    Kind::Promo => ReviewStatus::Pending,
+                    Kind::Moment => ReviewStatus::Approved,
+                },
+                review_note: None,
+                reviewed_by: None,
+                reviewed_at: None,
             };
             let out = s.post(&row, Some(user))?;
             s.posts.push(row);
@@ -207,7 +368,7 @@ impl PostStore for InMemoryPostStore {
 
     fn delete_post(&self, user: Uuid, post_id: Uuid) -> StoreFuture<'_, Vec<String>> {
         ready(self.with(|s| {
-            let post = s.find_post(post_id)?;
+            let post = s.find_post(post_id, user)?;
             if post.author != user {
                 return Err(StoreError::NotPostAuthor);
             }
@@ -221,7 +382,7 @@ impl PostStore for InMemoryPostStore {
 
     fn set_like(&self, user: Uuid, post_id: Uuid, liked: bool) -> StoreFuture<'_, ()> {
         ready(self.with(|s| {
-            s.find_post(post_id)?;
+            s.find_post(post_id, user)?;
             if liked {
                 s.likes.insert((post_id, user));
             } else {
@@ -233,7 +394,7 @@ impl PostStore for InMemoryPostStore {
 
     fn add_comment(&self, user: Uuid, post_id: Uuid, body: String) -> StoreFuture<'_, Comment> {
         ready(self.with(|s| {
-            s.find_post(post_id)?;
+            s.find_post(post_id, user)?;
             let row = CommentRow {
                 id: Uuid::new_v4(),
                 post_id,
@@ -264,7 +425,11 @@ impl PostStore for InMemoryPostStore {
 
     fn mentioned_places(&self, limit: u32) -> StoreFuture<'_, Vec<MentionedPlace>> {
         ready(self.with(|s| {
-            let mut recent: Vec<&Row> = s.posts.iter().filter(|p| p.place_id.is_some()).collect();
+            let mut recent: Vec<&Row> = s
+                .posts
+                .iter()
+                .filter(|p| p.place_id.is_some() && p.status == ReviewStatus::Approved)
+                .collect();
             recent.sort_by_key(|p| std::cmp::Reverse(p.created_at));
             let mut counts: HashMap<&str, i64> = HashMap::new();
             for p in recent.into_iter().take(200) {

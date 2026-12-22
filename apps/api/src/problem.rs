@@ -6,8 +6,9 @@
 //! `ProblemType::ITINERARIES` the table of `docs/contract/itineraries.md`,
 //! `ProblemType::NOTEBOOK` the table of `docs/contract/notebook.md`,
 //! `ProblemType::DIRECTIONS` the table of `docs/contract/directions.md`,
-//! `ProblemType::COMPANIONS` the table of `docs/contract/companions.md` and
-//! `ProblemType::MESSAGES` the table of `docs/contract/messages.md`; the contract tests
+//! `ProblemType::COMPANIONS` the table of `docs/contract/companions.md`,
+//! `ProblemType::MESSAGES` the table of `docs/contract/messages.md` and
+//! `ProblemType::ADMIN` the table of `docs/contract/admin.md`; the contract tests
 //! (`tests/*_contract.rs`) fail if code
 //! and file drift.
 
@@ -66,6 +67,14 @@ pub enum ProblemType {
     EndpointRetired,
     /// docs/contract/messages.md section 1: the caller may not message this user.
     RecipientNotFound,
+    /// docs/contract/admin.md section 2 step 2: `/admin/*` for a caller who is not an admin.
+    NotAdmin,
+    ApplicationNotFound,
+    ReportNotFound,
+    /// docs/contract/admin.md: the post, application or report is no longer waiting.
+    AlreadyReviewed,
+    ApplicationPending,
+    AlreadyVerifiedBusiness,
 }
 
 impl ProblemType {
@@ -238,6 +247,26 @@ impl ProblemType {
         Self::DatabaseUnavailable,
     ];
 
+    /// The problems of `docs/contract/admin.md`.
+    pub const ADMIN: [ProblemType; 16] = [
+        Self::InvalidJson,
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::NotAdmin,
+        Self::PostNotFound,
+        Self::ApplicationNotFound,
+        Self::ReportNotFound,
+        Self::ProfileNotFound,
+        Self::MethodNotAllowed,
+        Self::AlreadyReviewed,
+        Self::ApplicationPending,
+        Self::AlreadyVerifiedBusiness,
+        Self::BodyTooLarge,
+        Self::UnsupportedMediaType,
+        Self::Internal,
+        Self::DatabaseUnavailable,
+    ];
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::InvalidJson => "invalid-json",
@@ -279,6 +308,12 @@ impl ProblemType {
             Self::CheckinRequired => "checkin-required",
             Self::DirectionsUnavailable => "directions-unavailable",
             Self::RecipientNotFound => "recipient-not-found",
+            Self::NotAdmin => "not-admin",
+            Self::ApplicationNotFound => "application-not-found",
+            Self::ReportNotFound => "report-not-found",
+            Self::AlreadyReviewed => "already-reviewed",
+            Self::ApplicationPending => "application-pending",
+            Self::AlreadyVerifiedBusiness => "already-verified-business",
         }
     }
 
@@ -293,7 +328,8 @@ impl ProblemType {
             | Self::NotPostAuthor
             | Self::NotCommentAuthor
             | Self::NotTripOwner
-            | Self::NotOwnCap => StatusCode::FORBIDDEN,
+            | Self::NotOwnCap
+            | Self::NotAdmin => StatusCode::FORBIDDEN,
             Self::PlanNotFound
             | Self::PostNotFound
             | Self::CommentNotFound
@@ -304,12 +340,17 @@ impl ProblemType {
             | Self::MemberNotFound
             | Self::ItineraryNotFound
             | Self::PlaceNotFound
-            | Self::RecipientNotFound => StatusCode::NOT_FOUND,
+            | Self::RecipientNotFound
+            | Self::ApplicationNotFound
+            | Self::ReportNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict
             | Self::TripFull
             | Self::OwnerCannotLeave
             | Self::CheckinRequired
-            | Self::TurnInProgress => StatusCode::CONFLICT,
+            | Self::TurnInProgress
+            | Self::AlreadyReviewed
+            | Self::ApplicationPending
+            | Self::AlreadyVerifiedBusiness => StatusCode::CONFLICT,
             Self::InviteExpired => StatusCode::GONE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -366,6 +407,12 @@ impl ProblemType {
             Self::CheckinRequired => "Check-in required",
             Self::DirectionsUnavailable => "Directions unavailable",
             Self::RecipientNotFound => "Recipient not found",
+            Self::NotAdmin => "Admin only",
+            Self::ApplicationNotFound => "Business application not found",
+            Self::ReportNotFound => "Report not found",
+            Self::AlreadyReviewed => "Already reviewed",
+            Self::ApplicationPending => "Application already pending",
+            Self::AlreadyVerifiedBusiness => "Already a verified business",
         }
     }
 

@@ -285,6 +285,13 @@ function PostHead({ post, viewerId }: PostProps) {
             </span>
           )
         )}
+        {post.status !== 'approved' && (
+          <span
+            className={`${styles.reviewBadge} ${post.status === 'rejected' ? styles.reviewRejected : ''}`}
+          >
+            {post.status === 'pending' ? 'Chờ duyệt' : 'Bị từ chối'}
+          </span>
+        )}
       </div>
       {mine && (
         <form action={deletePost} className={styles.inline}>
@@ -301,6 +308,9 @@ function PostHead({ post, viewerId }: PostProps) {
 function PostText({ post }: { post: FeedPost }) {
   return (
     <>
+      {post.status === 'rejected' && post.reviewNote && (
+        <p className={styles.reviewNote}>Lý do từ chối: {post.reviewNote}</p>
+      )}
       <p className={styles.caption}>{post.body}</p>
       {post.kind === 'promo' && (
         <span className={styles.promoNote}>

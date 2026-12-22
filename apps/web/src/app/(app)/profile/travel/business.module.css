@@ -1,0 +1,140 @@
+/* Khối "Tài khoản doanh nghiệp" dưới hồ sơ du lịch. Chưa có artboard riêng: theo khối và ô nhập
+   của travel.module.css. Màu là biến của `.shell` trong app.module.css. */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink-muted);
+}
+
+.ok,
+.pending,
+.rejected {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.ok {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.pending {
+  background: var(--note-bg);
+  color: var(--note-ink);
+}
+
+.rejected {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.rejected p {
+  margin: 0;
+}
+
+.rejectedTitle {
+  font-weight: 700;
+}
+
+.reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.input:focus-visible,
+.submit:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.fieldError,
+.error {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--danger);
+}
+
+.submit {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submit:hover:not(:disabled) {
+  background: var(--brand-dark);
+}
+
+.submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .submit {
+    align-self: stretch;
+  }
+}

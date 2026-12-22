@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { SIGN_IN_PATH, TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
+import { fetchMyApplication } from '@/lib/business/api';
 import { fetchMe } from '@/lib/posts/api';
+import { placeOptions } from '@/lib/posts/queries';
 import { fetchTravelProfile } from '@/lib/profile/api';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
+import { BusinessAccount } from './BusinessAccount';
 import styles from './travel.module.css';
 import { TravelProfile } from './TravelProfile';
 import { TravelProfileIntro } from './TravelProfileIntro';
@@ -43,7 +46,7 @@ function SignedOut() {
 async function SignedIn({ email, userId }: { email: string | null; userId: string }) {
   // Hồ sơ đến từ api Rust. api tắt hay lỗi thì báo, không hiện form rỗng hay điền tạm: lưu form
   // đó sẽ ghi đè hồ sơ đang có (kể cả tên và giới thiệu hiện trên mọi bài đăng).
-  const [profile, me] = await Promise.all([
+  const [profile, me, application, places] = await Promise.all([
     fetchTravelProfile().catch((e: unknown) => {
       const what = e instanceof Error ? e.message : String(e);
       console.warn(`[profile] load travel profile failed: ${what}`);
@@ -54,6 +57,17 @@ async function SignedIn({ email, userId }: { email: string | null; userId: strin
       const what = e instanceof Error ? e.message : String(e);
       console.warn(`[profile] load public profile failed: ${what}`);
       return null;
+    }),
+    // Đơn doanh nghiệp: lỗi thì khối doanh nghiệp tự báo, phần hồ sơ vẫn hiện.
+    fetchMyApplication().catch((e: unknown) => {
+      const what = e instanceof Error ? e.message : String(e);
+      console.warn(`[profile] load business application failed: ${what}`);
+      return undefined;
+    }),
+    placeOptions().catch((e: unknown) => {
+      const what = e instanceof Error ? e.message : String(e);
+      console.warn(`[profile] load places failed: ${what}`);
+      return [];
     }),
   ]);
   if (!profile || !me) {
@@ -67,17 +81,24 @@ async function SignedIn({ email, userId }: { email: string | null; userId: strin
     );
   }
   return (
-    <TravelProfile
-      email={email}
-      userId={userId}
-      profile={{ displayName: me.displayName, bio: me.bio, avatarPath: me.avatarPath }}
-      updatedAt={profile.updatedAt}
-      initial={{
-        interests: profile.interests,
-        pace: profile.pace,
-        dailyBudget: profile.dailyBudget,
-        freeTimes: profile.freeTimes,
-      }}
-    />
+    <>
+      <TravelProfile
+        email={email}
+        userId={userId}
+        profile={{ displayName: me.displayName, bio: me.bio, avatarPath: me.avatarPath }}
+        updatedAt={profile.updatedAt}
+        initial={{
+          interests: profile.interests,
+          pace: profile.pace,
+          dailyBudget: profile.dailyBudget,
+          freeTimes: profile.freeTimes,
+        }}
+      />
+      <BusinessAccount
+        isVerifiedBusiness={me.isVerifiedBusiness}
+        application={application}
+        places={places}
+      />
+    </>
   );
 }

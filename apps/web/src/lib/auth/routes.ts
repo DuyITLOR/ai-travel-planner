@@ -20,6 +20,11 @@ export function messagePath(userId: string): string {
 }
 /** Lịch trình: form tạo lịch (chat với Agent ở `CHAT_PATH` là lối phụ của nó), cần đăng nhập. */
 export const ITINERARY_PATH = '/itinerary';
+/** Quản trị (F9): chỉ admin; người khác thấy 404 (layout của `/admin`). */
+export const ADMIN_PATH = '/admin';
+export const ADMIN_POSTS_PATH = `${ADMIN_PATH}/posts`;
+export const ADMIN_BUSINESSES_PATH = `${ADMIN_PATH}/businesses`;
+export const ADMIN_REPORTS_PATH = `${ADMIN_PATH}/reports`;
 /** Khám phá địa điểm, khách xem được. */
 export const EXPLORE_PATH = '/explore';
 
@@ -32,6 +37,7 @@ export const PROTECTED_PREFIXES = [
   COMPANIONS_PATH,
   MESSAGES_PATH,
   '/profile',
+  ADMIN_PATH,
 ] as const;
 
 export function isProtectedPath(pathname: string): boolean {

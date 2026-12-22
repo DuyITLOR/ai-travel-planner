@@ -2,21 +2,25 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
-import { TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
+import { ADMIN_PATH, TRAVEL_PROFILE_PATH } from '@/lib/auth/routes';
 import styles from './app.module.css';
 
-// Thẻ tài khoản ở góc header: ảnh đại diện, tên, @tên-email và nút ⋯ mở menu (hồ sơ, đăng xuất).
+// Thẻ tài khoản ở góc header: ảnh đại diện, tên, @tên-email và nút ⋯ mở menu (hồ sơ, quản trị
+// khi là admin, đăng xuất).
 // Tên và ảnh lấy từ `GET /me` ở layout; lưu hồ sơ xong, saveIdentity làm mới layout.
 
 export function HeaderAccount({
   email,
   name,
   avatarSrc,
+  isAdmin = false,
 }: {
   email: string;
   name: string;
   /** URL ảnh đại diện, `null` khi chưa có. */
   avatarSrc: string | null;
+  /** `GET /me` có `isAdmin`: thêm mục Quản trị. */
+  isAdmin?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -89,6 +93,16 @@ export function HeaderAccount({
           >
             Hồ sơ của bạn
           </Link>
+          {isAdmin && (
+            <Link
+              href={ADMIN_PATH}
+              role="menuitem"
+              className={styles.accountMenuItem}
+              onClick={() => setOpen(false)}
+            >
+              Quản trị
+            </Link>
+          )}
           <form action="/auth/sign-out" method="post">
             <button
               type="submit"

@@ -277,7 +277,7 @@ async fn s1_es256_token_from_the_project_keys_signs_in() {
         res.json,
         json!({
             "id": LINH, "displayName": "Linh", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": false
+            "isVerifiedBusiness": false, "isAdmin": false
         })
     );
 }
@@ -414,8 +414,15 @@ async fn s4_1_filters() {
         bodies(get(&app, "/posts?filter=photos", None).await),
         ["nhiều ảnh", "ảnh"]
     );
+    // A new promo waits for an admin: only its author sees it, under `mine`.
+    for viewer in [None, Some(LINH), Some(SHOP)] {
+        assert_eq!(
+            bodies(get(&app, "/posts?filter=promo", viewer).await),
+            Vec::<String>::new()
+        );
+    }
     assert_eq!(
-        bodies(get(&app, "/posts?filter=promo", None).await),
+        bodies(get(&app, "/posts?filter=mine", Some(SHOP)).await),
         ["giảm giá"]
     );
     assert_eq!(
@@ -459,6 +466,8 @@ async fn s4_2_creates_a_post_with_the_caller_as_author() {
     let p = &res.json;
     assert_ne!(p["id"], json!(Uuid::nil()));
     assert_eq!(p["kind"], "moment");
+    assert_eq!(p["status"], "approved");
+    assert_eq!(p["reviewNote"], Value::Null);
     assert_eq!(p["body"], "Cà phê sáng");
     // The legacy field is a one-element imagePaths.
     assert_eq!(p["imagePaths"], json!([format!("{LINH}/{IMAGE}.webp")]));
@@ -489,11 +498,15 @@ async fn s4_2_promo_needs_a_verified_business() {
         &app,
         "/posts",
         SHOP,
-        json!({ "body": "mua 1 tặng 1", "kind": "promo" }),
+        json!({ "body": "mua 1 tặng 1", "kind": "promo", "status": "approved" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::CREATED);
     assert_eq!(res.json["author"]["isVerifiedBusiness"], true);
+    // A sent `status` is ignored: a promo waits for an admin.
+    assert_eq!(res.json["status"], "pending");
+    assert_eq!(res.json["reviewNote"], Value::Null);
+    assert_eq!(get(&app, "/posts", None).await.json["posts"], json!([]));
 }
 
 #[tokio::test]
@@ -889,6 +902,58 @@ async fn s4_6_only_the_author_deletes_a_comment() {
     );
 }
 
+// ---------- 4.10 posts not approved yet ----------
+
+#[tokio::test]
+async fn s4_10_others_pending_posts_do_not_exist() {
+    let app = app();
+    let promo = new_post(&app, SHOP, json!({ "body": "giảm giá", "kind": "promo" })).await;
+    assert_eq!(promo["status"], "pending");
+    let id = id_of(&promo);
+    let like = format!("/posts/{id}/like");
+    let comments = format!("/posts/{id}/comments");
+
+    for method in [Method::PUT, Method::DELETE] {
+        assert_problem(
+            &send(&app, method, &like, Some(LINH), None).await,
+            ProblemType::PostNotFound,
+        );
+    }
+    assert_problem(
+        &post(&app, &comments, LINH, json!({ "body": "hay" })).await,
+        ProblemType::PostNotFound,
+    );
+    assert_problem(
+        &send(
+            &app,
+            Method::DELETE,
+            &format!("/posts/{id}"),
+            Some(LINH),
+            None,
+        )
+        .await,
+        ProblemType::PostNotFound,
+    );
+
+    // The author likes, comments on and deletes it at any status.
+    let res = send(&app, Method::PUT, &like, Some(SHOP), None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    let res = post(&app, &comments, SHOP, json!({ "body": "ghé nhé" })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    let mine = get(&app, "/posts?filter=mine", Some(SHOP)).await;
+    assert_eq!(mine.json["posts"][0]["likeCount"], 1);
+    assert_eq!(mine.json["posts"][0]["comments"][0]["body"], "ghé nhé");
+    let res = send(
+        &app,
+        Method::DELETE,
+        &format!("/posts/{id}"),
+        Some(SHOP),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+}
+
 // ---------- 4.7 mentioned places ----------
 
 #[tokio::test]
@@ -898,6 +963,15 @@ async fn s4_7_counts_tagged_places() {
         new_post(&app, LINH, json!({ "body": "đi chơi", "placeId": place })).await;
     }
     new_post(&app, LINH, json!({ "body": "ở nhà" })).await;
+    // A pending promo is not counted.
+    for _ in 0..4 {
+        new_post(
+            &app,
+            SHOP,
+            json!({ "body": "giảm giá", "kind": "promo", "placeId": "p003" }),
+        )
+        .await;
+    }
 
     let res = get(&app, "/posts/mentioned-places?limit=2", None).await;
     assert_eq!(res.status, StatusCode::OK);
@@ -922,7 +996,7 @@ async fn s4_8_profile() {
         res.json,
         json!({
             "id": SHOP, "displayName": "Phở Hoà", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": true
+            "isVerifiedBusiness": true, "isAdmin": false
         })
     );
     let head = send(&app(), Method::HEAD, "/me", Some(SHOP), None).await;
@@ -952,7 +1026,7 @@ async fn s4_9_changes_only_the_fields_sent() {
         res.json,
         json!({
             "id": LINH, "displayName": "Linh Nguyễn", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": false
+            "isVerifiedBusiness": false, "isAdmin": false
         })
     );
 
@@ -972,7 +1046,7 @@ async fn s4_9_changes_only_the_fields_sent() {
     let before = get(&app, "/me", Some(LINH)).await.json;
     for body in [
         json!({}),
-        json!({ "id": SHOP, "isVerifiedBusiness": true, "nickname": "L" }),
+        json!({ "id": SHOP, "isVerifiedBusiness": true, "isAdmin": true, "nickname": "L" }),
     ] {
         let res = patch(&app, "/me", LINH, body).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.json);

@@ -1,18 +1,11 @@
 'use client';
 
-import { REPORT_DETAIL_MAX, REPORT_REASONS, type ReportReason } from '@atp/shared';
+import { REPORT_DETAIL_MAX, REPORT_REASONS } from '@atp/shared';
 import { startTransition, useActionState, useEffect, useId, useRef, useState } from 'react';
 import { type ActionState, reportUser } from '@/lib/companions/actions';
+import { REPORT_REASON_LABEL as REASON_LABEL } from '@/lib/companions/reasons';
 import { lora } from '@/lib/fonts';
 import styles from './companions.module.css';
-
-const REASON_LABEL: Record<ReportReason, string> = {
-  spam: 'Spam, quảng cáo',
-  harassment: 'Quấy rối, đe doạ',
-  fake_profile: 'Hồ sơ giả mạo',
-  inappropriate: 'Nội dung không phù hợp',
-  other: 'Lý do khác',
-};
 
 /**
  * Nút "Báo cáo" và hộp thoại báo cáo một người (docs/contract/companions.md mục 4.5): một lý do,

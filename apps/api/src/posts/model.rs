@@ -20,6 +20,35 @@ pub enum Kind {
     Promo,
 }
 
+/// Where an admin's review of a promo post or a business application stands
+/// (section 3 `status`, docs/contract/admin.md 4.0). A moment post is always `Approved`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewStatus {
+    Pending,
+    Approved,
+    Rejected,
+}
+
+impl ReviewStatus {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "approved" => Some(Self::Approved),
+            "rejected" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Author {
@@ -30,7 +59,7 @@ pub struct Author {
     pub is_verified_business: bool,
 }
 
-/// `GET /me`, `PATCH /me`: Author plus `bio`.
+/// `GET /me`, `PATCH /me`: Author plus `bio` and `isAdmin`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -39,6 +68,8 @@ pub struct Profile {
     pub bio: Option<String>,
     pub avatar_path: Option<String>,
     pub is_verified_business: bool,
+    /// Set only by SQL (docs/contract/admin.md).
+    pub is_admin: bool,
 }
 
 impl Profile {
@@ -74,6 +105,11 @@ pub struct Comment {
 pub struct Post {
     pub id: Uuid,
     pub kind: Kind,
+    /// Others only ever see `Approved` posts (section 4.10).
+    pub status: ReviewStatus,
+    /// The admin's reason, only for the author of a `Rejected` post (section 3); an admin
+    /// always sees it (docs/contract/admin.md 5.0).
+    pub review_note: Option<String>,
     pub body: String,
     /// 0–4 paths in the `post-images` bucket, in the order they were posted.
     pub image_paths: Vec<String>,

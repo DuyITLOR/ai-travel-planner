@@ -29,7 +29,7 @@ pub const FEED_MAX: u32 = 50;
 pub const MENTIONED_DEFAULT: u32 = 5;
 pub const MENTIONED_MAX: u32 = 20;
 
-type Params = Result<Query<Vec<(String, String)>>, QueryRejection>;
+pub(super) type Params = Result<Query<Vec<(String, String)>>, QueryRejection>;
 
 // ---------- helpers ----------
 
@@ -52,7 +52,7 @@ pub(super) fn validation(errors: Vec<Value>) -> Problem {
     Problem::new(ProblemType::Validation, detail).with("errors", Value::Array(errors))
 }
 
-fn post_not_found() -> Problem {
+pub(super) fn post_not_found() -> Problem {
     Problem::new(ProblemType::PostNotFound, "No post with this id.")
 }
 
@@ -61,7 +61,7 @@ fn comment_not_found() -> Problem {
 }
 
 /// The hyphenated 36-character form only.
-fn parse_id(path: Result<Path<String>, PathRejection>) -> Option<Uuid> {
+pub(super) fn parse_id(path: Result<Path<String>, PathRejection>) -> Option<Uuid> {
     path.ok()
         .map(|Path(id)| id)
         .filter(|id| id.len() == 36)
@@ -137,7 +137,7 @@ pub(super) async fn read_object(
 }
 
 /// The last value of each known parameter; unknown ones are ignored (section 4.1).
-fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(super) fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
     params
         .iter()
         .rev()
@@ -145,7 +145,12 @@ fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-fn parse_limit(raw: Option<&str>, default: u32, max: u32, errors: &mut Vec<Value>) -> u32 {
+pub(super) fn parse_limit(
+    raw: Option<&str>,
+    default: u32,
+    max: u32,
+    errors: &mut Vec<Value>,
+) -> u32 {
     match raw {
         None => default,
         Some(v) => match v.parse::<u32>() {
@@ -159,6 +164,20 @@ fn parse_limit(raw: Option<&str>, default: u32, max: u32, errors: &mut Vec<Value
             }
         },
     }
+}
+
+/// `?before`: an RFC 3339 instant with a time zone, as UTC with microseconds.
+pub(super) fn parse_before(raw: Option<&str>, errors: &mut Vec<Value>) -> Option<String> {
+    raw.and_then(|v| match DateTime::parse_from_rfc3339(v) {
+        Ok(t) => Some(t.to_utc().to_rfc3339_opts(SecondsFormat::Micros, true)),
+        Err(_) => {
+            errors.push(field_error(
+                "?before",
+                "must be an RFC 3339 timestamp with a time zone",
+            ));
+            None
+        }
+    })
 }
 
 pub async fn method_not_allowed(allow: &'static str) -> Response {
@@ -195,16 +214,7 @@ pub async fn list(
             Filter::All
         }),
     };
-    let before = param(&params, "before").and_then(|v| match DateTime::parse_from_rfc3339(v) {
-        Ok(t) => Some(t.to_utc().to_rfc3339_opts(SecondsFormat::Micros, true)),
-        Err(_) => {
-            errors.push(field_error(
-                "?before",
-                "must be an RFC 3339 timestamp with a time zone",
-            ));
-            None
-        }
-    });
+    let before = parse_before(param(&params, "before"), &mut errors);
     let limit = parse_limit(param(&params, "limit"), FEED_DEFAULT, FEED_MAX, &mut errors);
 
     if !errors.is_empty() {
