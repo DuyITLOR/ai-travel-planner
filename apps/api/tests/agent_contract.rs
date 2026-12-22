@@ -486,7 +486,15 @@ fn assert_error_message(m: &Value, kind: ProblemType) {
     assert_eq!(payload["status"], row.status, "{m}");
     assert!(payload["toolCalls"].as_u64().is_some(), "{m}");
     assert!(payload["seconds"].as_f64().is_some_and(|s| s >= 0.0), "{m}");
-    assert_eq!(payload.as_object().unwrap().len(), 4, "{m}");
+    // Changed on 22 Dec 2026: the repairs made before the failure (section 4.7 `error`).
+    assert!(payload["repairRounds"].as_u64().is_some(), "{m}");
+    assert!(
+        payload["violationsBlocked"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().all(Value::is_string)),
+        "{m}"
+    );
+    assert_eq!(payload.as_object().unwrap().len(), 6, "{m}");
     assert!(!m["text"].as_str().expect("text").is_empty(), "{m}");
     assert_eq!(m["contextTokens"], Value::Null, "{m}");
 }
@@ -1622,6 +1630,86 @@ async fn s3_no_limit_reached_when_one_repair_round_fixes_the_plan() {
     .await;
     assert_eq!(plan["complete"], true);
     assert_eq!(plan["limitReached"], false);
+}
+
+/// 2026-12-07 is a Monday: p002 is closed, so this draft is sent back once.
+fn closed_on_monday() -> Value {
+    json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]})
+}
+
+#[tokio::test]
+async fn s3_repair_rounds_and_violations_blocked_of_a_repaired_schedule() {
+    let fixed = json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(closed_on_monday()), says(fixed)]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-07", &["p001", "p002"]),
+    )
+    .await;
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["repairRounds"], 1, "{plan}");
+    assert_eq!(
+        plan["violationsBlocked"],
+        json!(["outside-opening-hours"]),
+        "{plan}"
+    );
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+}
+
+#[tokio::test]
+async fn s3_the_last_draft_after_two_repair_rounds_is_not_blocked() {
+    let model = Scripted::with_fallback(vec![], Some(say(closed_on_monday())));
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-07", &["p002"])).await;
+    assert_eq!(model.calls(), 3, "the first answer and 2 repair rounds");
+    assert_eq!(plan["repairRounds"], 2, "{plan}");
+    // The first two drafts were sent back; the third one's violation is in `violations`.
+    assert_eq!(
+        plan["violationsBlocked"],
+        json!(["outside-opening-hours", "outside-opening-hours"]),
+        "{plan}"
+    );
+    assert_eq!(plan["violations"].as_array().unwrap().len(), 1, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_7_an_error_after_a_repair_round_keeps_what_was_blocked() {
+    let model = Scripted::new(vec![
+        says(closed_on_monday()),
+        Step::Fail(ModelError::Unavailable("gateway answered 503".into())),
+    ]);
+    let t = schedule_turn(
+        &app_with(&model),
+        plan_body("2026-12-07", &["p001", "p002"]),
+    )
+    .await;
+    assert_error_message(&t.reply, ProblemType::AgentUnavailable);
+    let payload = &t.reply["payload"];
+    assert_eq!(payload["repairRounds"], 1, "{payload}");
+    assert_eq!(
+        payload["violationsBlocked"],
+        json!(["outside-opening-hours"]),
+        "{payload}"
+    );
+}
+
+#[tokio::test]
+async fn s4_7_a_suggest_error_has_no_repair() {
+    let model = Scripted::new(vec![Step::Fail(ModelError::Unavailable(
+        "gateway answered 503".into(),
+    ))]);
+    let t = turn(&app_with(&model), ask("Mai đi chơi")).await;
+    assert_error_message(&t.reply, ProblemType::AgentUnavailable);
+    assert_eq!(t.reply["payload"]["repairRounds"], 0, "{}", t.reply);
+    assert_eq!(
+        t.reply["payload"]["violationsBlocked"],
+        json!([]),
+        "{}",
+        t.reply
+    );
 }
 
 /// The tool calls the server ran before the first model call of a schedule turn (section 4.4
