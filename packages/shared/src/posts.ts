@@ -63,9 +63,10 @@ export const PostAuthor = z.object({
 });
 export type PostAuthor = z.infer<typeof PostAuthor>;
 
-/** `GET /me`, `PATCH /me`: tác giả cộng phần giới thiệu. */
+/** `GET /me`, `PATCH /me`: tác giả cộng phần giới thiệu và cờ admin (docs/contract/admin.md). */
 export const Profile = PostAuthor.extend({
   bio: z.string().nullable().default(null),
+  isAdmin: z.boolean().default(false),
 });
 export type Profile = z.infer<typeof Profile>;
 
@@ -79,7 +80,9 @@ export const PostComment = z.object({
 export type PostComment = z.infer<typeof PostComment>;
 
 /** `imagePaths` mới; api bản trước chỉ có `imagePath` (một ảnh). Web chỉ dùng `imagePaths`. */
-const images = <T extends { imagePaths?: string[]; imagePath?: string | null }>(v: T) => {
+export const withImagePaths = <T extends { imagePaths?: string[]; imagePath?: string | null }>(
+  v: T,
+) => {
   const { imagePath, imagePaths, ...rest } = v;
   return { ...rest, imagePaths: imagePaths ?? (imagePath ? [imagePath] : []) };
 };
@@ -89,20 +92,29 @@ const imageFields = {
   imagePath: z.string().nullable().optional(),
 };
 
-export const Post = z
-  .object({
-    id: z.string().uuid(),
-    kind: z.enum(['moment', 'promo']),
-    body: z.string(),
-    ...imageFields,
-    createdAt: z.string(),
-    author: PostAuthor,
-    place: z.object({ id: z.string(), name: z.string() }).nullable(),
-    likeCount: z.number().int().nonnegative(),
-    likedByMe: z.boolean(),
-    comments: z.array(PostComment),
-  })
-  .transform(images);
+/** Trạng thái duyệt (mục 3): bài quảng bá chờ admin duyệt; bài khoảnh khắc luôn `approved`. */
+export const POST_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export type PostStatus = (typeof POST_STATUSES)[number];
+
+/** Post trước khi gộp ảnh; `AdminPost` (admin.ts) mở rộng từ đây. */
+export const PostObject = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(['moment', 'promo']),
+  // api trước F9 chưa gửi: mọi bài khi đó đều đang hiện.
+  status: z.enum(POST_STATUSES).default('approved'),
+  /** Lý do admin từ chối; chỉ tác giả thấy, chỉ khi `rejected`. */
+  reviewNote: z.string().nullable().default(null),
+  body: z.string(),
+  ...imageFields,
+  createdAt: z.string(),
+  author: PostAuthor,
+  place: z.object({ id: z.string(), name: z.string() }).nullable(),
+  likeCount: z.number().int().nonnegative(),
+  likedByMe: z.boolean(),
+  comments: z.array(PostComment),
+});
+
+export const Post = PostObject.transform(withImagePaths);
 export type Post = z.infer<typeof Post>;
 
 export const Feed = z.object({
@@ -123,5 +135,5 @@ export type MentionedPlace = z.infer<typeof MentionedPlace>;
 export const MentionedPlaces = z.object({ places: z.array(MentionedPlace) });
 
 /** `DELETE /posts/{postId}`: đường dẫn ảnh để web xoá khỏi Storage. */
-export const DeletedPost = z.object(imageFields).transform(images);
+export const DeletedPost = z.object(imageFields).transform(withImagePaths);
 export type DeletedPost = z.infer<typeof DeletedPost>;

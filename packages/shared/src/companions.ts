@@ -19,7 +19,7 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export const SUGGESTION_REASONS = ['interests', 'pace', 'budget', 'free_times'] as const;
 
 /** Mục 4.5: ký tự điều khiển (Unicode Cc) ngoài xuống dòng và tab bị api từ chối. */
-function hasForbiddenControl(s: string): boolean {
+export function hasForbiddenControl(s: string): boolean {
   return [...s].some((ch) => {
     const c = ch.charCodeAt(0);
     return (c < 0x20 && ch !== '\n' && ch !== '\t') || (c >= 0x7f && c <= 0x9f);
