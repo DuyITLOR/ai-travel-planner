@@ -6,6 +6,7 @@ import { REPORT_REASON_LABEL } from '@/lib/companions/reasons';
 import styles from '../admin.module.css';
 import { LOAD_FAILED, formatTime, load } from '../load';
 import { ReportReviewForm } from '../ReportReviewForm';
+import { UnhideForm } from '../UnhideForm';
 
 /** Tab "Điểm dừng": báo cáo điểm dừng trong lịch trình, làm ở việc khác (không có ở mục 5.8). */
 const STOPS = 'stops';
@@ -42,7 +43,7 @@ function reasonLabel(reason: string): string {
 
 type SearchParams = Promise<{ status?: string }>;
 
-/** Báo cáo người dùng (docs/contract/admin.md mục 5.8, 5.9). */
+/** Báo cáo người dùng (docs/contract/admin.md mục 5.8, 5.9, 5.10). */
 export default async function AdminReportsPage({ searchParams }: { searchParams: SearchParams }) {
   const tab = parseTab((await searchParams).status);
 
@@ -136,6 +137,7 @@ function ReportItem({ report }: { report: AdminReport }) {
           {report.resolutionNote && `. Ghi chú: ${report.resolutionNote}`}
         </p>
       )}
+      {report.reportedHidden && <UnhideForm userId={report.reported.id} />}
     </article>
   );
 }

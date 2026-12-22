@@ -24,10 +24,12 @@ const api = {
   reviewApplicationApi: vi.fn(),
   reviewReportApi: vi.fn(),
   setBusinessApi: vi.fn(),
+  setCompanionVisibilityApi: vi.fn(),
 };
 vi.mock('@/lib/admin/api', () => ({ ApiProblem, ...api }));
 
-const { reviewPost, reviewApplication, reviewReport, revokeBusiness } = await import('./actions');
+const { reviewPost, reviewApplication, reviewReport, revokeBusiness, unhideFromCompanions } =
+  await import('./actions');
 const business = { applyBusinessApi: vi.fn() };
 vi.mock('@/lib/business/api', () => ({ ApiProblem, ...business }));
 const { applyBusiness } = await import('@/lib/business/actions');
@@ -142,6 +144,36 @@ describe('reviewReport', () => {
     api.reviewReportApi.mockRejectedValue(new ApiProblem(404, 'report-not-found'));
     const r = await reviewReport({}, form({ reportId: USER, decision: 'dismiss' }));
     expect(r.error).toBe('Không tìm thấy báo cáo này.');
+  });
+});
+
+describe('unhideFromCompanions', () => {
+  it('gửi hidden false, tải lại /admin', async () => {
+    const r = await unhideFromCompanions({}, form({ userId: USER }));
+    expect(r).toMatchObject({ ok: true, notice: 'Đã bỏ ẩn khỏi gợi ý.' });
+    expect(api.setCompanionVisibilityApi).toHaveBeenCalledWith(USER, false);
+    expect(revalidatePath).toHaveBeenCalledWith('/admin', 'layout');
+  });
+
+  it('id không phải uuid: không gọi api', async () => {
+    const r = await unhideFromCompanions({}, form({ userId: '../x' }));
+    expect(r.error).toBe('Không tìm thấy tài khoản này.');
+    expect(api.setCompanionVisibilityApi).not.toHaveBeenCalled();
+  });
+
+  it('not-admin, profile-not-found, validation: câu tiếng Việt, không tải lại', async () => {
+    const f = form({ userId: USER });
+    api.setCompanionVisibilityApi.mockRejectedValue(new ApiProblem(403, 'not-admin'));
+    expect((await unhideFromCompanions({}, f)).error).toBe(
+      'Tài khoản của bạn không có quyền quản trị.',
+    );
+    api.setCompanionVisibilityApi.mockRejectedValue(new ApiProblem(404, 'profile-not-found'));
+    expect((await unhideFromCompanions({}, f)).error).toBe('Không tìm thấy tài khoản này.');
+    api.setCompanionVisibilityApi.mockRejectedValue(new ApiProblem(400, 'validation', ['/hidden']));
+    const r = await unhideFromCompanions({}, f);
+    expect(r.error).toBe('Yêu cầu không hợp lệ. Tải lại trang rồi thử lại.');
+    expect(r.ok).toBeUndefined();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });
 

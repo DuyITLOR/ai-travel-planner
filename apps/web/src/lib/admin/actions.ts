@@ -8,6 +8,7 @@ import {
   reviewPostApi,
   reviewReportApi,
   setBusinessApi,
+  setCompanionVisibilityApi,
 } from '@/lib/admin/api';
 import { ADMIN_PATH } from '@/lib/auth/routes';
 import { isUuid } from '@/lib/posts/image';
@@ -137,6 +138,22 @@ export async function revokeBusiness(
     return failed('revoke business', e, 'Không tìm thấy tài khoản này.');
   }
   return done('Đã thu hồi quyền doanh nghiệp.');
+}
+
+/** Bỏ ẩn một người khỏi gợi ý bạn đồng hành (mục 5.10); báo cáo không đổi. */
+export async function unhideFromCompanions(
+  _prev: AdminActionState,
+  form: FormData,
+): Promise<AdminActionState> {
+  if (!(await signedIn())) return { error: SIGN_IN_FIRST };
+  const userId = String(form.get('userId') ?? '');
+  if (!isUuid(userId)) return { error: 'Không tìm thấy tài khoản này.' };
+  try {
+    await setCompanionVisibilityApi(userId, false);
+  } catch (e) {
+    return failed('unhide from companions', e, 'Không tìm thấy tài khoản này.');
+  }
+  return done('Đã bỏ ẩn khỏi gợi ý.');
 }
 
 /** Xử lý hay bỏ qua một báo cáo (mục 5.9); ô "ẩn khỏi gợi ý" là `hideProfile`. */

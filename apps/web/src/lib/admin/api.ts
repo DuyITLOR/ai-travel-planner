@@ -10,6 +10,7 @@ import {
   type ApplicationStatus,
   BusinessFlag,
   Businesses,
+  CompanionVisibility,
   type PostStatus,
   type ReportReviewInput,
   type ReportStatus,
@@ -63,6 +64,13 @@ export function fetchBusinesses() {
 /** Mục 5.7. */
 export function setBusinessApi(userId: string, isVerifiedBusiness: boolean) {
   return call('PUT', `/admin/users/${id(userId)}/business`, BusinessFlag, { isVerifiedBusiness });
+}
+
+/** Mục 5.10. */
+export function setCompanionVisibilityApi(userId: string, hidden: boolean) {
+  return call('PUT', `/admin/users/${id(userId)}/companion-visibility`, CompanionVisibility, {
+    hidden,
+  });
 }
 
 /** Mục 5.8. */
