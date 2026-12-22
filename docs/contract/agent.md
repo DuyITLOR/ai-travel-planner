@@ -482,6 +482,9 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   đã tốn lần gọi tool rồi lỗi không được thử lại miễn phí. Lượt quá 120 giây ghi `seconds` là thời gian
   lượt đã chạy và `toolCalls` là mọi lần gọi tool lượt đó còn được dùng (phần của lượt 4.1, hay phần kế
   hoạch còn lại ở 4.2). Tin lưu trước 14 Dec 2026 không có hai trường: đọc là `0`, `0`.
+  `payload.repairRounds`, `payload.violationsBlocked`: như của ScheduleReply (mục 3), các vòng sửa và vi
+  phạm đã chặn trước khi lỗi; lượt 4.1 luôn `0`, `[]`. Lượt quá 120 giây ghi `0`, `[]`: lượt bị cắt giữa
+  chừng nên server không còn biết các vòng đã chạy. Tin lưu trước 22 Dec 2026 không có: đọc là `0`, `[]`.
 - Server khởi động lại giữa lượt thì lượt mất, không có tin nào. Client coi lượt là hỏng sau
   **130 giây** không thấy tin Agent và cho người dùng thử lại.
 - Gửi tiếp vào cùng cuộc khi lượt trước chưa xong bị chặn: `409 turn-in-progress` (bước 6a của mục 2),
@@ -805,7 +808,7 @@ mà không vướng `no-item`.
 | `assistant` | `question`   | `{ "questions": [...], "toolCalls", "seconds" }`: các Question (mục 3) của câu trả lời và phần giới hạn lượt đã dùng (4.1); thêm `"limitReached": true` ở tin kết thúc kế hoạch (4.4) |
 | `assistant` | `candidates` | `{ "request", "candidates", "warnings", "limitReached", "toolCalls", "seconds" }` của câu trả lời 4.1, thêm `tripId` khi lượt có nhóm |
 | `assistant` | `schedule`   | một ScheduleReply (mục 3), có `toolCalls`, `seconds`, `repairRounds` và `violationsBlocked` của lượt |
-| `assistant` | `error`      | `{ "type", "status", "toolCalls", "seconds", "repairRounds", "violationsBlocked" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp, phần giới hạn lượt đó đã dùng (4.1), và các vòng sửa cùng vi phạm đã chặn trước khi lỗi như ScheduleReply (mục 3; lượt 4.1 luôn `0`, `[]`; tin cũ đọc là `0`, `[]`). `text` là một câu tiếng Việt cho người dùng |
+| `assistant` | `error`      | `{ "type", "status", "toolCalls", "seconds", "repairRounds", "violationsBlocked" }`: slug và status của problem (mục 2) mà lượt chạy nền của 4.1 hoặc 4.2 gặp, phần giới hạn lượt đó đã dùng (4.1), và các vòng sửa cùng vi phạm đã chặn trước khi lỗi như ScheduleReply (mục 3; lượt 4.1 và lượt quá 120 giây ghi `0`, `[]`; tin cũ đọc là `0`, `[]`). `text` là một câu tiếng Việt cho người dùng |
 
 - `text` của `selection` do server viết theo mẫu cố định, để client cũng dựng được đúng chữ đó:
   `Xếp lịch với <n> điểm: <tên>, <tên>.` với `<n>` là số phần tử của `placeIds` và tên lấy từ database
@@ -989,4 +992,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | Agent CLI (4.9): `search_places` lọc theo sở thích của thành viên và mức chi mỗi người, tối đa 30 điểm; prompt xếp hạng liệt kê tối đa 30 điểm (trước đây gần như cả 150). Api không đổi. |
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
-| 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`. Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
+| 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
