@@ -89,6 +89,15 @@ describe('createPost', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/community');
   });
 
+  it('bài quảng bá báo đang chờ admin duyệt; khoảnh khắc không có thông báo', async () => {
+    const promo = await createPost({}, form({ body: 'Giảm 20%', kind: 'promo' }));
+    expect(promo).toMatchObject({ ok: true, notice: 'Bài quảng bá đang chờ admin duyệt.' });
+    expect(api.createPostApi).toHaveBeenCalledWith(expect.objectContaining({ kind: 'promo' }));
+    const moment = await createPost({}, form({ body: 'Cà phê sáng', kind: 'moment' }));
+    expect(moment.ok).toBe(true);
+    expect(moment.notice).toBeUndefined();
+  });
+
   it('từ chối ảnh nằm trong thư mục người khác', async () => {
     const r = await createPost(
       {},
