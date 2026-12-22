@@ -969,6 +969,11 @@ pub struct ScheduleReply {
     pub tool_calls: usize,
     /// Section 3: agent seconds of this turn, rounded up to the millisecond.
     pub seconds: f64,
+    /// Section 3: times the server sent a draft's violations back to the model (0 to 2).
+    pub repair_rounds: usize,
+    /// Section 3: the `rule` of every violation of the drafts sent back for repair, in the
+    /// order found, repeats kept. The last draft's violations are in `violations` instead.
+    pub violations_blocked: Vec<&'static str>,
     pub warnings: Vec<String>,
     /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked` on a day
     /// without a forecast). Never blocks and never counts towards `complete`.

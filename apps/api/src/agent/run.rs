@@ -151,6 +151,10 @@ pub struct TurnFailure {
     pub error: AgentError,
     pub tool_calls: usize,
     pub seconds: f64,
+    /// Section 4.7 `error`: the repair rounds and blocked violations before the failure, as in
+    /// ScheduleReply; a `/agent/suggest` turn has none.
+    pub repair_rounds: usize,
+    pub violations_blocked: Vec<&'static str>,
 }
 
 impl From<StoreError> for AgentError {
@@ -164,6 +168,8 @@ impl From<StoreError> for AgentError {
 struct Stats {
     tool_calls: usize,
     repair_rounds: usize,
+    /// The rules of the drafts sent back for repair, in order (section 3 `violationsBlocked`).
+    violations_blocked: Vec<&'static str>,
     violations: Vec<&'static str>,
     model_calls: usize,
     /// Repeated tool calls answered from `Progress` without running; each still counts.
@@ -191,6 +197,7 @@ fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
         plan_searches = stats.plan_searches,
         plan_reprompts = stats.plan_reprompts,
         max_context = ?stats.max_context,
+        violations_blocked = ?stats.violations_blocked,
         violations = ?stats.violations,
         elapsed_ms,
         outcome,
@@ -798,6 +805,8 @@ pub async fn suggest(
             error,
             tool_calls,
             seconds,
+            repair_rounds: 0,
+            violations_blocked: Vec::new(),
         })
 }
 
@@ -1383,12 +1392,16 @@ pub async fn schedule(
         .map(|reply| ScheduleReply {
             tool_calls: stats.tool_calls,
             seconds,
+            repair_rounds: stats.repair_rounds,
+            violations_blocked: stats.violations_blocked.clone(),
             ..reply
         })
         .map_err(|error| TurnFailure {
             error,
             tool_calls: stats.tool_calls,
             seconds,
+            repair_rounds: stats.repair_rounds,
+            violations_blocked: stats.violations_blocked,
         })
 }
 
@@ -1525,6 +1538,7 @@ async fn schedule_inner(
                 let checked = ctx.check(&draft);
                 let done = checked.violations.is_empty();
                 let feedback = (!done).then(|| repair_message(&checked));
+                let rules: Vec<&'static str> = checked.violations.iter().map(|v| v.rule).collect();
                 keep_best(&mut best, checked, Source::Answer);
                 let Some(feedback) = feedback else {
                     break;
@@ -1534,7 +1548,10 @@ async fn schedule_inner(
                     repairs_spent = true;
                     break;
                 }
+                // Section 3 `violationsBlocked`: only a draft sent back counts; one stopped
+                // because the repairs ran out keeps its violations in `violations`.
                 stats.repair_rounds += 1;
+                stats.violations_blocked.extend(rules);
                 messages.push(Message::Assistant {
                     content: Some(content),
                     tool_calls: Vec::new(),
@@ -1588,6 +1605,8 @@ async fn schedule_inner(
         // Set by `schedule` once the turn is over.
         tool_calls: 0,
         seconds: 0.0,
+        repair_rounds: 0,
+        violations_blocked: Vec::new(),
         stops: best.stops,
         cost: best.cost,
         violations: best.violations,
@@ -1685,6 +1704,8 @@ fn server_schedule(
         // Set by `schedule` once the turn is over.
         tool_calls: 0,
         seconds: 0.0,
+        repair_rounds: 0,
+        violations_blocked: Vec::new(),
         stops: checked.stops,
         cost: checked.cost,
         violations: checked.violations,
@@ -1700,7 +1721,7 @@ mod tests {
     use super::*;
     use crate::agent::{
         llm::ModelFuture,
-        model::{MenuItem, Place},
+        model::{MenuItem, Place, TravelTime},
         store::InMemoryPlaceStore,
     };
 
@@ -1800,6 +1821,133 @@ mod tests {
             stats.tool_calls,
             stats.plan_searches + 1,
             "the server's searches and the model's one call: {stats:?}"
+        );
+    }
+
+    /// Two indoor places open 09:00–21:00 every day, 30 minutes apart by motorbike.
+    fn two_places() -> PlaceData {
+        let place = |id: &str| Place {
+            id: id.into(),
+            name: format!("Điểm {id}"),
+            category: "museum".into(),
+            district: "Quận 1".into(),
+            indoor_outdoor: "indoor".into(),
+            ticket_price_vnd: None,
+            price_level: 1,
+            typical_duration_min: 60,
+            opening_hours: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                .iter()
+                .map(|d| (d.to_string(), vec![vec!["09:00".into(), "21:00".into()]]))
+                .collect(),
+            interests: Vec::new(),
+        };
+        let travel = |from: &str, to: &str| TravelTime {
+            from_place_id: from.into(),
+            to_place_id: to.into(),
+            minutes: 30,
+        };
+        PlaceData::new(
+            vec![place("p001"), place("p002")],
+            Vec::new(),
+            vec![travel("p001", "p002"), travel("p002", "p001")],
+        )
+    }
+
+    fn draft(stops: &[(&str, &str, &str)]) -> Reply {
+        let stops: Vec<Value> = stops
+            .iter()
+            .map(|(id, start, end)| json!({ "placeId": id, "start": start, "end": end, "items": [] }))
+            .collect();
+        says(json!({ "stops": stops }))
+    }
+
+    /// `outside-trip-window`, `outside-opening-hours`.
+    fn two_violations() -> Reply {
+        draft(&[("p001", "08:00", "10:00")])
+    }
+
+    /// `travel-too-long`: 5 minutes left for a 30-minute ride.
+    fn one_violation() -> Reply {
+        draft(&[("p001", "10:00", "11:00"), ("p002", "11:05", "12:00")])
+    }
+
+    fn clean() -> Reply {
+        draft(&[("p001", "10:00", "11:00"), ("p002", "11:30", "12:30")])
+    }
+
+    /// Runs one schedule turn over p001 and p002 with the model's answers in order.
+    async fn schedule_with(answers: Vec<Reply>) -> ScheduleReply {
+        let model = Scripted(Mutex::new(VecDeque::from(answers)));
+        let request = parse_trip_request(
+            Some(&json!({
+                "day": "2026-12-05", "start": "09:00", "end": "21:00",
+                "people": 4, "budgetPerPersonVnd": 500000
+            })),
+            "",
+        )
+        .unwrap();
+        let ids = ["p001".to_string(), "p002".to_string()];
+        schedule(
+            &model,
+            &request,
+            &ids,
+            &[],
+            &two_places(),
+            Budget::full(DEADLINE),
+            &Briefing::default(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Section 3 `repairRounds`, `violationsBlocked`: the rules of each draft sent back, in order.
+    #[tokio::test]
+    async fn the_violations_of_each_repaired_draft_are_kept_in_order() {
+        let reply = schedule_with(vec![two_violations(), one_violation(), clean()]).await;
+        assert!(reply.complete, "{reply:?}");
+        assert_eq!(reply.repair_rounds, 2);
+        assert_eq!(
+            reply.violations_blocked,
+            [
+                "outside-trip-window",
+                "outside-opening-hours",
+                "travel-too-long"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clean_first_draft_blocks_nothing() {
+        let reply = schedule_with(vec![clean()]).await;
+        assert!(reply.complete, "{reply:?}");
+        assert_eq!(reply.repair_rounds, 0);
+        assert!(reply.violations_blocked.is_empty(), "{reply:?}");
+    }
+
+    /// Section 3: the draft stopped because the repairs ran out is not blocked; its violations
+    /// are in `violations`.
+    #[tokio::test]
+    async fn the_last_draft_after_the_repairs_ran_out_is_not_blocked() {
+        // `unknown-item`, a rule the earlier drafts do not break; on the tie with the second
+        // draft (one violation, two stops) the later one is returned.
+        let unknown_item = says(json!({ "stops": [
+            { "placeId": "p001", "start": "10:00", "end": "11:00", "items": [] },
+            { "placeId": "p002", "start": "11:30", "end": "12:30",
+              "items": [{ "itemId": "p002-x9", "quantity": 1 }] }
+        ]}));
+        let reply = schedule_with(vec![two_violations(), one_violation(), unknown_item]).await;
+        assert!(!reply.complete, "{reply:?}");
+        assert!(reply.limit_reached, "{reply:?}");
+        assert_eq!(reply.repair_rounds, REPAIR_ROUNDS);
+        let left: Vec<&str> = reply.violations.iter().map(|v| v.rule).collect();
+        assert_eq!(left, ["unknown-item"]);
+        assert_eq!(
+            reply.violations_blocked,
+            [
+                "outside-trip-window",
+                "outside-opening-hours",
+                "travel-too-long"
+            ]
         );
     }
 }

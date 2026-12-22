@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_PROBLEMS,
+  AGENT_REPAIR_ROUNDS_MAX,
+  AGENT_TOOL_CALLS_MAX,
   AgentContext,
   AgentSelection,
   AgentMessageRow,
@@ -46,6 +48,14 @@ const isReply = (e: Record<string, unknown>) =>
 describe('agent contract (docs/contract/agent.md)', () => {
   it('every json example of the contract parses', () => {
     expect(examples.length).toBeGreaterThanOrEqual(8);
+  });
+
+  // The limits cap `toolCalls` and `repairRounds`: one lower than the contract would make
+  // every stored message over it fail to parse, and the whole conversation with it.
+  it('the limits of the schemas are those of section 4.4', () => {
+    const limits = contract.slice(contract.indexOf('### 4.4'), contract.indexOf('### 4.5'));
+    expect(limits).toContain(`**${AGENT_TOOL_CALLS_MAX} lần gọi tool**`);
+    expect(limits).toContain(`**${AGENT_REPAIR_ROUNDS_MAX} vòng**`);
   });
 
   it('the section 3 examples parse with their schemas', () => {
@@ -396,6 +406,50 @@ describe('agent chat history (sections 4.1 conversationId, 4.6, 4.7)', () => {
     }
   });
 
+  it('schedule and error payloads carry the run log, read as 0 and [] when older (3, 4.7)', () => {
+    const schedule = scheduleExample();
+    const error = { type: 'agent-failed', status: 502, toolCalls: 3, seconds: 41.207 };
+    const message = (kind: 'schedule' | 'error', payload: Record<string, unknown>) =>
+      StoredMessage.safeParse({ role: 'assistant', kind, text: 'x', payload, createdAt: at });
+    const log = (parsed: ReturnType<typeof message>) => {
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      const d = parsed.data;
+      if (d?.kind !== 'schedule' && d?.kind !== 'error') throw new Error('a schedule or an error');
+      return [d.payload.repairRounds, d.payload.violationsBlocked];
+    };
+    const older = (p: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(p).filter(([k]) => !['repairRounds', 'violationsBlocked'].includes(k)),
+      );
+    expect(Object.keys(older(schedule))).not.toContain('repairRounds');
+    expect(log(message('schedule', older(schedule)))).toEqual([0, []]);
+    expect(log(message('error', error))).toEqual([0, []]);
+
+    const repaired = {
+      repairRounds: 2,
+      violationsBlocked: ['outside-opening-hours', 'a-rule-not-known-yet', 'outside-opening-hours'],
+    };
+    expect(log(message('schedule', { ...schedule, ...repaired }))).toEqual([
+      2,
+      repaired.violationsBlocked,
+    ]);
+    expect(log(message('error', { ...error, ...repaired }))).toEqual([
+      2,
+      repaired.violationsBlocked,
+    ]);
+
+    for (const bad of [
+      { repairRounds: 3 },
+      { repairRounds: 1.5 },
+      { repairRounds: -1 },
+      { violationsBlocked: 'outside-opening-hours' },
+      { violationsBlocked: [1] },
+    ]) {
+      expect(message('schedule', { ...schedule, ...bad }).success, JSON.stringify(bad)).toBe(false);
+      expect(message('error', { ...error, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('a question that ends its plan says limitReached; any other reads as false (4.1, 4.4)', () => {
     const question = find((e) => e.kind === 'question').payload as Record<string, unknown>;
     const message = (payload: Record<string, unknown>) =>
@@ -498,12 +552,15 @@ describe('agent suggest (4.1 202, 4.7 id and contextTokens, 4.8 Realtime)', () =
       contextTokens: null,
       createdAt: at,
     });
-    // An error stored before 14 Dec 2026 has no usage: read as 0, 0 (4.1, 4.7).
+    // An error stored before 14 Dec 2026 has no usage: read as 0, 0 (4.1, 4.7), and none
+    // stored before 22 Dec 2026 has a repair log: read as 0, [].
     expect(error.kind === 'error' && error.payload).toEqual({
       type: 'agent-failed',
       status: 502,
       toolCalls: 0,
       seconds: 0,
+      repairRounds: 0,
+      violationsBlocked: [],
     });
     const used = StoredMessage.parse({
       ...error,

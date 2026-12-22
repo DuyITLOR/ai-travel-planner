@@ -480,9 +480,16 @@ fn reply_message(outcome: &run::SuggestOutcome, trip_id: Option<Uuid>) -> Option
 }
 
 /// Sections 4.1 and 4.2: the `error` message that ends a background turn without an answer;
-/// its `payload` is the section 4.7 `{ type, status, toolCalls, seconds }`, the last two what
-/// the turn used of the plan, which count toward it (section 4.4).
-fn error_message(kind: ProblemType, tool_calls: usize, seconds: f64) -> NewMessage {
+/// its `payload` is the section 4.7 `{ type, status, toolCalls, seconds, repairRounds,
+/// violationsBlocked }`: `toolCalls` and `seconds` are what the turn used of the plan, which
+/// count toward it (section 4.4); the last two are the repairs made before the failure.
+fn error_message(
+    kind: ProblemType,
+    tool_calls: usize,
+    seconds: f64,
+    repair_rounds: usize,
+    violations_blocked: &[&str],
+) -> NewMessage {
     let text = match kind {
         ProblemType::AgentFailed => "Agent chưa trả lời được, bạn thử lại nhé.",
         ProblemType::AgentUnavailable => "Agent đang tạm nghỉ, bạn thử lại sau ít phút nhé.",
@@ -494,6 +501,8 @@ fn error_message(kind: ProblemType, tool_calls: usize, seconds: f64) -> NewMessa
         "status": kind.status().as_u16(),
         "toolCalls": tool_calls,
         "seconds": seconds,
+        "repairRounds": repair_rounds,
+        "violationsBlocked": violations_blocked,
     });
     NewMessage::assistant(MessageKind::Error, text, body)
 }
@@ -520,12 +529,16 @@ fn turn_message<T>(
                 ProblemType::Internal,
                 0,
                 run::seconds_used(timed_out.started.elapsed()),
+                0,
+                &[],
             )
         }),
         Ok(Err(failure)) => error_message(
             agent_error_kind(&failure.error),
             failure.tool_calls,
             failure.seconds,
+            failure.repair_rounds,
+            &failure.violations_blocked,
         ),
         Err(_) => {
             tracing::warn!("the background agent turn reached its time limit");
@@ -533,6 +546,8 @@ fn turn_message<T>(
                 ProblemType::AgentFailed,
                 timed_out.tool_calls,
                 run::seconds_used(timed_out.started.elapsed()),
+                0,
+                &[],
             )
         }
     }
