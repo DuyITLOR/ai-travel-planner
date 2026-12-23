@@ -1,11 +1,17 @@
 //! JSON shapes of docs/contract/admin.md (sections 4.0 and 5.0) and the rules of its request
 //! bodies and queries (sections 1, 4.2, 5.2–5.10). The Zod mirror is `packages/shared/src/admin.ts`.
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
+    agent::{
+        conversations::{MessageKind, Role, StoredMessage},
+        trace::{RunRecord, Step, Turn},
+        trace_store::{TracedConversation, TracedConversationDetail},
+    },
     companions::model::ReportStatus,
     posts::model::{Author, Post, ReviewStatus, field_error, is_place_id},
 };
@@ -107,6 +113,169 @@ pub struct BusinessFlag {
 pub struct CompanionVisibility {
     pub user_id: Uuid,
     pub hidden: bool,
+}
+
+/// Section 1: UTC, microseconds, `Z`.
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+/// Section 5.11 AgentConversationSummary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationSummaryView {
+    pub id: Uuid,
+    pub title: String,
+    pub user_id: Uuid,
+    pub owner_name: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub message_count: u64,
+    pub run_count: u64,
+    pub last_outcome: Option<String>,
+}
+
+impl AgentConversationSummaryView {
+    pub fn new(c: &TracedConversation) -> Self {
+        Self {
+            id: c.id,
+            title: c.title.clone(),
+            user_id: c.user_id,
+            owner_name: c.owner_name.clone(),
+            created_at: timestamp(c.created_at),
+            updated_at: timestamp(c.updated_at),
+            message_count: c.message_count,
+            run_count: c.run_count,
+            last_outcome: c.last_outcome.clone(),
+        }
+    }
+}
+
+/// Section 5.12: a message, as `docs/contract/agent.md` 4.7 shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMessageView {
+    pub id: i64,
+    pub role: Role,
+    pub kind: MessageKind,
+    pub text: String,
+    pub payload: Option<Value>,
+    pub context_tokens: Option<u32>,
+    pub created_at: String,
+}
+
+impl AgentMessageView {
+    pub fn new(m: &StoredMessage) -> Self {
+        Self {
+            id: m.id,
+            role: m.role,
+            kind: m.kind,
+            text: m.text.clone(),
+            payload: m.payload.clone(),
+            context_tokens: m.context_tokens,
+            created_at: timestamp(m.created_at),
+        }
+    }
+}
+
+/// Section 5.12: one step of an AgentRun (`docs/contract/agent.md` 4.10).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepView {
+    pub seq: u32,
+    pub kind: String,
+    pub name: String,
+    pub start_ms: u64,
+    pub duration_ms: u64,
+    pub ok: bool,
+    pub detail: Value,
+}
+
+impl StepView {
+    pub fn new(s: &Step) -> Self {
+        Self {
+            seq: s.seq,
+            kind: s.kind.clone(),
+            name: s.name.clone(),
+            start_ms: s.start_ms,
+            duration_ms: s.duration_ms,
+            ok: s.ok,
+            detail: match &s.detail {
+                Value::Object(_) => s.detail.clone(),
+                _ => Value::Object(Map::new()),
+            },
+        }
+    }
+}
+
+/// Section 5.12 AgentRun.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunView {
+    pub run_id: Uuid,
+    pub turn: Turn,
+    pub message_id: Option<i64>,
+    pub started_at: String,
+    pub elapsed_ms: u64,
+    pub outcome: String,
+    pub model: Option<String>,
+    pub tool_calls: u64,
+    pub model_calls: u64,
+    pub repair_rounds: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub steps: Vec<StepView>,
+}
+
+impl AgentRunView {
+    pub fn new(r: &RunRecord) -> Self {
+        let mut steps: Vec<StepView> = r.steps.iter().map(StepView::new).collect();
+        steps.sort_by_key(|s| s.seq);
+        Self {
+            run_id: r.run_id,
+            turn: r.turn,
+            message_id: r.message_id,
+            started_at: timestamp(r.started_at),
+            elapsed_ms: r.elapsed_ms,
+            outcome: r.outcome.clone(),
+            model: r.model.clone(),
+            tool_calls: r.tool_calls,
+            model_calls: r.model_calls,
+            repair_rounds: r.repair_rounds,
+            prompt_tokens: r.prompt_tokens,
+            completion_tokens: r.completion_tokens,
+            steps,
+        }
+    }
+}
+
+/// The `200` of section 5.12.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationView {
+    pub id: Uuid,
+    pub title: String,
+    pub user_id: Uuid,
+    pub owner_name: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub messages: Vec<AgentMessageView>,
+    pub runs: Vec<AgentRunView>,
+}
+
+impl AgentConversationView {
+    pub fn new(c: &TracedConversationDetail) -> Self {
+        Self {
+            id: c.id,
+            title: c.title.clone(),
+            user_id: c.user_id,
+            owner_name: c.owner_name.clone(),
+            created_at: timestamp(c.created_at),
+            updated_at: timestamp(c.updated_at),
+            messages: c.messages.iter().map(AgentMessageView::new).collect(),
+            runs: c.runs.iter().map(AgentRunView::new).collect(),
+        }
+    }
 }
 
 /// A body of `POST /me/business-application` that passed section 4.2 (strings trimmed).

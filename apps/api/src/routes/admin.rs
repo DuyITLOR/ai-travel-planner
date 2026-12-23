@@ -22,10 +22,14 @@ use crate::{
     AppState,
     admin::{
         model::{
-            parse_application, parse_business_flag, parse_hidden_flag, parse_report_review,
-            parse_review,
+            AgentConversationSummaryView, AgentConversationView, parse_application,
+            parse_business_flag, parse_hidden_flag, parse_report_review, parse_review,
         },
         store::{PostQuery, StoreError},
+    },
+    agent::{
+        model::parse_conversation_id,
+        trace_store::{LIST_DEFAULT as TRACE_LIST_DEFAULT, LIST_MAX as TRACE_LIST_MAX, TraceError},
     },
     auth::AuthUser,
     companions::model::ReportStatus,
@@ -475,4 +479,96 @@ async fn handle_set_companion_visibility(
     let decision = if hidden { "hide" } else { "unhide" };
     log_review("companion_visibility", target, decision, user);
     Ok(json_response(StatusCode::OK, &visibility))
+}
+
+// ---------- 5.11, 5.12: the agent's conversations and traces ----------
+
+fn conversation_not_found() -> Problem {
+    Problem::new(
+        ProblemType::ConversationNotFound,
+        "No agent conversation with this id.",
+    )
+}
+
+fn trace_problem(err: TraceError) -> Problem {
+    match err {
+        TraceError::NotFound => conversation_not_found(),
+        TraceError::Unavailable => to_problem(StoreError::Unavailable),
+        TraceError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading agent traces failed");
+            Problem::internal()
+        }
+    }
+}
+
+/// 5.11 `GET /admin/agent-conversations`
+pub async fn agent_conversations(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_agent_conversations(state, user, params).await)
+}
+
+async fn handle_agent_conversations(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin, before any check of the query.
+    require_admin(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let limit = parse_limit(
+        param(&params, "limit"),
+        TRACE_LIST_DEFAULT,
+        TRACE_LIST_MAX,
+        &mut errors,
+    );
+    let id = param(&params, "id").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?id",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let list = state.traces.list(limit, id).await.map_err(trace_problem)?;
+    let views: Vec<AgentConversationSummaryView> =
+        list.iter().map(AgentConversationSummaryView::new).collect();
+    Ok(json_response(
+        StatusCode::OK,
+        &json!({ "conversations": views }),
+    ))
+}
+
+/// 5.12 `GET /admin/agent-conversations/{conversationId}`
+pub async fn agent_conversation(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+) -> Response {
+    finish(handle_agent_conversation(state, user, path).await)
+}
+
+async fn handle_agent_conversation(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+) -> Result<Response, Problem> {
+    // 2. Admin.
+    require_admin(&state, user).await?;
+    // 7. Path id, then existence.
+    let id = parse_id(path).ok_or_else(conversation_not_found)?;
+    let conversation = state.traces.get(id).await.map_err(trace_problem)?;
+    Ok(json_response(
+        StatusCode::OK,
+        &AgentConversationView::new(&conversation),
+    ))
 }

@@ -40,6 +40,8 @@ use crate::{
         llm::ChatModel,
         prompt_log::PromptLog,
         store::{PgPlaceStore, PlaceStore},
+        trace_pg::PgTraceStore,
+        trace_store::TraceStore,
         turns::RunningTurns,
     },
     auth::JwtVerifier,
@@ -92,8 +94,12 @@ pub struct AppState {
     pub places: Arc<dyn PlaceStore>,
     /// The agent's chat history (docs/contract/agent.md sections 4.6, 4.7).
     pub conversations: Arc<dyn ConversationStore>,
+    /// The traces of agent turns (docs/contract/agent.md 4.10), read by admins (admin.md 5.11).
+    pub traces: Arc<dyn TraceStore>,
     /// The agent's model; `None` until `LLM_GATEWAY_*` is configured (`503 agent-unavailable`).
     pub model: Option<Arc<dyn ChatModel>>,
+    /// `LLM_GATEWAY_MODEL`, the `model` each trace records (agent.md 4.10); `None` here.
+    pub model_name: Option<String>,
     /// Time one agent request may take: 90 s (contract section 4.4). Tests shorten it.
     pub agent_deadline: Duration,
     /// Time one background turn of `/agent/suggest` may take in all: 120 s (contract
@@ -144,7 +150,9 @@ impl AppState {
             )),
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
+            traces: Arc::new(PgTraceStore::new(db.clone())),
             model: None,
+            model_name: None,
             agent_deadline: agent::run::DEADLINE,
             agent_turn_timeout: routes::TURN_TIMEOUT,
             agent_planner: false,
@@ -243,6 +251,17 @@ impl AppState {
 
     pub fn with_model(mut self, model: Arc<dyn ChatModel>) -> Self {
         self.model = Some(model);
+        self
+    }
+
+    /// The gateway's model name that traces record (`LLM_GATEWAY_MODEL`).
+    pub fn with_model_name(mut self, name: impl Into<String>) -> Self {
+        self.model_name = Some(name.into());
+        self
+    }
+
+    pub fn with_traces(mut self, traces: Arc<dyn TraceStore>) -> Self {
+        self.traces = traces;
         self
     }
 

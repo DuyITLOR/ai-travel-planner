@@ -28,6 +28,7 @@ use super::{
         Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
         schedule_specs, suggest_specs,
     },
+    trace::{ToolStep, Trace},
     validator::{Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, within_opening_hours},
 };
 use crate::{
@@ -183,9 +184,12 @@ struct Stats {
     /// The largest `prompt_tokens + completion_tokens` of the run's model calls; `None` while
     /// no call reported usage (section 4.1 `context`).
     max_context: Option<u64>,
+    /// Each step of the run (section 4.10); a fresh one unless the route passes its own.
+    trace: Trace,
 }
 
-fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &str) {
+fn log_run(endpoint: &str, stats: &Stats, started: Instant, outcome: &'static str) {
+    stats.trace.set_outcome(outcome);
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::info!(
         endpoint,
@@ -249,6 +253,7 @@ async fn ask(
         completion_tokens = usage.as_ref().map(|u| u.completion_tokens),
         "model call"
     );
+    stats.trace.model_call(started, outcome, usage.as_ref());
     match result {
         Err(_) => Ok(None),
         Ok(Ok(reply)) => Ok(Some(reply)),
@@ -266,6 +271,23 @@ fn tool_args(call_arguments: &str) -> Option<Value> {
 
 fn bad_args() -> Value {
     json!({ "error": "arguments phải là một JSON object" })
+}
+
+/// The `error` text of a tool's error answer, for its trace step (section 4.10).
+fn error_text(answer: &Value) -> String {
+    answer
+        .get("error")
+        .and_then(Value::as_str)
+        .map_or_else(|| answer.to_string(), str::to_string)
+}
+
+/// A refused call's trace step: its arguments were never checked beyond being a JSON object.
+fn refused_step(call: &ToolCall) -> ToolStep {
+    ToolStep::refused(
+        tool_args(&call.arguments)
+            .is_none()
+            .then(|| error_text(&bad_args())),
+    )
 }
 
 /// The answer to a call made past the limit of `limit` calls: not run, but answered, because a
@@ -715,6 +737,7 @@ async fn plan_step(
                 tighten_to_trip(&mut request, trip);
             }
             let mut progress = Progress::new(&request);
+            let searched_from = Instant::now();
             let ran =
                 tokio::time::timeout_at(deadline, progress.run_plan(store, &searches, max_calls))
                     .await
@@ -729,6 +752,7 @@ async fn plan_step(
                     _ => 1,
                 })
                 .sum::<usize>();
+            trace_plan_searches(&stats.trace, searched_from, stats.plan_searches);
             stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
             PlanStep::Seed(seed_messages(&request, &ran), progress, request)
@@ -736,6 +760,22 @@ async fn plan_step(
     };
     stats.plan_reprompts = reprompts;
     Ok(step)
+}
+
+/// Section 4.10: one `search_places` step per search the planner ran. `run_plan` times none of
+/// them, and they run one after another, so each gets an equal share of the batch's time.
+fn trace_plan_searches(trace: &Trace, from: Instant, searches: usize) {
+    let Ok(n) = u32::try_from(searches) else {
+        return;
+    };
+    if n == 0 {
+        return;
+    }
+    let share = Instant::now().saturating_duration_since(from) / n;
+    for i in 0..n {
+        let start = from + share * i;
+        trace.tool_call_until("search_places", start, start + share, ToolStep::seeded());
+    }
 }
 
 /// What `/agent/suggest` answers: the reply, the largest context a model call of the request
@@ -759,8 +799,24 @@ pub async fn suggest(
     budget: Budget,
     planner: bool,
 ) -> Result<SuggestOutcome, TurnFailure> {
+    suggest_traced(model, sources, lines, today, budget, planner, Trace::new()).await
+}
+
+/// `suggest`, recording each step in `trace` (section 4.10).
+pub async fn suggest_traced(
+    model: &dyn ChatModel,
+    sources: SuggestSources<'_>,
+    lines: &[ChatLine],
+    today: NaiveDate,
+    budget: Budget,
+    planner: bool,
+    trace: Trace,
+) -> Result<SuggestOutcome, TurnFailure> {
     let started = Instant::now();
-    let mut stats = Stats::default();
+    let mut stats = Stats {
+        trace,
+        ..Stats::default()
+    };
     // Section 4.4: the suggest turns keep 5 calls and 25 s of the plan for its schedule turn.
     let share = budget.for_suggest();
     if share.suggest_share_spent() {
@@ -912,6 +968,11 @@ async fn suggest_inner(
         // only the text can still be an answer.
         if last_turn && !reply.tool_calls.is_empty() {
             limit_reached = true;
+            for call in &reply.tool_calls {
+                stats
+                    .trace
+                    .tool_call(&call.name, Instant::now(), refused_step(call));
+            }
         }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
@@ -919,20 +980,30 @@ async fn suggest_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
+                let called = Instant::now();
                 if stats.tool_calls >= max_calls {
                     limit_reached = true;
+                    stats
+                        .trace
+                        .tool_call(&call.name, called, refused_step(call));
                     messages.push(over_limit(call, SUGGEST_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
                 // Section 4.4: the arguments are checked first, before the planner fills in a
-                // day or answers from its cache, so neither can hide a bad argument.
+                // day or answers from its cache, so neither can hide a bad argument. Passing
+                // this check is what section 4.10 calls a correct structure.
                 let args = match tool_args(&call.arguments)
                     .ok_or_else(bad_args)
                     .and_then(|a| check_suggest_args(&call.name, &a).map(|()| a))
                 {
                     Ok(a) => a,
                     Err(e) => {
+                        stats.trace.tool_call(
+                            &call.name,
+                            called,
+                            ToolStep::bad_arguments(error_text(&e)),
+                        );
                         messages.push(Message::Tool {
                             call_id: call.id.clone(),
                             content: e.to_string(),
@@ -952,13 +1023,16 @@ async fn suggest_inner(
                     && let Some(hit) = p.cached(&call.name, &args)
                 {
                     stats.cached_calls += 1;
+                    stats
+                        .trace
+                        .tool_call(&call.name, called, ToolStep::cached());
                     messages.push(Message::Tool {
                         call_id: call.id.clone(),
                         content: hit.to_string(),
                     });
                     continue;
                 }
-                let result = match tokio::time::timeout_at(
+                let result = tokio::time::timeout_at(
                     deadline,
                     run_suggest_tool_with(
                         store,
@@ -968,8 +1042,11 @@ async fn suggest_inner(
                         &args,
                     ),
                 )
-                .await
-                {
+                .await;
+                stats
+                    .trace
+                    .tool_call(&call.name, called, ToolStep::default());
+                let result = match result {
                     Ok(r) => r?,
                     Err(_) => {
                         return deadline_offer(store, briefing, known_request.as_ref(), &messages)
@@ -1235,7 +1312,15 @@ fn seed_schedule(
     ctx: &ScheduleContext<'_>,
     ids: &[String],
     budget: usize,
+    trace: &Trace,
 ) -> (Vec<Message>, Vec<&'static str>) {
+    for (name, _) in seed_calls(ids).into_iter().skip(budget) {
+        let how = ToolStep {
+            seeded: true,
+            ..ToolStep::refused(None)
+        };
+        trace.tool_call(name, Instant::now(), how);
+    }
     let seeds: Vec<(&'static str, Value)> = seed_calls(ids).into_iter().take(budget).collect();
     let names: Vec<&'static str> = seeds.iter().map(|(name, _)| *name).collect();
     let calls: Vec<ToolCall> = seeds
@@ -1258,10 +1343,13 @@ fn seed_schedule(
         tool_calls: calls.clone(),
     }];
     for call in &calls {
+        let called = Instant::now();
         let args = tool_args(&call.arguments).unwrap_or_else(|| json!({}));
+        let content = ctx.run(&call.name, &args).result.to_string();
+        trace.tool_call(&call.name, called, ToolStep::seeded());
         out.push(Message::Tool {
             call_id: call.id.clone(),
-            content: ctx.run(&call.name, &args).result.to_string(),
+            content,
         });
     }
     // Tool calls the server made carry no signature of the model, and Gemini's OpenAI-compat
@@ -1269,6 +1357,10 @@ fn seed_schedule(
     // fixed user message closes the seeded turn (section 4.4 "Mở lượt 4.2").
     out.push(Message::User(SEED_CLOSING.into()));
     (out, names)
+}
+
+fn rules_of(checked: &Checked) -> Vec<&'static str> {
+    checked.violations.iter().map(|v| v.rule).collect()
 }
 
 fn repair_message(checked: &Checked) -> String {
@@ -1350,8 +1442,46 @@ pub async fn schedule(
     budget: Budget,
     briefing: &Briefing,
 ) -> Result<ScheduleReply, TurnFailure> {
+    let turn = ScheduleTurn {
+        request,
+        ids,
+        pinned,
+        data,
+        budget,
+        briefing,
+    };
+    schedule_traced(model, turn, Trace::new()).await
+}
+
+/// What `schedule_traced` schedules: the arguments of `schedule`.
+#[derive(Clone, Copy)]
+pub struct ScheduleTurn<'a> {
+    pub request: &'a TripRequest,
+    pub ids: &'a [String],
+    pub pinned: &'a [String],
+    pub data: &'a PlaceData,
+    pub budget: Budget,
+    pub briefing: &'a Briefing,
+}
+
+/// `schedule`, recording each step in `trace` (section 4.10).
+pub async fn schedule_traced(
+    model: &dyn ChatModel,
+    ScheduleTurn {
+        request,
+        ids,
+        pinned,
+        data,
+        budget,
+        briefing,
+    }: ScheduleTurn<'_>,
+    trace: Trace,
+) -> Result<ScheduleReply, TurnFailure> {
     let started = Instant::now();
-    let mut stats = Stats::default();
+    let mut stats = Stats {
+        trace,
+        ..Stats::default()
+    };
     let allowed: HashSet<String> = ids.iter().cloned().collect();
     let ctx = ScheduleContext {
         request,
@@ -1362,7 +1492,7 @@ pub async fn schedule(
     };
     let result = if budget.too_little_for_the_model() {
         // Section 4.4 "Lịch server tự xếp": no model call could still give a schedule.
-        Ok(server_schedule(&ctx, ids, Vec::new()))
+        Ok(server_schedule(&ctx, ids, Vec::new(), &stats.trace))
     } else {
         schedule_inner(
             model,
@@ -1431,7 +1561,12 @@ async fn schedule_inner(
     } = *ctx;
     let tools = schedule_specs();
     // Section 4.4: the data comes as real tool calls of the server, counted toward the limit.
-    let (seed, seeded) = seed_schedule(ctx, ids, max_calls.saturating_sub(stats.tool_calls));
+    let (seed, seeded) = seed_schedule(
+        ctx,
+        ids,
+        max_calls.saturating_sub(stats.tool_calls),
+        &stats.trace,
+    );
     stats.tool_calls += seeded.len();
     // A seeded call with no call left to run it is refused like a call of the model.
     let seeds_refused = seeded.len() < seed_calls(ids).len();
@@ -1498,6 +1633,11 @@ async fn schedule_inner(
         // be an answer.
         if last_turn && !reply.tool_calls.is_empty() {
             refuse(&mut calls_refused, &mut warnings);
+            for call in &reply.tool_calls {
+                stats
+                    .trace
+                    .tool_call(&call.name, Instant::now(), refused_step(call));
+            }
         }
         if !last_turn && !reply.tool_calls.is_empty() {
             messages.push(Message::Assistant {
@@ -1505,21 +1645,38 @@ async fn schedule_inner(
                 tool_calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
+                let called = Instant::now();
                 if stats.tool_calls >= max_calls {
                     refuse(&mut calls_refused, &mut warnings);
+                    stats
+                        .trace
+                        .tool_call(&call.name, called, refused_step(call));
                     messages.push(over_limit(call, MAX_TOOL_CALLS));
                     continue;
                 }
                 stats.tool_calls += 1;
+                // Section 4.10: a schedule tool checks its own arguments as it runs, so the
+                // structure the trace can tell apart is the JSON object.
                 let result = match tool_args(&call.arguments) {
                     Some(args) => {
                         let outcome = ctx.run(&call.name, &args);
+                        stats
+                            .trace
+                            .tool_call(&call.name, called, ToolStep::default());
                         if let Some(draft) = outcome.draft {
                             keep_best(&mut best, draft, Source::Probe);
                         }
                         outcome.result
                     }
-                    None => bad_args(),
+                    None => {
+                        let answer = bad_args();
+                        stats.trace.tool_call(
+                            &call.name,
+                            called,
+                            ToolStep::bad_arguments(error_text(&answer)),
+                        );
+                        answer
+                    }
                 };
                 messages.push(Message::Tool {
                     call_id: call.id.clone(),
@@ -1535,10 +1692,12 @@ async fn schedule_inner(
             .and_then(|v| parse_draft(&v));
         match parsed {
             Ok(draft) => {
+                let checking = Instant::now();
                 let checked = ctx.check(&draft);
+                let rules = rules_of(&checked);
+                stats.trace.validator(checking, &rules);
                 let done = checked.violations.is_empty();
                 let feedback = (!done).then(|| repair_message(&checked));
-                let rules: Vec<&'static str> = checked.violations.iter().map(|v| v.rule).collect();
                 keep_best(&mut best, checked, Source::Answer);
                 let Some(feedback) = feedback else {
                     break;
@@ -1551,6 +1710,7 @@ async fn schedule_inner(
                 // Section 3 `violationsBlocked`: only a draft sent back counts; one stopped
                 // because the repairs ran out keeps its violations in `violations`.
                 stats.repair_rounds += 1;
+                stats.trace.repair(stats.repair_rounds, &rules);
                 stats.violations_blocked.extend(rules);
                 messages.push(Message::Assistant {
                     content: Some(content),
@@ -1586,7 +1746,7 @@ async fn schedule_inner(
         // Section 4.4 "Lịch server tự xếp": a limit, or the calls used up, without any draft
         // is not a dead end.
         if limit_reached || stats.tool_calls >= max_calls {
-            return Ok(server_schedule(ctx, ids, warnings));
+            return Ok(server_schedule(ctx, ids, warnings, &stats.trace));
         }
         return Err(AgentError::Failed(
             "no usable schedule from the model".into(),
@@ -1626,6 +1786,7 @@ fn server_schedule(
     ctx: &ScheduleContext<'_>,
     ids: &[String],
     mut warnings: Vec<String>,
+    trace: &Trace,
 ) -> ScheduleReply {
     const STEP: u32 = 5;
     let request = ctx.request;
@@ -1695,7 +1856,9 @@ fn server_schedule(
             draft.pop();
         }
     }
+    let checking = Instant::now();
     let checked = ctx.check(&draft);
+    trace.validator(checking, &rules_of(&checked));
     warnings.push(SERVER_SCHEDULE_WARNING.to_string());
     ScheduleReply {
         text: schedule_text(&checked),

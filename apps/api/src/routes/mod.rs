@@ -115,6 +115,14 @@ pub fn router() -> Router<AppState> {
             "/admin/reports/{report_id}/review",
             post(admin::review_report).fallback(|| posts::method_not_allowed("POST")),
         )
+        .route(
+            "/admin/agent-conversations",
+            get(admin::agent_conversations).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/agent-conversations/{conversation_id}",
+            get(admin::agent_conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
         // Hồ sơ du lịch: docs/contract/travel-profile.md.
         .route(
             "/me/travel-profile",

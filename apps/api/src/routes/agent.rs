@@ -6,6 +6,9 @@
 //! each saves the user's message (schedule loads menus and travel times first and saves a
 //! `selection`), answers `202` and runs the agent in the background. The `GET` checks have their
 //! own order: method, sign-in, id, database.
+//!
+//! Each background turn has a run id (section 4.10): every log line of the turn is inside the
+//! `agent_turn` span that carries it, and the turn's trace is saved with it once the reply is.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -22,6 +25,7 @@ use axum::{
 use chrono::{NaiveDate, TimeDelta, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::{
@@ -42,6 +46,7 @@ use crate::{
         run::{self, AgentError, TurnFailure},
         store::StoreError,
         tools::{Briefing, TRAVELLER_POSTS_READ},
+        trace::{RunMeta, RunRecord, Trace, Turn},
         turns::TurnSlot,
     },
     auth::AuthUser,
@@ -366,19 +371,70 @@ fn latest_offer(messages: &[StoredMessage]) -> HashSet<&str> {
 }
 
 /// Appends the message that ends a background turn (sections 4.1, 4.2); nobody waits on it, so
-/// a failure is only logged.
-async fn save_quietly(state: &AppState, user: Uuid, target: Target, messages: Vec<NewMessage>) {
+/// a failure is only logged. Returns the saved message's id, `None` when it was not saved.
+async fn save_quietly(
+    state: &AppState,
+    user: Uuid,
+    target: Target,
+    messages: Vec<NewMessage>,
+) -> Option<i64> {
     match state.conversations.append(user, target, messages).await {
-        Ok(_) => {}
+        Ok(appended) => appended.last_message_id,
         Err(ConversationError::Unavailable) => {
             tracing::warn!("an agent message was not saved: no database");
+            None
         }
         Err(ConversationError::NotFound) => {
             tracing::warn!("an agent message was not saved: the conversation is gone");
+            None
         }
         Err(ConversationError::Internal(msg)) => {
             tracing::error!(error = %msg, "saving an agent message failed");
+            None
         }
+    }
+}
+
+/// Section 4.10: the span every log line of a background turn is written in.
+fn turn_span(run_id: Uuid, conversation: Uuid, turn: Turn) -> tracing::Span {
+    tracing::info_span!(
+        "agent_turn",
+        run_id = %run_id,
+        conversation_id = %conversation,
+        turn = turn.as_str()
+    )
+}
+
+/// Section 4.10: saves the turn's trace once its message is saved (`message_id`), with the
+/// outcome of its `agent run` line, or `timeout` when `agent_turn_timeout` dropped the run; that
+/// case gets its own `agent run` line here, since the run never wrote one. A failure is a warning.
+async fn record_run(
+    state: &AppState,
+    meta: RunMeta,
+    trace: &Trace,
+    timed_out: bool,
+    message_id: Option<i64>,
+) {
+    let summary = trace.summary();
+    let outcome = match summary.outcome {
+        _ if timed_out => "timeout",
+        Some(outcome) => outcome,
+        None => "agent-failed",
+    };
+    if timed_out {
+        tracing::info!(
+            endpoint = meta.turn.as_str(),
+            tool_calls = summary.tool_calls,
+            repair_rounds = summary.repair_rounds,
+            model_calls = summary.model_calls,
+            elapsed_ms = summary.elapsed_ms,
+            outcome,
+            "agent run"
+        );
+    }
+    let run = RunRecord::new(meta, summary, outcome, message_id);
+    if let Err(e) = state.traces.record(run).await {
+        tracing::warn!(error = ?e, "the trace of an agent turn was not saved");
     }
 }
 
@@ -621,18 +677,24 @@ async fn handle_suggest(
         message_id,
         state.agent_context_tokens,
     );
-    tokio::spawn(run_turn(
-        state,
-        model,
-        user,
-        appended.conversation_id,
-        SuggestJob {
-            lines,
-            trip,
-            budget,
-            slot,
-        },
-    ));
+    let run_id = Uuid::new_v4();
+    let span = turn_span(run_id, appended.conversation_id, Turn::Suggest);
+    tokio::spawn(
+        run_turn(
+            state,
+            model,
+            user,
+            appended.conversation_id,
+            SuggestJob {
+                run_id,
+                lines,
+                trip,
+                budget,
+                slot,
+            },
+        )
+        .instrument(span),
+    );
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
 
@@ -674,6 +736,8 @@ async fn traveller_posts(state: &AppState) -> BTreeMap<String, u32> {
 
 /// What the background suggest turn works on, all read before the `202`.
 struct SuggestJob {
+    /// Section 4.10.
+    run_id: Uuid,
     lines: Vec<ChatLine>,
     trip: Option<Trip>,
     /// What the plan's earlier turns left of its limits (section 4.4).
@@ -690,12 +754,22 @@ async fn run_turn(
     user: Uuid,
     conversation: Uuid,
     SuggestJob {
+        run_id,
         lines,
         trip,
         budget,
         slot,
     }: SuggestJob,
 ) {
+    let trace = Trace::new();
+    let meta = RunMeta {
+        run_id,
+        conversation_id: conversation,
+        user_id: user,
+        turn: Turn::Suggest,
+        started_at: Utc::now(),
+        model: state.model_name.clone(),
+    };
     let timed_out = TimedOut {
         tool_calls: budget.for_suggest().tool_calls.min(run::SUGGEST_TOOL_CALLS),
         started: tokio::time::Instant::now(),
@@ -714,18 +788,22 @@ async fn run_turn(
         briefing: &briefing,
         trip: trip.as_ref(),
     };
-    let run = run::suggest(
+    let run = run::suggest_traced(
         &model,
         sources,
         &lines,
         today_in_vietnam(),
         budget,
         state.agent_planner,
+        trace.clone(),
     );
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
+    let past_timeout = outcome.is_err();
     let trip_id = trip.map(|t| t.id);
     let message = turn_message(outcome, |o| reply_message(&o, trip_id), timed_out);
-    save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    let message_id =
+        save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    record_run(&state, meta, &trace, past_timeout, message_id).await;
     // Saved: the conversation takes its next turn (section 2 step 6a).
     drop(slot);
 }
@@ -854,25 +932,33 @@ async fn handle_schedule(
         state.agent_context_tokens,
     );
     let data = PlaceData::new(places, menu, travel);
-    tokio::spawn(run_schedule_turn(
-        state,
-        model,
-        user,
-        appended.conversation_id,
-        ScheduleJob {
-            request,
-            ids,
-            pinned: pinned_ids,
-            data,
-            budget,
-            slot,
-        },
-    ));
+    let run_id = Uuid::new_v4();
+    let span = turn_span(run_id, appended.conversation_id, Turn::Schedule);
+    tokio::spawn(
+        run_schedule_turn(
+            state,
+            model,
+            user,
+            appended.conversation_id,
+            ScheduleJob {
+                run_id,
+                request,
+                ids,
+                pinned: pinned_ids,
+                data,
+                budget,
+                slot,
+            },
+        )
+        .instrument(span),
+    );
     Ok(json_response(StatusCode::ACCEPTED, &accepted))
 }
 
 /// What the background schedule turn works on, all read before the `202`.
 struct ScheduleJob {
+    /// Section 4.10.
+    run_id: Uuid,
     request: TripRequest,
     ids: Vec<String>,
     pinned: Vec<String>,
@@ -892,6 +978,15 @@ async fn run_schedule_turn(
     conversation: Uuid,
     job: ScheduleJob,
 ) {
+    let trace = Trace::new();
+    let meta = RunMeta {
+        run_id: job.run_id,
+        conversation_id: conversation,
+        user_id: user,
+        turn: Turn::Schedule,
+        started_at: Utc::now(),
+        model: state.model_name.clone(),
+    };
     let timed_out = TimedOut {
         tool_calls: job.budget.tool_calls.min(run::MAX_TOOL_CALLS),
         started: tokio::time::Instant::now(),
@@ -904,18 +999,21 @@ async fn run_schedule_turn(
         TurnKind::Schedule,
         conversation.to_string(),
     );
-    let run = run::schedule(
-        &model,
-        &job.request,
-        &job.ids,
-        &job.pinned,
-        &job.data,
-        job.budget,
-        &briefing,
-    );
+    let turn = run::ScheduleTurn {
+        request: &job.request,
+        ids: &job.ids,
+        pinned: &job.pinned,
+        data: &job.data,
+        budget: job.budget,
+        briefing: &briefing,
+    };
+    let run = run::schedule_traced(&model, turn, trace.clone());
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
+    let past_timeout = outcome.is_err();
     let message = turn_message(outcome, |reply| schedule_message(&reply), timed_out);
-    save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    let message_id =
+        save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
+    record_run(&state, meta, &trace, past_timeout, message_id).await;
     // Saved: the conversation takes its next turn (section 2 step 6a).
     drop(job.slot);
 }

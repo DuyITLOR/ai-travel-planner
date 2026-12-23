@@ -54,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
             );
             state = state
                 .with_model(Arc::new(GatewayModel::from_config(&gateway)?))
+                .with_model_name(gateway.model.clone())
                 .with_agent_planner(planner)
                 .with_agent_context_tokens(context_tokens);
         }
