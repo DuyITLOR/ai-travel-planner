@@ -15,12 +15,13 @@ use crate::agent::{
     model::{
         CostView, PLACE_IDS_MAX, PlaceData, QUANTITY_MAX, StopView, TripRequest, Violation,
         field_error, is_place_id, parse_conversation_id, parse_day, parse_hhmm, parse_trip_request,
-        utf16_len, vnd,
+        public_holiday_warning, utf16_len, vnd,
     },
     validator::{Checked, DraftItem, DraftStop, Rain, check_with, cost, merge_items},
 };
 use crate::plans::validator::{MAX_VND, clamp};
 use crate::trips::model::Trip;
+use crate::weather::HolidayView;
 
 /// Section 3.2 `title`.
 pub const TITLE_LEN_MAX: usize = 80;
@@ -38,6 +39,10 @@ pub const ITEMS_MAX: usize = 20;
 pub const ITEM_ID_LEN_MAX: usize = 80;
 /// Section 4.3: itineraries in one list.
 pub const LIST_MAX: i64 = 50;
+/// Section 3.2 `version`: integers a JavaScript client reads exactly.
+pub const VERSION_MAX: i64 = 9_007_199_254_740_991;
+/// Section 3.2 `session.edits`.
+pub const EDITS_MAX: i64 = 10_000;
 
 /// Section 3.1 `source`: where the schedule came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -134,15 +139,103 @@ pub fn place_ids(stops: &[StoredStop]) -> Vec<String> {
         .collect()
 }
 
+/// Section 3.1 `updatedBy`: who saved an itinerary last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Editor {
+    pub user_id: Uuid,
+    pub display_name: Option<String>,
+}
+
 /// A saved itinerary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Itinerary {
     pub id: Uuid,
-    /// Who saved it: the only one who replaces or deletes it (sections 4.5, 4.6).
+    /// Who saved it: the only one who deletes it or moves it to another trip (sections 4.5, 4.6).
     pub author: Uuid,
     pub input: ItineraryInput,
+    /// Section 3.1 `version`: 1 at creation, one more after each replace.
+    pub version: i64,
+    /// Section 3.1 `updatedBy`; `None` for a row no one saved since versions came.
+    pub updated_by: Option<Editor>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// Section 3.2 `session`: the planning session a save closes (section 4.8). `edits` is 0 in a
+/// check, which ignores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRef {
+    pub id: Uuid,
+    pub edits: i64,
+}
+
+/// Section 3.2 `session`: absent or `null` is none. `with_edits` is false for a check (section
+/// 4.1), which reads only the id.
+pub fn parse_session(
+    obj: &Map<String, Value>,
+    with_edits: bool,
+) -> Result<Option<SessionRef>, Vec<Value>> {
+    let session = match obj.get("session") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(session)) => session,
+        Some(_) => {
+            return Err(vec![field_error(
+                "/session",
+                "must be null or an object with id and edits",
+            )]);
+        }
+    };
+    let mut errors = Vec::new();
+    let id = session
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(parse_conversation_id);
+    if id.is_none() {
+        errors.push(field_error("/session/id", "must be a UUID"));
+    }
+    let edits = if with_edits {
+        let edits = session
+            .get("edits")
+            .and_then(Value::as_i64)
+            .filter(|n| (0..=EDITS_MAX).contains(n));
+        if edits.is_none() {
+            errors.push(field_error(
+                "/session/edits",
+                "must be an integer from 0 to 10000",
+            ));
+        }
+        edits
+    } else {
+        Some(0)
+    };
+    match (id, edits) {
+        (Some(id), Some(edits)) if errors.is_empty() => Ok(Some(SessionRef { id, edits })),
+        _ => Err(errors),
+    }
+}
+
+/// Section 3.2 `version` of a `PUT`: absent or `null` is none (no comparison).
+pub fn parse_version(obj: &Map<String, Value>) -> Result<Option<i64>, Vec<Value>> {
+    match obj.get("version") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .filter(|n| (1..=VERSION_MAX).contains(n))
+            .map(Some)
+            .ok_or_else(|| {
+                vec![field_error(
+                    "/version",
+                    "must be null or an integer from 1 to 9007199254740991",
+                )]
+            }),
+    }
+}
+
+/// The body without `session`: what an `Idempotency-Key` is compared against (section 4.2).
+pub fn without_session(obj: &Map<String, Value>) -> Value {
+    let mut body = obj.clone();
+    body.remove("session");
+    Value::Object(body)
 }
 
 /// Section 3.4, as stored.
@@ -571,20 +664,31 @@ pub fn no_item(
         .collect()
 }
 
+/// Section 3.2 "Ngày lễ": the day's `public-holiday` warning goes after its stops' warnings.
+fn with_holiday(checked: &mut Checked, day: &str, holiday: Option<&HolidayView>) {
+    if let Some(h) = holiday {
+        checked.warnings.push(public_holiday_warning(day, &h.name));
+    }
+}
+
 /// The rules of section 3.2 on every day of a trip. `rains[d]` is day `d`'s hourly rain, when
-/// the forecast covers it. One day runs the agent's rules unchanged. More days run the rules
-/// day by day without a budget, then compare the sum of all days with the trip's amounts.
+/// the forecast covers it; `holidays[d]` the public holiday on day `d`, if any. One day runs the
+/// agent's rules unchanged. More days run the rules day by day without a budget, then compare
+/// the sum of all days with the trip's amounts.
 pub fn check_trip(
     request: &TripRequest,
     day_count: usize,
     stops: &[StoredStop],
     data: &PlaceData,
     rains: &[Option<Rain>],
+    holidays: &[Option<HolidayView>],
 ) -> CheckedTrip {
     let dates = trip_dates(&request.day, day_count);
     let rain = |d: usize| rains.get(d).copied().flatten();
+    let holiday = |d: usize| holidays.get(d).and_then(Option::as_ref);
     if day_count <= 1 {
-        let checked = check_stops(request, stops, data, rain(0).as_ref());
+        let mut checked = check_stops(request, stops, data, rain(0).as_ref());
+        with_holiday(&mut checked, &request.day, holiday(0));
         return CheckedTrip {
             cost: checked.cost.clone(),
             violations: on_day(&checked.violations, None),
@@ -609,6 +713,7 @@ pub fn check_trip(
         };
         let todays: Vec<StoredStop> = stops.iter().filter(|s| s.day == d).cloned().collect();
         let mut checked = check_stops(&one_day, &todays, data, rain(d).as_ref());
+        with_holiday(&mut checked, &date, holiday(d));
         // The day's cost against the trip's amounts, so `budgetPerPersonVnd` reads the same.
         checked.cost = cost(&checked.stops, request);
         violations.extend(on_day(&checked.violations, Some(&date)));
@@ -834,6 +939,10 @@ pub struct ItineraryView {
     pub trip_id: Option<Uuid>,
     /// The caller saved it (section 3.1).
     pub mine: bool,
+    /// The caller may replace it: the saver, or a member of its trip (section 4.5).
+    pub can_edit: bool,
+    pub version: i64,
+    pub updated_by: Option<EditorView>,
     pub origin: Option<String>,
     pub request: TripRequest,
     pub day_count: usize,
@@ -848,17 +957,35 @@ pub struct ItineraryView {
     pub updated_at: String,
 }
 
+/// Section 3.1 `updatedBy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorView {
+    pub user_id: Uuid,
+    pub display_name: Option<String>,
+}
+
 impl ItineraryView {
     /// Names, prices, travel times, costs and violations are computed here from `data`.
-    /// `rains[d]` is day `d`'s hourly rain, when the forecast covers it. `viewer` is the caller.
+    /// `rains[d]` is day `d`'s hourly rain, when the forecast covers it, `holidays[d]` its public
+    /// holiday. `viewer` is the caller, who could read it: the saver or a member of its trip.
     pub fn new(
         itinerary: &Itinerary,
         viewer: Uuid,
         data: &PlaceData,
         rains: &[Option<Rain>],
+        holidays: &[Option<HolidayView>],
     ) -> Self {
         let input = &itinerary.input;
-        let trip = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+        let trip = check_trip(
+            &input.request,
+            input.day_count,
+            &input.stops,
+            data,
+            rains,
+            holidays,
+        );
+        let mine = itinerary.author == viewer;
         let days: Vec<DayView<ItineraryStopView>> = trip
             .days
             .into_iter()
@@ -880,7 +1007,13 @@ impl ItineraryView {
             source: input.source,
             conversation_id: input.conversation_id,
             trip_id: input.trip_id,
-            mine: itinerary.author == viewer,
+            mine,
+            can_edit: mine || input.trip_id.is_some(),
+            version: itinerary.version,
+            updated_by: itinerary.updated_by.as_ref().map(|e| EditorView {
+                user_id: e.user_id,
+                display_name: e.display_name.clone(),
+            }),
             origin: input.origin.clone(),
             request: input.request.clone(),
             day_count: days.len(),

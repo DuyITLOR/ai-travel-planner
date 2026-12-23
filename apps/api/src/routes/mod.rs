@@ -8,6 +8,7 @@ mod messages;
 mod notebook;
 mod plans;
 mod posts;
+mod sessions;
 mod travel_profile;
 mod trips;
 mod weather;
@@ -132,6 +133,10 @@ pub fn router() -> Router<AppState> {
             get(admin::alerts).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
         .route(
+            "/admin/plan-sessions",
+            get(admin::plan_sessions).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
             "/places/{place_id}/reports",
             post(admin::report_place).fallback(|| posts::method_not_allowed("POST")),
         )
@@ -223,6 +228,11 @@ pub fn router() -> Router<AppState> {
                 .put(itineraries::replace)
                 .delete(itineraries::delete)
                 .fallback(|| posts::method_not_allowed("GET, HEAD, PUT, DELETE")),
+        )
+        // Phiên lập lịch: docs/contract/itineraries.md 4.8.
+        .route(
+            "/plan-sessions",
+            post(sessions::open).fallback(|| posts::method_not_allowed("POST")),
         )
         // Sổ địa điểm: docs/contract/notebook.md.
         .route(

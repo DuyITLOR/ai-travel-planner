@@ -285,15 +285,24 @@ const ONE_REPORT_SQL: &str = concat!(
      where r.id = $1::uuid"
 );
 
-/// `$1` place id, `$2` reporter, `$3` reason, `$4` detail. The conflict target is
-/// `place_reports_one_open_idx`: the caller's open report is updated, keeping its note when the
-/// new one has none (4.3).
+/// `$1` place id, `$2` reporter, `$3` reason, `$4` detail, `$5` itinerary, `$6` its
+/// conversation. The conflict target is `place_reports_one_open_idx`: the caller's open report is
+/// updated, keeping its note when the new one has none, and its link when the new one has no
+/// itinerary (4.3 "Báo từ một lịch"). An itinerary or conversation deleted since the handler
+/// read it is stored as `null`, as `on delete set null` would have left it.
 const REPORT_PLACE_SQL: &str = concat!(
     "with r as (
-       insert into public.place_reports as pr (place_id, reporter_id, reason, detail)
-       values ($1, $2::uuid, $3, $4)
+       insert into public.place_reports as pr
+         (place_id, reporter_id, reason, detail, itinerary_id, conversation_id)
+       values ($1, $2::uuid, $3, $4,
+               (select i.id from public.itineraries i where i.id = $5::uuid),
+               (select c.id from public.agent_conversations c where c.id = $6::uuid))
        on conflict (reporter_id, place_id, reason) where status = 'open'
-       do update set detail = coalesce(excluded.detail, pr.detail), updated_at = now()
+       do update set detail = coalesce(excluded.detail, pr.detail),
+                     itinerary_id = coalesce(excluded.itinerary_id, pr.itinerary_id),
+                     conversation_id = case when $5::uuid is null then pr.conversation_id
+                                            else excluded.conversation_id end,
+                     updated_at = now()
        returning *)
      select json_build_object(
               'id', r.id, 'placeId', r.place_id, 'reason', r.reason, 'detail', r.detail,
@@ -313,7 +322,7 @@ macro_rules! place_report_json {
                'place', json_build_object('id', pl.id, 'name', pl.name),
                'reporter', ",
             author_json!("rp"),
-            ", 'createdAt', ",
+            ", 'itineraryId', r.itinerary_id, 'conversationId', r.conversation_id, 'createdAt', ",
             time!("r.created_at"),
             ", 'updatedAt', ",
             time!("r.updated_at"),
@@ -331,6 +340,21 @@ const PLACE_REPORTS_SQL: &str = concat!(
        where r.status = $1
        order by r.updated_at desc, r.id
        limit $2)
+     select coalesce(json_agg(",
+    place_report_json!(),
+    " order by r.updated_at desc, r.id), '[]'::json)::text
+     from page r
+     join public.places pl on pl.id = r.place_id
+     join public.profiles rp on rp.id = r.reporter_id"
+);
+
+/// `$1` conversation, `$2` status or `null` for every status, `$3` limit (5.11).
+const CONVERSATION_PLACE_REPORTS_SQL: &str = concat!(
+    "with page as (
+       select * from public.place_reports r
+       where r.conversation_id = $1::uuid and ($2::text is null or r.status = $2)
+       order by r.updated_at desc, r.id
+       limit $3)
      select coalesce(json_agg(",
     place_report_json!(),
     " order by r.updated_at desc, r.id), '[]'::json)::text
@@ -719,6 +743,8 @@ impl AdminStore for PgAdminStore {
                 .bind(user.to_string())
                 .bind(new.reason.as_str())
                 .bind(&new.detail)
+                .bind(new.itinerary_id.map(|id| id.to_string()))
+                .bind(new.conversation_id.map(|id| id.to_string()))
                 .fetch_one(self.pool()?)
                 .await
                 .map_err(|e| {
@@ -741,6 +767,23 @@ impl AdminStore for PgAdminStore {
         Box::pin(async move {
             let text: String = sqlx::query_scalar(PLACE_REPORTS_SQL)
                 .bind(status.as_str())
+                .bind(i64::from(LIST_MAX))
+                .fetch_one(self.pool()?)
+                .await
+                .map_err(db_error)?;
+            parse(&text)
+        })
+    }
+
+    fn conversation_place_reports(
+        &self,
+        conversation: Uuid,
+        status: Option<ReportStatus>,
+    ) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        Box::pin(async move {
+            let text: String = sqlx::query_scalar(CONVERSATION_PLACE_REPORTS_SQL)
+                .bind(conversation.to_string())
+                .bind(status.map(ReportStatus::as_str))
                 .bind(i64::from(LIST_MAX))
                 .fetch_one(self.pool()?)
                 .await

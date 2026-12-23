@@ -23,8 +23,9 @@ use crate::{
     admin::{
         model::{
             AgentConversationSummaryView, AgentConversationView, AgentMetricsView, AlertView,
-            parse_application, parse_business_flag, parse_hidden_flag, parse_place_report,
-            parse_place_report_review, parse_report_review, parse_review,
+            NewPlaceReport, PlanSessionsView, parse_application, parse_business_flag,
+            parse_hidden_flag, parse_place_report, parse_place_report_review, parse_report_review,
+            parse_review,
         },
         store::{PostQuery, StoreError},
     },
@@ -37,6 +38,7 @@ use crate::{
     },
     auth::AuthUser,
     companions::model::ReportStatus,
+    itineraries::store::StoreError as ItineraryError,
     observe::metrics::{self, Context, Window, month_start},
     posts::model::{ReviewStatus, field_error, is_place_id},
     problem::{Problem, ProblemType},
@@ -226,16 +228,63 @@ async fn handle_report_place(
         .map(|Path(id)| id)
         .filter(|id| is_place_id(id))
         .ok_or_else(place_not_found)?;
+    // "Báo từ một lịch": after the path id, before the place lookup.
+    let report = linked_to_itinerary(&state, user, &place_id, report).await?;
+    let (itinerary_id, conversation_id) = (report.itinerary_id, report.conversation_id);
+    let reason = report.reason.as_str();
     let stored = state
         .admin
-        .report_place(user, place_id, report)
+        .report_place(user, place_id.clone(), report)
         .await
         .map_err(|e| match e {
             // The place is in the path here, not a field as in 4.2.
             StoreError::PlaceNotFound => place_not_found(),
             other => to_problem(other),
         })?;
+    let itinerary_text = itinerary_id.map(|id| id.to_string());
+    let conversation_text = conversation_id.map(|id| id.to_string());
+    tracing::info!(
+        report_id = %stored.id,
+        place_id = %place_id,
+        reason,
+        itinerary_id = itinerary_text.as_deref(),
+        conversation_id = conversation_text.as_deref(),
+        "place report filed"
+    );
     Ok(json_response(StatusCode::CREATED, &stored))
+}
+
+/// 4.3 "Báo từ một lịch": the caller reads the itinerary (itineraries.md 4.4) and the place is
+/// one of its stops; the conversation is the itinerary's, never one the client sent.
+async fn linked_to_itinerary(
+    state: &AppState,
+    user: Uuid,
+    place_id: &str,
+    mut report: NewPlaceReport,
+) -> Result<NewPlaceReport, Problem> {
+    let Some(id) = report.itinerary_id else {
+        return Ok(report);
+    };
+    let not_linked = || {
+        validation(vec![field_error(
+            "/itineraryId",
+            "no itinerary you can read with this place among its stops",
+        )])
+    };
+    let itinerary = match state.itineraries.get(user, id).await {
+        Ok(it) => it,
+        Err(ItineraryError::NotFound) => return Err(not_linked()),
+        Err(ItineraryError::Unavailable) => return Err(to_problem(StoreError::Unavailable)),
+        Err(e) => {
+            tracing::error!(error = ?e, "reading the itinerary of a place report failed");
+            return Err(Problem::internal());
+        }
+    };
+    if !itinerary.input.stops.iter().any(|s| s.place_id == place_id) {
+        return Err(not_linked());
+    }
+    report.conversation_id = itinerary.input.conversation_id;
+    Ok(report)
 }
 
 // ---------- 5. admin ----------
@@ -738,13 +787,88 @@ async fn handle_place_reports(
     // 2. Admin.
     require_admin(&state, user).await?;
     // 6. Query.
-    let status = report_status(&query_params(params)?)?;
-    let list = state
-        .admin
-        .place_reports(status)
-        .await
-        .map_err(to_problem)?;
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let status = param(&params, "status").and_then(|v| {
+        let status = ReportStatus::parse(v);
+        if status.is_none() {
+            errors.push(field_error(
+                "?status",
+                "must be one of open, resolved, dismissed",
+            ));
+        }
+        status
+    });
+    let conversation = param(&params, "conversationId").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?conversationId",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    // Absent `status` is `open`, except with `conversationId`: every status.
+    let list = match conversation {
+        None => {
+            let status = status.unwrap_or(ReportStatus::Open);
+            state.admin.place_reports(status).await
+        }
+        Some(id) => state.admin.conversation_place_reports(id, status).await,
+    }
+    .map_err(to_problem)?;
     Ok(json_response(StatusCode::OK, &json!({ "reports": list })))
+}
+
+/// 5.17 `GET /admin/plan-sessions`
+pub async fn plan_sessions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_plan_sessions(state, user, params).await)
+}
+
+/// 5.17: at most this many sessions, newest `openedAt` first.
+const PLAN_SESSIONS_MAX: i64 = 500;
+
+async fn handle_plan_sessions(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin, before any check of the query.
+    require_admin(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let hours = parse_hours(param(&params, "hours"), &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let from = to - chrono::TimeDelta::hours(i64::from(hours));
+    let list = state
+        .sessions
+        .list(from, to, PLAN_SESSIONS_MAX)
+        .await
+        .map_err(|e| match e {
+            crate::sessions::store::SessionError::Unavailable => {
+                to_problem(StoreError::Unavailable)
+            }
+            other => {
+                tracing::error!(error = ?other, "listing plan sessions failed");
+                Problem::internal()
+            }
+        })?;
+    Ok(json_response(
+        StatusCode::OK,
+        &PlanSessionsView::new(from, to, hours, &list),
+    ))
 }
 
 /// 5.12 `POST /admin/place-reports/{reportId}/review`

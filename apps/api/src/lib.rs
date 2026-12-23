@@ -14,6 +14,7 @@ pub mod plans;
 pub mod posts;
 pub mod problem;
 mod routes;
+pub mod sessions;
 pub mod travel_profile;
 pub mod trip_eval;
 pub mod trips;
@@ -62,6 +63,7 @@ use crate::{
     observe::{Notifier, Pricing, Slo},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
+    sessions::{pg::PgSessionStore, store::SessionStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
     trips::{pg::PgTripStore, store::TripStore},
     weather::{
@@ -85,6 +87,8 @@ pub struct AppState {
     pub itineraries: Arc<dyn ItineraryStore>,
     /// The place notebook (docs/contract/notebook.md).
     pub notebook: Arc<dyn NotebookStore>,
+    /// Planning sessions (docs/contract/itineraries.md 4.8, admin.md 5.17).
+    pub sessions: Arc<dyn SessionStore>,
     /// Public profiles, blocks and reports (docs/contract/companions.md).
     pub companions: Arc<dyn CompanionStore>,
     /// The model's companion scores per caller, reused for 10 minutes (companions.md section 5).
@@ -154,6 +158,7 @@ impl AppState {
             trips: Arc::new(PgTripStore::new(db.clone())),
             itineraries: Arc::new(PgItineraryStore::new(db.clone())),
             notebook: Arc::new(PgNotebookStore::new(db.clone())),
+            sessions: Arc::new(PgSessionStore::new(db.clone())),
             companions: Arc::new(PgCompanionStore::new(db.clone())),
             companion_scores: Arc::new(ScoreCache::default()),
             messages: Arc::new(PgMessageStore::new(db.clone())),
@@ -218,6 +223,11 @@ impl AppState {
 
     pub fn with_notebook(mut self, notebook: Arc<dyn NotebookStore>) -> Self {
         self.notebook = notebook;
+        self
+    }
+
+    pub fn with_sessions(mut self, sessions: Arc<dyn SessionStore>) -> Self {
+        self.sessions = sessions;
         self
     }
 
@@ -310,6 +320,17 @@ impl AppState {
         } else {
             Vec::new()
         }
+    }
+
+    /// The public holiday on `day` (`YYYY-MM-DD`), for the `public-holiday` warning
+    /// (docs/contract/agent.md 4.5 "Ngày lễ"); `None` when it is none, cannot be read, or the
+    /// forecast rules are off (no network in a test that injects no weather source).
+    pub async fn holiday_on(&self, day: &str) -> Option<weather::HolidayView> {
+        if !self.forecast_rules {
+            return None;
+        }
+        let day = agent::model::parse_day(day)?;
+        self.weather.holiday_on(day).await
     }
 
     pub fn with_agent_planner(mut self, planner: bool) -> Self {

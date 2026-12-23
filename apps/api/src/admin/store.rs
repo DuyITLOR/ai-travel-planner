@@ -114,6 +114,15 @@ pub trait AdminStore: Send + Sync {
     ) -> StoreFuture<'_, PlaceReport>;
     /// 5.11.
     fn place_reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>>;
+    /// 5.11 with `?conversationId=`: the reports filed from that conversation's itineraries, of
+    /// `status` or of every status when `None`. A store without the link has none.
+    fn conversation_place_reports(
+        &self,
+        _conversation: Uuid,
+        _status: Option<ReportStatus>,
+    ) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        ready(Ok(Vec::new()))
+    }
     /// 5.12: only the report changes, never the place.
     fn review_place_report(
         &self,
@@ -147,6 +156,8 @@ struct StoredPlaceReport {
     reporter: Uuid,
     reason: PlaceReportReason,
     detail: Option<String>,
+    itinerary_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     status: ReportStatus,
     resolution_note: Option<String>,
     resolved_at: Option<DateTime<Utc>>,
@@ -294,11 +305,28 @@ impl InMemoryAdminStore {
                 name: self.posts.place_name(&r.place_id).ok_or_else(missing)?,
             },
             reporter: self.author(r.reporter).ok_or_else(missing)?,
+            itinerary_id: r.itinerary_id,
+            conversation_id: r.conversation_id,
             created_at: time(r.created_at),
             updated_at: time(r.updated_at),
             resolution_note: r.resolution_note.clone(),
             resolved_at: r.resolved_at.map(time),
         })
+    }
+
+    fn place_reports_where(
+        &self,
+        keep: impl Fn(&StoredPlaceReport) -> bool,
+    ) -> StoreResult<Vec<AdminPlaceReport>> {
+        let inner = self.lock();
+        let mut rows: Vec<&StoredPlaceReport> =
+            inner.place_reports.iter().filter(|r| keep(r)).collect();
+        rows.sort_by_key(|r| (std::cmp::Reverse(r.updated_at), r.id));
+        let limit = usize::try_from(LIST_MAX).unwrap_or(usize::MAX);
+        rows.into_iter()
+            .take(limit)
+            .map(|r| self.admin_place_report(r))
+            .collect()
     }
 
     /// One lock for the whole of 4.3.
@@ -323,6 +351,10 @@ impl InMemoryAdminStore {
                 && r.status == ReportStatus::Open
         }) {
             open.detail = new.detail.or_else(|| open.detail.take());
+            if new.itinerary_id.is_some() {
+                open.itinerary_id = new.itinerary_id;
+                open.conversation_id = new.conversation_id;
+            }
             open.updated_at = at;
             return Ok(place_report(open));
         }
@@ -332,6 +364,8 @@ impl InMemoryAdminStore {
             reporter: user,
             reason: new.reason,
             detail: new.detail,
+            itinerary_id: new.itinerary_id,
+            conversation_id: new.conversation_id,
             status: ReportStatus::Open,
             resolution_note: None,
             resolved_at: None,
@@ -659,20 +693,17 @@ impl AdminStore for InMemoryAdminStore {
     }
 
     fn place_reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
-        let inner = self.lock();
-        let mut rows: Vec<&StoredPlaceReport> = inner
-            .place_reports
-            .iter()
-            .filter(|r| r.status == status)
-            .collect();
-        rows.sort_by_key(|r| (std::cmp::Reverse(r.updated_at), r.id));
-        let limit = usize::try_from(LIST_MAX).unwrap_or(usize::MAX);
-        let result = rows
-            .into_iter()
-            .take(limit)
-            .map(|r| self.admin_place_report(r))
-            .collect();
-        ready(result)
+        ready(self.place_reports_where(|r| r.status == status))
+    }
+
+    fn conversation_place_reports(
+        &self,
+        conversation: Uuid,
+        status: Option<ReportStatus>,
+    ) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        ready(self.place_reports_where(|r| {
+            r.conversation_id == Some(conversation) && status.is_none_or(|s| r.status == s)
+        }))
     }
 
     fn review_place_report(

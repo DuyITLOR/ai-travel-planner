@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{
     model::{
         PlaceData, QUANTITY_MAX, TripRequest, Violation, format_hhmm, is_place_id, parse_day,
-        parse_hhmm, weekday_key,
+        parse_hhmm, public_holiday_warning, weekday_key,
     },
     store::{PlaceQuery, PlaceStore, StoreError},
     validator::{
@@ -21,7 +21,7 @@ use super::{
 use crate::{
     plans::validator::clamp,
     posts::model::{Kind, Post},
-    weather::DayOutlook,
+    weather::{DayOutlook, HolidayView},
 };
 
 /// `rain-outdoor` looks at this many days from today (section 4.5).
@@ -473,6 +473,9 @@ pub struct Briefing {
     /// How many recent traveller posts name each place (`traveller_posts`); empty when the feed
     /// could not be read. Only place ids and counts, never a post's text or author.
     pub traveller_posts: BTreeMap<String, u32>,
+    /// The public holiday on the trip day, from the holiday list whatever the forecast covers;
+    /// `None` when there is none or it could not be read (section 4.5 "Ngày lễ").
+    pub holiday: Option<HolidayView>,
 }
 
 /// At most this many of the newest posts are counted for the agent.
@@ -1013,6 +1016,12 @@ impl ScheduleContext<'_> {
                 limit_vnd: None,
             });
         }
+        // Last in `ruleWarnings`, after the stops' (section 4.5 "Ngày lễ").
+        if let Some(holiday) = &self.briefing.holiday {
+            checked
+                .warnings
+                .push(public_holiday_warning(&self.request.day, &holiday.name));
+        }
         checked
     }
 
@@ -1348,6 +1357,44 @@ mod tests {
             "",
         )
         .unwrap()
+    }
+
+    /// Section 4.5 "Ngày lễ": the warning comes after the stops' and only on a holiday.
+    #[test]
+    fn a_holiday_on_the_trip_day_is_the_last_rule_warning() {
+        let data = PlaceData::new(Vec::new(), Vec::new(), Vec::new());
+        let allowed = HashSet::new();
+        let request = request();
+        let check = |briefing: &Briefing| {
+            ScheduleContext {
+                request: &request,
+                allowed: &allowed,
+                pinned: &[],
+                data: &data,
+                briefing,
+            }
+            .check(&[])
+        };
+
+        let plain = check(&briefing());
+        assert!(plain.warnings.iter().all(|w| w.rule != "public-holiday"));
+
+        let holiday = Briefing {
+            holiday: Some(HolidayView {
+                name: "Tết Dương lịch".into(),
+                name_en: "New Year's Day".into(),
+            }),
+            ..briefing()
+        };
+        let checked = check(&holiday);
+        let last = checked.warnings.last().expect("a warning");
+        assert_eq!(last.rule, "public-holiday");
+        assert_eq!(
+            last.message,
+            "Ngày 10/12 là ngày lễ (Tết Dương lịch): nhiều nơi đông hơn, giờ mở có thể khác."
+        );
+        assert_eq!(last.place_id, None);
+        assert!(checked.violations.is_empty(), "never a violation");
     }
 
     /// Runs `name` in a schedule turn over the three chosen places.

@@ -1044,7 +1044,9 @@ async fn run_schedule_turn(
         tool_calls: job.budget.tool_calls.min(run::MAX_TOOL_CALLS),
         started: tokio::time::Instant::now(),
     };
-    let briefing = briefing(&state, user).await;
+    let mut briefing = briefing(&state, user).await;
+    // Section 4.5 "Ngày lễ": the trip day's holiday, beyond the forecast too.
+    briefing.holiday = state.holiday_on(&job.request.day).await;
     // Section 4.9: every request of the turn goes through the prompt log, if one is set.
     let model = Logged::new(
         model.as_ref(),

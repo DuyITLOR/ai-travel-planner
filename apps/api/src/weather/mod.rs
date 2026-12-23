@@ -391,6 +391,11 @@ pub struct CachedWeather {
     clock: Clock,
     slot: Mutex<Slot>,
     refresh: tokio::sync::Mutex<()>,
+    /// `holiday_on` asks the source for one year at a time.
+    holiday_fetch: tokio::sync::Mutex<()>,
+    /// When fetching a year's holidays for `holiday_on` last failed: not asked again for
+    /// `FRESH_FOR`, so a down Nager.Date does not slow every itinerary read.
+    holiday_failures: Mutex<HashMap<i32, DateTime<Utc>>>,
 }
 
 impl CachedWeather {
@@ -400,6 +405,66 @@ impl CachedWeather {
             clock,
             slot: Mutex::new(Slot::default()),
             refresh: tokio::sync::Mutex::new(()),
+            holiday_fetch: tokio::sync::Mutex::new(()),
+            holiday_failures: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The holiday on `day` when its year's list is cached: `Some(None)` for a day that is not
+    /// one, `None` when the year is not known yet.
+    fn known_holiday(&self, day: NaiveDate) -> Option<Option<HolidayView>> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.holidays
+            .get(&day.year())
+            .map(|year| year.get(&day).cloned())
+    }
+
+    /// The national public holiday on `day`, for any day of any year (docs/contract/agent.md
+    /// 4.5 "Ngày lễ"), not only the forecast's. The year's list comes from the cache `refresh`
+    /// fills, or is fetched here once and kept. `None` when `day` is no holiday or the list
+    /// cannot be had.
+    pub async fn holiday_on(&self, day: NaiveDate) -> Option<HolidayView> {
+        if let Some(known) = self.known_holiday(day) {
+            return known;
+        }
+        let _one_at_a_time = self.holiday_fetch.lock().await;
+        if let Some(known) = self.known_holiday(day) {
+            return known;
+        }
+        let year = day.year();
+        let now = (self.clock)();
+        let failed_lately = self
+            .holiday_failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&year)
+            .is_some_and(|at| now.signed_duration_since(*at) < FRESH_FOR);
+        if failed_lately {
+            return None;
+        }
+        let parsed = match timeout(UPSTREAM_TIMEOUT, self.source.holidays(year)).await {
+            Ok(Ok(body)) => parse_holidays(&body),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("the holidays timed out".to_string()),
+        };
+        match parsed {
+            Ok(list) => {
+                let found = list.get(&day).cloned();
+                self.slot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .holidays
+                    .insert(year, list);
+                found
+            }
+            Err(why) => {
+                tracing::warn!(year, error = %why, "holidays unavailable");
+                self.holiday_failures
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(year, now);
+                None
+            }
         }
     }
 

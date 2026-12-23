@@ -16,6 +16,7 @@ use crate::{
     logging::LogLine,
     observe::metrics::{Metrics, Percentiles},
     posts::model::{Author, PlaceRef, Post, ReviewStatus, field_error, is_place_id},
+    sessions::ListedSession,
 };
 
 /// Section 1: `note` and `detail`.
@@ -102,17 +103,21 @@ pub enum PlaceReportReason {
     WrongPrice,
     WrongHours,
     WrongRoute,
+    TooFar,
+    NotAGoodFit,
     Other,
 }
 
 impl PlaceReportReason {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Closed,
         Self::WrongAddress,
         Self::WrongDescription,
         Self::WrongPrice,
         Self::WrongHours,
         Self::WrongRoute,
+        Self::TooFar,
+        Self::NotAGoodFit,
         Self::Other,
     ];
 
@@ -124,6 +129,8 @@ impl PlaceReportReason {
             Self::WrongPrice => "wrong_price",
             Self::WrongHours => "wrong_hours",
             Self::WrongRoute => "wrong_route",
+            Self::TooFar => "too_far",
+            Self::NotAGoodFit => "not_a_good_fit",
             Self::Other => "other",
         }
     }
@@ -156,6 +163,10 @@ pub struct AdminPlaceReport {
     pub detail: Option<String>,
     pub place: PlaceRef,
     pub reporter: Author,
+    /// Section 4.3 "Báo từ một lịch": the itinerary it was filed from, and that itinerary's
+    /// agent conversation; never an id the client sent for the conversation.
+    pub itinerary_id: Option<Uuid>,
+    pub conversation_id: Option<Uuid>,
     pub created_at: String,
     pub updated_at: String,
     pub resolution_note: Option<String>,
@@ -606,6 +617,109 @@ impl AlertView {
     }
 }
 
+/// Section 5.17: one planning session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSessionView {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub user_name: Option<String>,
+    pub mode: Option<&'static str>,
+    pub opened_at: String,
+    pub saved_at: Option<String>,
+    pub elapsed_ms: Option<i64>,
+    pub edits: Option<i64>,
+    pub checks_with_violations: i64,
+    pub violations_seen: i64,
+    pub rejected_saves: i64,
+    pub violations_blocked: i64,
+    pub agent_violations_blocked: i64,
+    pub itinerary_id: Option<Uuid>,
+    pub conversation_id: Option<Uuid>,
+}
+
+impl PlanSessionView {
+    pub fn new(l: &ListedSession) -> Self {
+        let s = &l.session;
+        Self {
+            id: s.id,
+            user_id: s.user,
+            user_name: l.user_name.clone(),
+            mode: s.mode.map(crate::sessions::Mode::as_str),
+            opened_at: timestamp(s.opened_at),
+            saved_at: s.saved_at.map(timestamp),
+            elapsed_ms: s.elapsed_ms,
+            edits: s.edits,
+            checks_with_violations: s.checks_with_violations,
+            violations_seen: s.violations_seen,
+            rejected_saves: s.rejected_saves,
+            violations_blocked: s.violations_blocked,
+            agent_violations_blocked: s.agent_violations_blocked,
+            itinerary_id: s.itinerary_id,
+            conversation_id: s.conversation_id,
+        }
+    }
+}
+
+/// Section 5.17 `medianSeconds`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct MedianSecondsView {
+    pub agent: Option<f64>,
+    pub manual: Option<f64>,
+}
+
+/// The `200` of section 5.17.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSessionsView {
+    pub from: String,
+    pub to: String,
+    pub hours: u32,
+    pub sessions: Vec<PlanSessionView>,
+    pub median_seconds: MedianSecondsView,
+    pub agent_to_manual: Option<f64>,
+}
+
+/// The median of `ms` in seconds; `None` when empty.
+fn median_seconds(mut ms: Vec<i64>) -> Option<f64> {
+    ms.sort_unstable();
+    let n = ms.len();
+    let mid = n / 2;
+    // Milliseconds of one session fit an f64 exactly (far below 2^53).
+    let value = if n % 2 == 1 {
+        *ms.get(mid)? as f64
+    } else {
+        let low = *ms.get(mid.checked_sub(1)?)? as f64;
+        let high = *ms.get(mid)? as f64;
+        (low + high) / 2.0
+    };
+    Some(value / 1000.0)
+}
+
+impl PlanSessionsView {
+    pub fn new(from: DateTime<Utc>, to: DateTime<Utc>, hours: u32, list: &[ListedSession]) -> Self {
+        let saved_ms = |mode: crate::sessions::Mode| {
+            list.iter()
+                .filter(|l| l.session.mode == Some(mode))
+                .filter_map(|l| l.session.elapsed_ms)
+                .collect::<Vec<i64>>()
+        };
+        let agent = median_seconds(saved_ms(crate::sessions::Mode::Agent));
+        let manual = median_seconds(saved_ms(crate::sessions::Mode::Manual));
+        Self {
+            from: timestamp(from),
+            to: timestamp(to),
+            hours,
+            sessions: list.iter().map(PlanSessionView::new).collect(),
+            median_seconds: MedianSecondsView { agent, manual },
+            agent_to_manual: match (agent, manual) {
+                (Some(a), Some(m)) if m > 0.0 => Some(a / m),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// A body of `POST /me/business-application` that passed section 4.2 (strings trimmed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewApplication {
@@ -680,6 +794,11 @@ pub struct ReportReview {
 pub struct NewPlaceReport {
     pub reason: PlaceReportReason,
     pub detail: Option<String>,
+    /// `itineraryId` of the body; the handler checks the caller can read it.
+    pub itinerary_id: Option<Uuid>,
+    /// The agent conversation of that itinerary, filled in by the handler from the stored
+    /// itinerary. The body never sets it.
+    pub conversation_id: Option<Uuid>,
 }
 
 /// A body of 5.12 that passed its rules.
@@ -858,8 +977,25 @@ pub fn parse_place_report(obj: &Map<String, Value>) -> Result<NewPlaceReport, Ve
     if reason == Some(PlaceReportReason::Other) && matches!(detail, Ok(None)) {
         errors.push(field_error("/detail", "is required with \"other\""));
     }
+    let itinerary_id = match obj.get("itineraryId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v
+                .as_str()
+                .and_then(crate::agent::model::parse_conversation_id);
+            if id.is_none() {
+                errors.push(field_error("/itineraryId", "must be null or a UUID"));
+            }
+            id
+        }
+    };
     match (reason, detail) {
-        (Some(reason), Ok(detail)) if errors.is_empty() => Ok(NewPlaceReport { reason, detail }),
+        (Some(reason), Ok(detail)) if errors.is_empty() => Ok(NewPlaceReport {
+            reason,
+            detail,
+            itinerary_id,
+            conversation_id: None,
+        }),
         _ => Err(errors),
     }
 }

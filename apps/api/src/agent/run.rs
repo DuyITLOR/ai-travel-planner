@@ -360,6 +360,8 @@ Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
 - Chỉ dùng địa điểm lấy từ tool search_places; mỗi placeId phải đúng như tool trả về. Không bịa địa điểm.\n\
 - get_profile cho biết sở thích đã lưu và nơi đã đi của người dùng; get_weather cho biết giờ nào ngày đi \
 mưa trên 60%: ngày mưa thì ưu tiên điểm trong nhà.\n\
+- get_weather có holiday thì ngày đi là ngày lễ: nói điều đó trong text và ưu tiên điểm mà giờ mở cửa \
+không đáng ngờ.\n\
 - Chấm mỗi điểm 0–10 theo độ hợp với yêu cầu, kèm một câu lý do tiếng Việt nói vì sao điểm đó hợp \
 (loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
 - Trong reason và text TUYỆT ĐỐI không viết con số, giá tiền hay giờ giấc: server tự hiện giá và giờ \
@@ -1260,6 +1262,7 @@ BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đ
 - Mỗi điểm nằm trọn trong khung giờ chuyến đi và trong một khung giờ mở cửa của ngày đó.\n\
 - Các điểm không chồng giờ; khoảng trống giữa hai điểm liền nhau ít nhất bằng số phút đi xe máy.\n\
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
+- get_weather có holiday thì ngày đi là ngày lễ: ưu tiên điểm mà giờ mở cửa không đáng ngờ.\n\
 - Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
 không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
 - {calls_line}\n\
@@ -1915,6 +1918,17 @@ mod tests {
                 .expect("a scripted reply");
             Box::pin(std::future::ready(Ok(reply)))
         }
+    }
+
+    #[test]
+    fn both_prompts_tell_the_agent_about_a_public_holiday() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 23).expect("a valid date");
+        let suggest = suggest_prompt(today);
+        assert!(suggest.contains("get_weather có holiday"));
+        assert!(suggest.contains("nói điều đó trong text"));
+        let schedule = schedule_prompt(&[], 3);
+        assert!(schedule.contains("get_weather có holiday"));
+        assert!(schedule.contains("giờ mở cửa không đáng ngờ"));
     }
 
     fn says(v: Value) -> Reply {

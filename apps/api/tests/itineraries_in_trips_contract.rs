@@ -459,7 +459,7 @@ async fn s3_2_trip_change_is_plan_change() {
 // ---------- 4.5, 4.6 ----------
 
 #[tokio::test]
-async fn s4_5_a_member_who_did_not_save_it_neither_replaces_nor_deletes_it() {
+async fn s4_5_a_member_who_did_not_save_it_replaces_it() {
     let w = world(1_000_000).await;
     let id = saved_into_trip(&w).await;
     let path = format!("/itineraries/{id}");
@@ -467,7 +467,19 @@ async fn s4_5_a_member_who_did_not_save_it_neither_replaces_nor_deletes_it() {
     let mut body = example(Some(w.trip));
     body["title"] = json!("Của Minh");
     let res = send(&w.app, Method::PUT, &path, MINH, Some(body)).await;
-    assert_problem(&res, ProblemType::ItineraryNotFound);
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+
+    let res = send(&w.app, Method::GET, &path, LINH, None).await;
+    assert_eq!(res.json["title"], "Của Minh");
+    assert_eq!(res.json["mine"], true, "the saver stays the saver");
+}
+
+#[tokio::test]
+async fn s4_6_a_member_who_did_not_save_it_does_not_delete_it() {
+    let w = world(1_000_000).await;
+    let id = saved_into_trip(&w).await;
+    let path = format!("/itineraries/{id}");
+
     let res = send(&w.app, Method::DELETE, &path, MINH, None).await;
     assert_problem(&res, ProblemType::ItineraryNotFound);
 
