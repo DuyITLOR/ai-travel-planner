@@ -32,17 +32,17 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | 13 Dec 15:29 | Tests for the rule, on the agent path only (`apps/api/tests/agent_contract.rs`). | commit `b5efe07` |
 | 13 Dec 15:34 | The rule in the agent: `agent/run.rs`, `agent/tools.rs`, `routes/agent.rs`. No change to `routes/itineraries.rs`. | commit `3cbb109` |
 | 13 Dec 19:23 | PR #48 merged. | [PR #48](https://github.com/DuyITLOR/ai-travel-planner/pull/48), merge `a5a0519` |
-| 13 Dec 19:53 | CD deploys `ee35289` (contains PR #48) to production: **start of exposure**. | [deployment run 49111227426](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49111227426/job/151071212475), status `success` 12:53:36Z |
-| 15 Dec, before 09:34 | A trial grading of the deployment (88/100) reports that Save does not re-check pins. | `AI-LOG.md`, entry "2026-12-15 — three findings of a grading" (commit `522ccf7`) |
+| 13 Dec 19:53 | CD deploys `ee35289` (contains PR #48) to production: **start of exposure**. | [deployment run 49111227426](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49111227426/job/151071212475), log line `2026-12-13T12:53:28.7540208Z [health] api {"status":"ok","uptimeSec":3,"commit":"ee35289","db":"connected"}`; status `success` 12:53:36Z |
+| 15 Dec morning | A trial grading of the deployment (88/100) reports that Save does not re-check pins. The report itself was a chat message and was not kept; its exact time is not known. | `AI-LOG.md`, entry "2026-12-15 — three findings of a grading", written up in commit `522ccf7` at 09:39, five minutes after the contract fix below had started |
 | 15 Dec 09:34 | Contract: Save re-reads the pins of the plan's conversation; a missing one is `422 plan-rejected`. | commit `dde2273` |
 | 15 Dec 09:35 | Failing test: 3 of its 5 cases answered 201/200 instead of 422. | commit `852a49b` (`apps/api/tests/itineraries_pins_contract.rs`) |
 | 15 Dec 09:38 | Fix: Save reads `pinnedIds` from the caller's conversation (`PINNED_SQL`). | commit `39ef3b6` |
 | 15 Dec 10:18 | Second gap found while checking the fix: a multi-day trip only re-checked day 1's chat. Contract. | commit `b7c8def` |
 | 15 Dec 10:19 | Failing test for every day's conversation. | commit `7926dcc` (`apps/api/tests/itineraries_day_pins_contract.rs`) |
 | 15 Dec 10:22 | Fix: Save checks each day's conversation; the web sends `days[].conversationId`. | commit `fe893ec` |
-| 15 Dec 10:50–11:07 | CI green on the PR head `76765ea`. | [CI run 49458184707](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49458184707) |
+| 15 Dec 10:50–11:07 | CI green on the PR head `76765ea`, the new pin tests included. | [CI run 49458184707](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49458184707), job `test`, log lines `2026-12-15T03:55:53.9401148Z … test s4_5_a_replace_checks_the_pins_of_every_day ... ok` and `2026-12-15T03:55:55.6540784Z … test s3_2_the_pins_come_from_the_server_not_from_the_body ... ok` |
 | 15 Dec 11:07 | PR #70 merged. | [PR #70](https://github.com/DuyITLOR/ai-travel-planner/pull/70), merge `d22f1fd` |
-| 15 Dec 11:22 | CD deploys `d22f1fd`: **resolved**. | [deployment run 49461807130](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49461807130/job/152260441208), status `success` 04:22:53Z |
+| 15 Dec 11:22 | CD deploys `d22f1fd`: **resolved**. | [deployment run 49461807130](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49461807130/job/152260441208), log line `2026-12-15T04:22:47.5487704Z [health] api {"status":"ok","uptimeSec":3,"commit":"d22f1fd","db":"connected"}`; status `success` 04:22:53Z |
 | 23 Dec | Impact measured on the production database: 2 saved, 0 without a pin. | query in the appendix |
 
 ## 4. Detection
@@ -94,8 +94,8 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | Save re-checks the pins of the plan's conversation | Lê Nhựt Duy | Done, `39ef3b6` |
 | Save re-checks the pins of every day's conversation | Lê Nhựt Duy | Done, `fe893ec` |
 | **Detection:** contract tests that fail when Save ignores pins (`itineraries_pins_contract.rs`, `itineraries_day_pins_contract.rs`) | Lê Nhựt Duy | Done, `852a49b`, `7926dcc` |
-| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done in the PA#5 scope PR (see `docs/observability.md`) |
-| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done in the PA#5 scope PR (`docs/contract/itineraries.md` 4.5) |
+| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99); test `apps/api/tests/plan_sessions_contract.rs` |
+| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
 | Review habit: a rule added to `agent.md` names every endpoint that must run it, or says why not | Whole team | Open |
 
 ## Appendix: impact query (read-only, run 23 Dec 2026)

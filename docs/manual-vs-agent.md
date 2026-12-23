@@ -57,6 +57,11 @@ a public holiday (1 Jan), so part 5 of the scope is exercised too.
   does not always benefit from the first.
 - **Each run:** open `/itinerary` fresh (this starts the session), fill the request, plan in the mode, press
   Save. Nothing else in between; a run that is abandoned is left unsaved and is not in the table.
+- **Repeating a request later (graders):** the form refuses a past day and the forecast covers 16 days, so
+  move a date that has passed to the next day of the same weekday (r08: any public holiday still ahead, or
+  drop the holiday); keep hours, start, budget and group. Both runs are recorded the same way: they appear on
+  `/admin/sessions` (admin account in `ACCESS.md`) with their own session ids, opened and saved times and
+  `elapsedMs`, and their `plan session …` lines carry those ids.
 - **After the 20 runs:** `node scripts/manual-vs-agent.mjs --from <start> --to <end>` reads the sessions of that
   window (admin token from the environment, never committed) and writes the results section below: both times
   per request, violations blocked, edits, the raw `plan session …` lines, the median of agent ÷ manual and the
