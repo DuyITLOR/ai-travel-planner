@@ -22,14 +22,14 @@ use crate::{
     AppState,
     admin::{
         model::{
-            parse_application, parse_business_flag, parse_hidden_flag, parse_report_review,
-            parse_review,
+            parse_application, parse_business_flag, parse_hidden_flag, parse_place_report,
+            parse_place_report_review, parse_report_review, parse_review,
         },
         store::{PostQuery, StoreError},
     },
     auth::AuthUser,
     companions::model::ReportStatus,
-    posts::model::{ReviewStatus, field_error},
+    posts::model::{ReviewStatus, field_error, is_place_id},
     problem::{Problem, ProblemType},
 };
 
@@ -44,6 +44,10 @@ fn application_not_found() -> Problem {
 
 fn report_not_found() -> Problem {
     Problem::new(ProblemType::ReportNotFound, "No report with this id.")
+}
+
+fn place_not_found() -> Problem {
+    Problem::new(ProblemType::PlaceNotFound, "No place with this id.")
 }
 
 fn profile_not_found() -> Problem {
@@ -118,6 +122,19 @@ fn review_status(params: &[(String, String)], errors: &mut Vec<Value>) -> Review
     }
 }
 
+/// `?status` of 5.8 and 5.11: `open` when absent.
+fn report_status(params: &[(String, String)]) -> Result<ReportStatus, Problem> {
+    match param(params, "status") {
+        None => Ok(ReportStatus::Open),
+        Some(v) => ReportStatus::parse(v).ok_or_else(|| {
+            validation(vec![field_error(
+                "?status",
+                "must be one of open, resolved, dismissed",
+            )])
+        }),
+    }
+}
+
 fn log_review(kind: &'static str, target: Uuid, decision: &'static str, admin: Uuid) {
     tracing::info!(
         event = "admin.review",
@@ -170,6 +187,46 @@ async fn handle_apply(
         .await
         .map_err(to_problem)?;
     Ok(json_response(StatusCode::CREATED, &created))
+}
+
+/// 4.3 `POST /places/{placeId}/reports`
+pub async fn report_place(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    finish(handle_report_place(state, user, path, headers, body).await)
+}
+
+async fn handle_report_place(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 3.–5. Content-Type, size, JSON object.
+    let obj = read_object(&headers, body).await?;
+    // 6. Fields.
+    let report = parse_place_report(&obj).map_err(validation)?;
+    // 7. Path id; existence in the store.
+    let place_id = path
+        .ok()
+        .map(|Path(id)| id)
+        .filter(|id| is_place_id(id))
+        .ok_or_else(place_not_found)?;
+    let stored = state
+        .admin
+        .report_place(user, place_id, report)
+        .await
+        .map_err(|e| match e {
+            // The place is in the path here, not a field as in 4.2.
+            StoreError::PlaceNotFound => place_not_found(),
+            other => to_problem(other),
+        })?;
+    Ok(json_response(StatusCode::CREATED, &stored))
 }
 
 // ---------- 5. admin ----------
@@ -392,15 +449,7 @@ async fn handle_reports(state: AppState, user: Uuid, params: Params) -> Result<R
     require_admin(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
-    let status = match param(&params, "status") {
-        None => ReportStatus::Open,
-        Some(v) => ReportStatus::parse(v).ok_or_else(|| {
-            validation(vec![field_error(
-                "?status",
-                "must be one of open, resolved, dismissed",
-            )])
-        })?,
-    };
+    let status = report_status(&params)?;
     let list = state.admin.reports(status).await.map_err(to_problem)?;
     Ok(json_response(StatusCode::OK, &json!({ "reports": list })))
 }
@@ -475,4 +524,66 @@ async fn handle_set_companion_visibility(
     let decision = if hidden { "hide" } else { "unhide" };
     log_review("companion_visibility", target, decision, user);
     Ok(json_response(StatusCode::OK, &visibility))
+}
+
+/// 5.11 `GET /admin/place-reports`
+pub async fn place_reports(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_place_reports(state, user, params).await)
+}
+
+async fn handle_place_reports(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin.
+    require_admin(&state, user).await?;
+    // 6. Query.
+    let status = report_status(&query_params(params)?)?;
+    let list = state
+        .admin
+        .place_reports(status)
+        .await
+        .map_err(to_problem)?;
+    Ok(json_response(StatusCode::OK, &json!({ "reports": list })))
+}
+
+/// 5.12 `POST /admin/place-reports/{reportId}/review`
+pub async fn review_place_report(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    finish(handle_review_place_report(state, user, path, headers, body).await)
+}
+
+async fn handle_review_place_report(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // 2. Admin.
+    require_admin(&state, user).await?;
+    // 3.–5. Content-Type, size, JSON object.
+    let obj = read_object(&headers, body).await?;
+    // 6. Fields.
+    let review = parse_place_report_review(&obj).map_err(validation)?;
+    // 7. Path id; existence and 8. state in the store.
+    let id = parse_id(path).ok_or_else(report_not_found)?;
+    let decision = review.decision.as_str();
+    let report = state
+        .admin
+        .review_place_report(user, id, review)
+        .await
+        .map_err(to_problem)?;
+    log_review("place_report", id, decision, user);
+    Ok(json_response(StatusCode::OK, &report))
 }

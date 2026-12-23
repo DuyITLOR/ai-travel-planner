@@ -1,13 +1,15 @@
-# Quản trị (`/admin/*`, `/me/business-application`) — contract, version 1
+# Quản trị (`/admin/*`, `/me/business-application`, `/places/{placeId}/reports`) — contract, version 1
 
 Admin duyệt bài quảng bá, duyệt đơn xin làm tài khoản doanh nghiệp và xử lý báo cáo người dùng (F9). Người
-dùng xin làm doanh nghiệp qua `/me/business-application`. Bài đăng có trạng thái duyệt:
+dùng xin làm doanh nghiệp qua `/me/business-application` và báo sai thông tin một địa điểm qua
+`/places/{placeId}/reports`. Bài đăng có trạng thái duyệt:
 `docs/contract/posts.md` mục 3 và 4.
 
 Admin là người có `profiles.is_admin = true`. Cờ này chỉ đặt được bằng SQL, không endpoint nào đổi nó.
 Endpoint `/admin/*` kiểm `is_admin` của người gọi rồi mới chạy truy vấn bằng vai trò của api, nên người dùng
 không có quyền ghi nào trên `posts`, `profiles`, `user_reports` hay `travel_profiles` cho việc duyệt.
-`/me/business-application` chạy dưới quyền của người gọi như `docs/contract/posts.md`.
+`/me/business-application` chạy dưới quyền của người gọi như `docs/contract/posts.md`. Bảng báo cáo địa điểm không
+cấp quyền nào cho người dùng: api ghi bằng vai trò của mình, người báo luôn là người gọi.
 Test: `apps/api/tests/admin_contract.rs` đọc bảng lỗi ở mục 2 của file này.
 
 ## 1. Quy ước
@@ -17,7 +19,7 @@ Test: `apps/api/tests/admin_contract.rs` đọc bảng lỗi ở mục 2 của f
 - Mọi endpoint cần đăng nhập: `Authorization: Bearer <access token của Supabase Auth>`.
 - Body (nếu có): `Content-Type: application/json` (không phân biệt hoa thường, được kèm tham số), tối đa 16 KiB
   (16384 byte), là một object. Trường lạ bị bỏ qua.
-- Id trên đường dẫn là UUID dạng 36 ký tự có gạch nối. Dạng khác là `404` của tài nguyên đó.
+- Id trên đường dẫn là UUID dạng 36 ký tự có gạch nối, trừ `placeId` là `p` và 3 chữ số. Dạng khác là `404` của tài nguyên đó.
 - Ghi chú (`note`, `detail`): chuỗi, bỏ khoảng trắng hai đầu, tối đa 500 ký tự, không chứa ký tự điều khiển
   nào ngoài xuống dòng (`\n`) và tab (`\t`). Thiếu, `null` hay rỗng sau khi bỏ khoảng trắng là không có ghi chú.
 - `contact` của đơn doanh nghiệp chỉ người nộp và admin đọc được. api không ghi nó (hay tên, email) vào log.
@@ -36,8 +38,9 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`)                            |                                                                                                |
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
-| `report-not-found`          | 404    | Report not found               | 5.9: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
-| `profile-not-found`         | 404    | Profile not found              | 4.2: người gọi chưa có dòng `profiles`. 5.7, 5.10: không có tài khoản `{userId}`, hoặc id không phải UUID |                                                                                                |
+| `report-not-found`          | 404    | Report not found               | 5.9, 5.12: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
+| `place-not-found`           | 404    | Place not found                | 4.3: `placeId` trên đường dẫn sai dạng, hoặc không có địa điểm đó |  |
+| `profile-not-found`         | 404    | Profile not found              | 4.2, 4.3: người gọi chưa có dòng `profiles`. 5.7, 5.10: không có tài khoản `{userId}`, hoặc id không phải UUID |                                                                                                |
 | `method-not-allowed`        | 405    | Method not allowed             | method không có ở mục 3 cho đường dẫn đó. Kèm header `Allow`                                            |                                                                                                |
 | `already-reviewed`          | 409    | Already reviewed               | duyệt bài, đơn hay báo cáo không còn ở trạng thái chờ (`pending` / `open`)                               |                                                                                                |
 | `application-pending`       | 409    | Application already pending    | 4.2: người gọi đã có một đơn `pending`                                                                  |                                                                                                |
@@ -55,7 +58,7 @@ Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
 6. Các trường và query → `400 validation`; mọi chỗ sai được báo cùng lúc
-7. Id trên đường dẫn là UUID, rồi sự tồn tại → `404` của tài nguyên đó
+7. Id trên đường dẫn đúng dạng, rồi sự tồn tại → `404` của tài nguyên đó
 8. Trạng thái → `409`
 
 Người không phải admin không bao giờ biết một id có tồn tại hay không: bước 2 đứng trước bước 7.
@@ -75,6 +78,9 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/users/{userId}/companion-visibility`    | ẩn, bỏ ẩn khỏi gợi ý (5.10)        | `PUT`             |
 | `/admin/reports`                                | báo cáo người dùng (5.8)           | `GET, HEAD`       |
 | `/admin/reports/{reportId}/review`              | xử lý báo cáo (5.9)                | `POST`            |
+| `/places/{placeId}/reports`                     | báo sai thông tin địa điểm (4.3)   | `POST`            |
+| `/admin/place-reports`                          | báo cáo địa điểm (5.11)            | `GET, HEAD`       |
+| `/admin/place-reports/{reportId}/review`        | xử lý báo cáo địa điểm (5.12)      | `POST`            |
 
 ## 4. Người dùng
 
@@ -121,6 +127,30 @@ Các chuỗi lưu bản đã bỏ khoảng trắng. `201`: Application vừa t�
 chưa có dòng `profiles` → `404 profile-not-found`; đã là doanh nghiệp → `409 already-verified-business`; đang có
 đơn `pending` → `409 application-pending`. Đơn bị từ chối thì nộp đơn mới được.
 
+### 4.3 `POST /places/{placeId}/reports` — báo sai thông tin địa điểm
+
+Chỉ ghi nhận báo cáo để admin xem; không endpoint nào ở đây đổi dữ liệu địa điểm.
+
+| Trường   | Luật                                                              | `pointer` khi sai |
+| -------- | ----------------------------------------------------------------- | ----------------- |
+| `reason` | bắt buộc, một trong các mã dưới đây                               | `/reason`         |
+| `detail` | ghi chú (mục 1). **Bắt buộc** khi `reason` là `other`             | `/detail`         |
+
+| `reason`            | Nghĩa                                       |
+| ------------------- | ------------------------------------------- |
+| `closed`            | không tồn tại hoặc đã đóng cửa hẳn          |
+| `wrong_address`     | sai địa chỉ hoặc vị trí trên bản đồ         |
+| `wrong_description` | ảnh hoặc mô tả không đúng                   |
+| `wrong_price`       | sai giá                                     |
+| `wrong_hours`       | sai giờ mở cửa                              |
+| `wrong_route`       | sai đường đi hoặc thời gian di chuyển       |
+| `other`             | lỗi khác                                    |
+
+`201`: PlaceReport `{ "id", "placeId", "reason", "detail", "status": "open", "createdAt", "updatedAt" }`. Mỗi người
+có nhiều nhất một báo cáo `open` cho cùng địa điểm và cùng `reason`: gửi lại thì báo cáo đó được cập nhật (`id`,
+`createdAt` giữ nguyên, `updatedAt` mới; không kèm `detail` thì giữ ghi chú cũ). Báo cáo đã xử lý thì gửi lại tạo báo
+cáo mới. Không có địa điểm → `404 place-not-found`; người gọi chưa có dòng `profiles` → `404 profile-not-found`.
+
 ## 5. Admin
 
 Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2).
@@ -164,9 +194,29 @@ Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin`
 | `otherReportCount` | số báo cáo **khác** đang nhắm cùng người bị báo, mọi trạng thái                                       |
 | `updatedAt`        | lần người báo báo cáo (hoặc báo cáo lại) gần nhất. Báo cáo lại một báo cáo đã xử lý đưa nó về `open` |
 
+**AdminPlaceReport**
+
+```json
+{
+  "id": "3e9b…",
+  "status": "open",
+  "reason": "wrong_price",
+  "detail": "Vé giờ là 80.000đ",
+  "place": { "id": "p012", "name": "Bảo tàng Mỹ thuật" },
+  "reporter": Author,
+  "createdAt": "2026-12-23T09:00:00.000000Z",
+  "updatedAt": "2026-12-23T09:00:00.000000Z",
+  "resolutionNote": null,
+  "resolvedAt": null
+}
+```
+
+`status` như AdminReport; `reason`, `detail` như 4.3.
+
 ### 5.1 `GET /admin/overview`
 
-`200`: `{ "pendingPosts": int, "pendingApplications": int, "openReports": int }`, mỗi số ≥ 0.
+`200`: `{ "pendingPosts": int, "pendingApplications": int, "openReports": int, "openPlaceReports": int }`, mỗi số ≥ 0.
+`openReports` là báo cáo người dùng (5.8), `openPlaceReports` là báo cáo địa điểm (5.11).
 
 ### 5.2 `GET /admin/posts` — bài quảng bá theo trạng thái
 
@@ -216,7 +266,7 @@ cũ; bài quảng bá còn `pending` vẫn chờ duyệt, và người đó khô
 ### 5.8 `GET /admin/reports`
 
 Query `status`: `open` (mặc định), `resolved`, `dismissed`. `200`: `{ "reports": [AdminReport] }`, tối đa 100,
-`updatedAt` mới trước. Báo cáo điểm dừng (lịch trình) không ở đây.
+`updatedAt` mới trước. Báo cáo địa điểm ở 5.11.
 
 ### 5.9 `POST /admin/reports/{reportId}/review` — xử lý báo cáo
 
@@ -237,6 +287,20 @@ Body `{ "hidden": bool }` (bắt buộc, `pointer` `/hidden`). `200`: `{ "userId
 có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý nếu họ đang công khai. Gửi lại cùng
 giá trị không đổi gì, không đổi báo cáo nào. Không có tài khoản → `404 profile-not-found`.
 
+### 5.11 `GET /admin/place-reports` — báo cáo địa điểm
+
+Query `status` như 5.8. `200`: `{ "reports": [AdminPlaceReport] }`, tối đa 100, `updatedAt` mới trước.
+
+### 5.12 `POST /admin/place-reports/{reportId}/review` — xử lý báo cáo địa điểm
+
+| Trường     | Luật                                        | `pointer` khi sai |
+| ---------- | ------------------------------------------- | ----------------- |
+| `decision` | bắt buộc; `"resolve"` hoặc `"dismiss"`      | `/decision`       |
+| `note`     | ghi chú (mục 1), không bắt buộc             | `/note`           |
+
+`200`: AdminPlaceReport sau khi xử lý. Chỉ đổi trạng thái báo cáo: admin tự sửa dữ liệu địa điểm trong database.
+Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` → `409 already-reviewed`.
+
 ## 6. Thay đổi
 
 Bản sau có thể **thêm** trường vào các tài nguyên, giá trị trạng thái hay `type` lỗi. Client bỏ qua trường lạ và
@@ -246,3 +310,4 @@ xử lý `type` lạ theo `status`.
 | ----------- | -------- |
 | 22 Dec 2026 | Bản đầu. |
 | 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
+| 23 Dec 2026 | Thêm báo sai thông tin địa điểm: 4.3, 5.11, 5.12, `place-not-found`, `openPlaceReports` ở 5.1. |

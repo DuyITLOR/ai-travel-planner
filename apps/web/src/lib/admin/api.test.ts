@@ -11,13 +11,16 @@ vi.mock('@/lib/supabase/server', () => ({
 const { ApiProblem } = await import('@/lib/api-server');
 const {
   fetchAdminOverview,
+  fetchAdminPlaceReports,
   fetchAdminPosts,
   fetchAdminReports,
   reviewApplicationApi,
+  reviewPlaceReportApi,
   reviewPostApi,
   reviewReportApi,
   setBusinessApi,
 } = await import('./api');
+const { reportPlaceApi } = await import('@/lib/places/reportApi');
 const { fetchMyApplication, applyBusinessApi } = await import('@/lib/business/api');
 
 const fetchMock = vi.fn();
@@ -72,7 +75,7 @@ function lastCall() {
 
 describe('admin api client', () => {
   it('overview: GET kèm token, parse bằng schema', async () => {
-    const body = { pendingPosts: 1, pendingApplications: 2, openReports: 3 };
+    const body = { pendingPosts: 1, pendingApplications: 2, openReports: 3, openPlaceReports: 4 };
     fetchMock.mockResolvedValue(json(body));
     await expect(fetchAdminOverview()).resolves.toEqual(body);
     expect(lastCall().url).toBe(`${API_URL}/admin/overview`);
@@ -119,6 +122,25 @@ describe('admin api client', () => {
       hideProfile: true,
       note: null,
     });
+  });
+
+  it('báo cáo địa điểm: gửi, xem, xử lý đúng đường dẫn và body', async () => {
+    fetchMock.mockResolvedValue(problem('place-not-found', 404));
+    await reportPlaceApi({ placeId: 'p012', reason: 'closed', detail: null }).catch(
+      () => undefined,
+    );
+    expect(lastCall().url).toBe(`${API_URL}/places/p012/reports`);
+    expect(lastCall().init.method).toBe('POST');
+    expect(JSON.parse(lastCall().init.body)).toEqual({ reason: 'closed', detail: null });
+
+    fetchMock.mockResolvedValue(json({ reports: [] }));
+    await expect(fetchAdminPlaceReports('open')).resolves.toEqual({ reports: [] });
+    expect(lastCall().url).toBe(`${API_URL}/admin/place-reports?status=open`);
+
+    fetchMock.mockResolvedValue(problem('report-not-found', 404));
+    await reviewPlaceReportApi(USER, { decision: 'dismiss', note: null }).catch(() => undefined);
+    expect(lastCall().url).toBe(`${API_URL}/admin/place-reports/${USER}/review`);
+    expect(JSON.parse(lastCall().init.body)).toEqual({ decision: 'dismiss', note: null });
   });
 
   it('thu hồi doanh nghiệp: PUT isVerifiedBusiness false', async () => {

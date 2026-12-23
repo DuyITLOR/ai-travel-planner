@@ -248,7 +248,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/admin.md`.
-    pub const ADMIN: [ProblemType; 16] = [
+    pub const ADMIN: [ProblemType; 17] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -256,6 +256,7 @@ impl ProblemType {
         Self::PostNotFound,
         Self::ApplicationNotFound,
         Self::ReportNotFound,
+        Self::PlaceNotFound,
         Self::ProfileNotFound,
         Self::MethodNotAllowed,
         Self::AlreadyReviewed,

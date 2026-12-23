@@ -2,6 +2,8 @@ import {
   AdminApplication,
   AdminApplications,
   AdminOverview,
+  AdminPlaceReport,
+  AdminPlaceReports,
   AdminPost,
   AdminPosts,
   AdminReport,
@@ -11,6 +13,7 @@ import {
   BusinessFlag,
   Businesses,
   CompanionVisibility,
+  type PlaceReportReviewInput,
   type PostStatus,
   type ReportReviewInput,
   type ReportStatus,
@@ -81,4 +84,14 @@ export function fetchAdminReports(status: ReportStatus) {
 /** Mục 5.9. */
 export function reviewReportApi(reportId: string, input: ReportReviewInput) {
   return call('POST', `/admin/reports/${id(reportId)}/review`, AdminReport, input);
+}
+
+/** Mục 5.11. */
+export function fetchAdminPlaceReports(status: ReportStatus) {
+  return call('GET', `/admin/place-reports?status=${status}`, AdminPlaceReports);
+}
+
+/** Mục 5.12. */
+export function reviewPlaceReportApi(reportId: string, input: PlaceReportReviewInput) {
+  return call('POST', `/admin/place-reports/${id(reportId)}/review`, AdminPlaceReport, input);
 }

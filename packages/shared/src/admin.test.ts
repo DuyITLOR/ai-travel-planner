@@ -4,6 +4,7 @@ import {
   APPLICATION_STATUSES,
   AdminApplications,
   AdminOverview,
+  AdminPlaceReport,
   AdminPost,
   AdminPosts,
   AdminReport,
@@ -14,6 +15,9 @@ import {
   Businesses,
   CompanionVisibility,
   MyBusinessApplication,
+  PLACE_REPORT_REASONS,
+  PlaceReportInput,
+  PlaceReportReviewInput,
   REPORT_STATUSES,
   ReportReviewInput,
   AdminReviewInput,
@@ -102,8 +106,10 @@ describe('ví dụ và trạng thái trong contract (docs/contract/admin.md)', (
 
 describe('response của admin', () => {
   it('overview: số nguyên không âm', () => {
-    const body = { pendingPosts: 3, pendingApplications: 0, openReports: 1 };
+    const body = { pendingPosts: 3, pendingApplications: 0, openReports: 1, openPlaceReports: 2 };
     expect(AdminOverview.parse(body)).toEqual(body);
+    // Api bản trước chưa có openPlaceReports.
+    expect(AdminOverview.parse({ ...body, openPlaceReports: undefined }).openPlaceReports).toBe(0);
     expect(AdminOverview.safeParse({ ...body, openReports: -1 }).success).toBe(false);
     expect(AdminOverview.safeParse({ ...body, pendingPosts: 1.5 }).success).toBe(false);
   });
@@ -182,6 +188,33 @@ describe('Post và Profile sau F9 (docs/contract/posts.md)', () => {
     expect(p.reviewNote).toBeNull();
     expect(Profile.parse({ ...author, bio: null }).isAdmin).toBe(false);
     expect(Profile.parse({ ...author, bio: null, isAdmin: true }).isAdmin).toBe(true);
+  });
+});
+
+describe('báo sai thông tin địa điểm (mục 4.3, 5.11, 5.12)', () => {
+  it('lỗi web gửi khớp bảng của contract', () => {
+    const section = admin.slice(admin.indexOf('### 4.3'), admin.indexOf('## 5. Admin'));
+    const codes = [...section.matchAll(/^\| `([a-z_]+)`/gm)].map((m) => m[1]);
+    expect(codes.filter((c) => c !== 'reason' && c !== 'detail')).toEqual([
+      ...PLACE_REPORT_REASONS,
+    ]);
+  });
+
+  it('AdminPlaceReport có đủ trường của ví dụ', () => {
+    const from = admin.indexOf('**AdminPlaceReport**');
+    const block = /```json\n([\s\S]*?)\n```/.exec(admin.slice(from))?.[1] ?? '';
+    const example = JSON.parse(block.replace('Author', JSON.stringify(author))) as unknown;
+    expect(AdminPlaceReport.parse(example).place.id).toBe('p012');
+    for (const key of Object.keys(AdminPlaceReport.shape)) expect(block).toContain(`"${key}"`);
+  });
+
+  it('"Lỗi khác" bắt buộc có ghi chú', () => {
+    const base = { placeId: 'p012', reason: 'closed', detail: '' };
+    expect(PlaceReportInput.parse(base).detail).toBeNull();
+    expect(PlaceReportInput.safeParse({ ...base, reason: 'other' }).success).toBe(false);
+    expect(PlaceReportInput.safeParse({ ...base, reason: 'spam' }).success).toBe(false);
+    expect(PlaceReportInput.safeParse({ ...base, placeId: 'p12' }).success).toBe(false);
+    expect(PlaceReportReviewInput.parse({ decision: 'dismiss', note: ' ' }).note).toBeNull();
   });
 });
 

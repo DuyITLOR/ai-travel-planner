@@ -25,6 +25,8 @@ export const ADMIN_PATH = '/admin';
 export const ADMIN_POSTS_PATH = `${ADMIN_PATH}/posts`;
 export const ADMIN_BUSINESSES_PATH = `${ADMIN_PATH}/businesses`;
 export const ADMIN_REPORTS_PATH = `${ADMIN_PATH}/reports`;
+/** Báo cáo địa điểm: cùng trang, chọn bằng query. */
+export const ADMIN_PLACE_REPORTS_HREF = `${ADMIN_REPORTS_PATH}?kind=places`;
 /** Khám phá địa điểm, khách xem được. */
 export const EXPLORE_PATH = '/explore';
 
