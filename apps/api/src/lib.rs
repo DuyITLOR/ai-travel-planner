@@ -7,6 +7,7 @@ pub mod db;
 pub mod directions;
 pub mod itineraries;
 pub mod logging;
+pub mod logs;
 pub mod messages;
 pub mod notebook;
 pub mod observe;
@@ -58,6 +59,7 @@ use crate::{
     },
     itineraries::{pg::PgItineraryStore, store::ItineraryStore},
     logging::RunLogs,
+    logs::{pg::PgLogStore, store::LogStore},
     messages::{pg::PgMessageStore, store::MessageStore},
     notebook::{pg::PgNotebookStore, store::NotebookStore},
     observe::{Notifier, Pricing, Slo},
@@ -135,6 +137,8 @@ pub struct AppState {
     /// The log lines of each running turn (agent.md 4.10 `logs`), filled by the `RunLogLayer`
     /// that `main` builds on the same handle; empty here, where no layer fills it.
     pub run_logs: RunLogs,
+    /// Every stored api log line (agent.md 4.10 "Dòng log được lưu"), searched by admin.md 5.18.
+    pub logs: Arc<dyn LogStore>,
     /// Model prices and the monthly cap (agent.md 4.11), for admin.md 5.15.
     pub pricing: Pricing,
     /// The SLO judged after each turn (agent.md 4.11).
@@ -171,6 +175,7 @@ impl AppState {
             places: Arc::new(PgPlaceStore::new(db.clone())),
             conversations: Arc::new(PgConversationStore::new(db.clone())),
             traces: Arc::new(PgTraceStore::new(db.clone())),
+            logs: Arc::new(PgLogStore::new(db.clone())),
             model: None,
             model_name: None,
             agent_deadline: agent::run::DEADLINE,
@@ -346,6 +351,11 @@ impl AppState {
     /// The buffer a `RunLogLayer` fills (agent.md 4.10 `logs`).
     pub fn with_run_logs(mut self, run_logs: RunLogs) -> Self {
         self.run_logs = run_logs;
+        self
+    }
+
+    pub fn with_logs(mut self, logs: Arc<dyn LogStore>) -> Self {
+        self.logs = logs;
         self
     }
 

@@ -137,6 +137,10 @@ pub fn router() -> Router<AppState> {
             get(admin::plan_sessions).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
         .route(
+            "/admin/logs",
+            get(admin::logs).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
             "/places/{place_id}/reports",
             post(admin::report_place).fallback(|| posts::method_not_allowed("POST")),
         )

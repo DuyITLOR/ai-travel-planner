@@ -2,9 +2,11 @@
 //! lượt"). `JsonLayer` writes every event to stdout as one JSON object with `service` and, inside
 //! an `agent_turn` span, the turn's `run_id`, `conversation_id` and `turn`. `RunLogLayer` keeps the
 //! events written inside an `agent_turn` span in a bounded buffer per run (`RunLogs`), which the
-//! route takes when it saves the turn's trace. Both are plain `tracing_subscriber` layers.
+//! route takes when it saves the turn's trace. `StoredLogLayer` queues every `INFO`-or-above
+//! line, in a turn or not, for `api_logs` (agent.md 4.10 "Dòng log được lưu", admin.md 5.18).
+//! All are plain `tracing_subscriber` layers.
 //!
-//! Neither layer logs, and neither panics: a poisoned buffer is recovered.
+//! No layer logs, waits or panics: a poisoned buffer is recovered, a full queue drops the line.
 
 use std::{
     collections::HashMap,
@@ -13,16 +15,22 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 use tracing::{
-    Event, Subscriber,
+    Event, Level, Subscriber,
     field::{Field, Visit},
     span,
 };
 use tracing_subscriber::{Layer, fmt::MakeWriter, layer::Context, registry::LookupSpan};
 use uuid::Uuid;
+
+use crate::logs::{
+    self,
+    model::{StoredLine, collect_ids},
+    writer::LogSink,
+};
 
 /// Section 4.10: the `service` of every JSON line.
 pub const SERVICE: &str = "atp-api";
@@ -160,17 +168,18 @@ where
     Uuid::parse_str(&ids.run_id).ok()
 }
 
-fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
-}
-
 /// The line of an event, its fields as they were logged.
 fn line_of(event: &Event<'_>) -> LogLine {
+    line_at(event, Utc::now())
+}
+
+/// The line of an event logged at `at`.
+fn line_at(event: &Event<'_>, at: DateTime<Utc>) -> LogLine {
     let mut fields = Fields::default();
     event.record(&mut fields);
     let meta = event.metadata();
     LogLine {
-        time: now(),
+        time: at.to_rfc3339_opts(SecondsFormat::Micros, true),
         level: meta.level().as_str().to_string(),
         target: meta.target().to_string(),
         message: fields.message.unwrap_or_default(),
@@ -221,6 +230,12 @@ impl<W> JsonLayer<W> {
 /// One JSON object: `time`, `level`, `service`, `target`, `message`, `fields`, and the turn's ids
 /// when the event is inside an `agent_turn` span.
 fn json_line(line: LogLine, turn: Option<TurnIds>) -> String {
+    let mut text = Value::Object(json_object(line, turn)).to_string();
+    text.push('\n');
+    text
+}
+
+fn json_object(line: LogLine, turn: Option<TurnIds>) -> Map<String, Value> {
     let mut out = Map::new();
     out.insert("time".into(), Value::String(line.time));
     out.insert("level".into(), Value::String(line.level));
@@ -237,9 +252,7 @@ fn json_line(line: LogLine, turn: Option<TurnIds>) -> String {
             out.insert("turn".into(), Value::String(t));
         }
     }
-    let mut text = Value::Object(out).to_string();
-    text.push('\n');
-    text
+    out
 }
 
 impl<S, W> Layer<S> for JsonLayer<W>
@@ -327,6 +340,76 @@ where
         if let Some(run) = run_of_span(&id, &ctx) {
             self.logs.close(run);
         }
+    }
+}
+
+/// Targets whose lines are never stored: the writer of `api_logs` and the database driver, so
+/// that storing a line never logs a line to store.
+const UNSTORED_TARGETS: [&str; 2] = [logs::TARGET, "sqlx"];
+
+fn is_stored_target(target: &str) -> bool {
+    !UNSTORED_TARGETS.iter().any(|t| {
+        target == *t
+            || target
+                .strip_prefix(t)
+                .is_some_and(|rest| rest.starts_with("::"))
+    })
+}
+
+/// A stored line (admin.md 5.18): the stdout object, values cut to 2 KiB, with the UUIDs of the
+/// turn, the message and the fields.
+fn stored_line(line: LogLine, turn: Option<TurnIds>, at: DateTime<Utc>) -> StoredLine {
+    let mut ids = Vec::new();
+    if let Some(t) = &turn {
+        collect_ids(&t.run_id, &mut ids);
+        if let Some(c) = &t.conversation_id {
+            collect_ids(c, &mut ids);
+        }
+    }
+    collect_ids(&line.message, &mut ids);
+    for value in line.fields.values() {
+        if let Value::String(s) = value {
+            collect_ids(s, &mut ids);
+        }
+    }
+    StoredLine {
+        time: at,
+        level: line.level.clone(),
+        target: line.target.clone(),
+        message: line.message.clone(),
+        ids,
+        line: Value::Object(json_object(line, turn)),
+    }
+}
+
+/// Queues every `INFO`-or-above event for `api_logs` (agent.md 4.10 "Dòng log được lưu"),
+/// without waiting: the `LogWriter` task does the inserts.
+pub struct StoredLogLayer {
+    sink: LogSink,
+}
+
+impl StoredLogLayer {
+    pub fn new(sink: LogSink) -> Self {
+        Self { sink }
+    }
+}
+
+impl<S> Layer<S> for StoredLogLayer
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, ctx: Context<'_, S>) {
+        remember_turn(attrs, id, &ctx);
+    }
+
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
+        let meta = event.metadata();
+        if *meta.level() > Level::INFO || !is_stored_target(meta.target()) || !self.sink.is_open() {
+            return;
+        }
+        let at = Utc::now();
+        let line = bounded(line_at(event, at));
+        self.sink.send(stored_line(line, turn_of(&ctx, event), at));
     }
 }
 
@@ -425,6 +508,69 @@ mod tests {
             assert!(logs.take(RUN).is_empty(), "a taken run keeps nothing more");
             assert_eq!(logs.take(other).len(), 1);
         });
+    }
+
+    #[tokio::test]
+    async fn the_stored_layer_keeps_the_ids_of_fields_and_turn_and_skips_its_own_lines() {
+        use crate::logs::{
+            store::InMemoryLogStore,
+            writer::{LogWriter, channel},
+        };
+        let (sink, queue) = channel(64);
+        let session = Uuid::from_u128(0x9a7b_3c2d_4e5f_4a6b_8c7d_0e1f_2a3b_4c5d);
+        let itinerary = Uuid::from_u128(0x0b6f_8a4e_1c2d_4e5f_8a9b_0c1d_2e3f_4a5b);
+        let subscriber = tracing_subscriber::registry().with(StoredLogLayer::new(sink.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(session_id = %session, linked = ?Some(itinerary), "plan session saved");
+            tracing::debug!(session_id = %session, "below INFO");
+            tracing::warn!(target: "atp_api::logs::writer", session_id = %session, "own line");
+            tracing::warn!(target: "atp_api::logs", session_id = %session, "own line");
+            tracing::warn!(target: "sqlx::query", session_id = %session, "driver line");
+            let span = tracing::info_span!(
+                "agent_turn",
+                run_id = %RUN,
+                conversation_id = %CONVERSATION,
+                turn = "schedule"
+            );
+            span.in_scope(|| tracing::warn!(note = "é".repeat(RUN_LOG_VALUE_MAX), "agent run"));
+        });
+        let store = Arc::new(InMemoryLogStore::default());
+        let mut writer = LogWriter::new(
+            queue,
+            store.clone(),
+            Arc::new(|| chrono::DateTime::<Utc>::UNIX_EPOCH),
+        );
+        writer.drain().await;
+        let lines = store.lines();
+        let messages: Vec<&str> = lines.iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(messages, ["plan session saved", "agent run"]);
+
+        let mut ids = lines[0].ids.clone();
+        ids.sort();
+        let mut expected = [session, itinerary];
+        expected.sort();
+        assert_eq!(ids, expected);
+        assert_eq!(lines[0].level, "INFO");
+        assert_eq!(lines[0].line["service"], SERVICE);
+        assert_eq!(lines[0].line["fields"]["session_id"], session.to_string());
+        assert!(lines[0].line.get("run_id").is_none());
+
+        assert_eq!(lines[1].ids, [RUN, CONVERSATION]);
+        assert_eq!(lines[1].line["run_id"], RUN.to_string());
+        assert_eq!(lines[1].line["turn"], "schedule");
+        let note = lines[1].line["fields"]["note"].as_str().unwrap_or_default();
+        assert!(note.len() <= RUN_LOG_VALUE_MAX, "values are cut to 2 KiB");
+        assert_eq!(sink.dropped(), 0);
+    }
+
+    #[test]
+    fn without_a_writer_the_stored_layer_does_nothing() {
+        let (sink, queue) = crate::logs::writer::channel(4);
+        drop(queue);
+        let subscriber = tracing_subscriber::registry().with(StoredLogLayer::new(sink.clone()));
+        tracing::subscriber::with_default(subscriber, || tracing::info!("no database"));
+        assert!(!sink.is_open());
+        assert_eq!(sink.dropped(), 0);
     }
 
     #[test]

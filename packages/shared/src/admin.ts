@@ -540,3 +540,43 @@ export const PlanSessions = z
   })
   .passthrough();
 export type PlanSessions = z.infer<typeof PlanSessions>;
+
+// ---------- Dòng log của api (mục 5.18; docs/contract/agent.md 4.10 "Dòng log được lưu") ----------
+
+/** Mục 5.18: cửa sổ mặc định (cũng là `LOGS_HOURS_DEFAULT` của apps/api/src/routes/admin.rs). */
+export const ADMIN_LOGS_HOURS_DEFAULT = 168;
+/** Mục 5.18: tối đa bấy nhiêu dòng khi có `id` và khi không (`BY_ID_MAX`, `LATEST_MAX` của apps/api/src/logs/model.rs). */
+export const ADMIN_LOGS_BY_ID_MAX = 500;
+export const ADMIN_LOGS_LATEST_MAX = 200;
+/** Mục 5.18 `?level`. */
+export const ADMIN_LOG_LEVELS = ['WARN', 'ERROR'] as const;
+export type AdminLogLevel = (typeof ADMIN_LOG_LEVELS)[number];
+
+/** Một dòng của mục 5.18. `level` là chuỗi mở; ba id của lượt `null` khi dòng nằm ngoài lượt. */
+export const AdminLogLine = z
+  .object({
+    time: z.string(),
+    level: z.string(),
+    target: z.string(),
+    message: z.string(),
+    fields: z.record(z.unknown()),
+    runId: z.string().nullable(),
+    conversationId: z.string().nullable(),
+    turn: z.string().nullable(),
+    ids: z.array(z.string().uuid()),
+  })
+  .passthrough();
+export type AdminLogLine = z.infer<typeof AdminLogLine>;
+
+/** `GET /admin/logs` (mục 5.18), dòng mới trước. */
+export const AdminLogs = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    id: z.string().uuid().nullable(),
+    level: z.string().nullable(),
+    lines: z.array(AdminLogLine).max(ADMIN_LOGS_BY_ID_MAX),
+  })
+  .passthrough();
+export type AdminLogs = z.infer<typeof AdminLogs>;

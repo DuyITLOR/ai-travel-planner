@@ -12,7 +12,11 @@ use atp_api::{
     },
     db::Db,
     directions::{source::OsrmSource, store::PgPlaceCoords},
-    logging::{JsonLayer, LogFormat, RunLogLayer, RunLogs},
+    logging::{JsonLayer, LogFormat, RunLogLayer, RunLogs, StoredLogLayer},
+    logs::{
+        pg::PgLogStore,
+        writer::{self, LogWriter},
+    },
     observe::WebhookNotifier,
     weather::system_clock,
 };
@@ -31,9 +35,13 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|| "atp_api=info,tower_http=info".into());
     // Every turn's log lines are kept here until its trace is saved (agent.md 4.10 `logs`).
     let run_logs = RunLogs::default();
+    // Every line is also queued for `api_logs` (agent.md 4.10 "Dòng log được lưu"); the lines of
+    // startup wait in the queue until the writer below starts.
+    let (log_sink, log_queue) = writer::channel(writer::QUEUE_LINES);
     let registry = tracing_subscriber::registry()
         .with(filter)
-        .with(RunLogLayer::new(run_logs.clone()));
+        .with(RunLogLayer::new(run_logs.clone()))
+        .with(StoredLogLayer::new(log_sink));
     match format {
         LogFormat::Json => registry.with(JsonLayer::new(std::io::stdout)).init(),
         LogFormat::Text => registry.with(fmt::layer()).init(),
@@ -44,6 +52,13 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env()?;
     let db = Db::connect(config.database_url.as_deref())?;
+    if db.pool().is_some() {
+        let store = Arc::new(PgLogStore::new(db.clone()));
+        tokio::spawn(LogWriter::new(log_queue, store, system_clock()).run());
+    } else {
+        // No database: closing the queue turns the stored layer into a no-op.
+        drop(log_queue);
+    }
     let osrm_url = osrm_url_from_env();
     tracing::info!(osrm = %osrm_url, "directions use OSRM");
     let slo = slo_from_env();

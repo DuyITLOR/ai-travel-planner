@@ -1,6 +1,6 @@
 //! Admin review and business applications: docs/contract/admin.md. Checks run in the order of
 //! its section 2: sign-in, admin (`/admin/*` only), Content-Type, size, JSON, fields and query,
-//! path id and existence, state.
+//! path id and existence, state. 5.18 searches the stored api log lines.
 //!
 //! A review is logged as `event = "admin.review"` with ids and the decision only: never a name,
 //! an email or an application's `contact` (section 1).
@@ -39,6 +39,10 @@ use crate::{
     auth::AuthUser,
     companions::model::ReportStatus,
     itineraries::store::StoreError as ItineraryError,
+    logs::{
+        model::{BY_ID_MAX, LATEST_MAX, LogQuery, LogSearchView, MinLevel},
+        store::LogError,
+    },
     observe::metrics::{self, Context, Window, month_start},
     posts::model::{ReviewStatus, field_error, is_place_id},
     problem::{Problem, ProblemType},
@@ -683,8 +687,13 @@ const HOURS_DEFAULT: u32 = 24;
 const HOURS_MAX: u32 = 168;
 
 fn parse_hours(raw: Option<&str>, errors: &mut Vec<Value>) -> u32 {
+    parse_hours_or(raw, HOURS_DEFAULT, errors)
+}
+
+/// `hours` of 1–168, `default` when absent.
+fn parse_hours_or(raw: Option<&str>, default: u32, errors: &mut Vec<Value>) -> u32 {
     match raw {
-        None => HOURS_DEFAULT,
+        None => default,
         Some(v) => match v.parse::<u32>() {
             Ok(n) if (1..=HOURS_MAX).contains(&n) => n,
             _ => {
@@ -692,7 +701,7 @@ fn parse_hours(raw: Option<&str>, errors: &mut Vec<Value>) -> u32 {
                     "?hours",
                     &format!("must be an integer from 1 to {HOURS_MAX}"),
                 ));
-                HOURS_DEFAULT
+                default
             }
         },
     }
@@ -905,4 +914,74 @@ async fn handle_review_place_report(
         .map_err(to_problem)?;
     log_review("place_report", id, decision, user);
     Ok(json_response(StatusCode::OK, &report))
+}
+
+// ---------- 5.18: the api's stored log lines ----------
+
+/// admin.md 5.18 `hours`: the whole week of stored lines when absent.
+const LOGS_HOURS_DEFAULT: u32 = HOURS_MAX;
+
+fn log_problem(err: LogError) -> Problem {
+    match err {
+        LogError::Unavailable => to_problem(StoreError::Unavailable),
+        LogError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading the api log lines failed");
+            Problem::internal()
+        }
+    }
+}
+
+/// 5.18 `GET /admin/logs`
+pub async fn logs(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_logs(state, user, params).await)
+}
+
+async fn handle_logs(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
+    // 2. Admin, before any check of the query.
+    require_admin(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let id = param(&params, "id").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?id",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    let level = param(&params, "level").and_then(|v| {
+        let level = MinLevel::parse(v);
+        if level.is_none() {
+            errors.push(field_error("?level", "must be WARN or ERROR"));
+        }
+        level
+    });
+    let hours = parse_hours_or(param(&params, "hours"), LOGS_HOURS_DEFAULT, &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let query = LogQuery {
+        id,
+        level,
+        from: to - chrono::TimeDelta::hours(i64::from(hours)),
+        to,
+        limit: if id.is_some() { BY_ID_MAX } else { LATEST_MAX },
+    };
+    let lines = state
+        .logs
+        .search(query.clone())
+        .await
+        .map_err(log_problem)?;
+    Ok(json_response(
+        StatusCode::OK,
+        &LogSearchView::new(&query, hours, &lines),
+    ))
 }
