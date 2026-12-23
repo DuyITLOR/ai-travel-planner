@@ -32,6 +32,8 @@ export function adminAgentConversationPath(conversationId: string): string {
 }
 /** Chỉ số các lượt Agent, SLO và lịch sử alert (admin.md 5.15, 5.16). */
 export const ADMIN_METRICS_PATH = `${ADMIN_PATH}/metrics`;
+/** Phiên lập lịch: thời gian từ lúc mở yêu cầu tới lúc lưu, theo cách lập (admin.md 5.17). */
+export const ADMIN_SESSIONS_PATH = `${ADMIN_PATH}/sessions`;
 /** Báo cáo địa điểm: cùng trang, chọn bằng query. */
 export const ADMIN_PLACE_REPORTS_HREF = `${ADMIN_REPORTS_PATH}?kind=places`;
 /** Khám phá địa điểm, khách xem được. */

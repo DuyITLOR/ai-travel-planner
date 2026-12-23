@@ -10,16 +10,10 @@ type Stop = AgentStop & { note?: string | null };
 
 /**
  * Lịch trong ngày: giờ, tên, món và tiền mỗi người của từng điểm (artboard W09). Dùng cho lịch
- * Agent vừa dựng và lịch đã lưu; mọi số tiền lấy nguyên từ response. `reportable`: mỗi điểm có nút
- * báo sai thông tin (lịch đã lưu, mọi thành viên của nhóm đều thấy).
+ * Agent vừa dựng và lịch đã lưu; mọi số tiền lấy nguyên từ response. `reportFrom`: id của lịch đã
+ * lưu; có thì mỗi điểm có nút báo sai thông tin, gửi kèm lịch đó (admin.md 4.3 "Báo từ một lịch").
  */
-export function ScheduleTimeline({
-  stops,
-  reportable = false,
-}: {
-  stops: Stop[];
-  reportable?: boolean;
-}) {
+export function ScheduleTimeline({ stops, reportFrom }: { stops: Stop[]; reportFrom?: string }) {
   if (stops.length === 0) return <p className={styles.help}>Chưa có điểm nào trong lịch.</p>;
   return (
     <ol className={styles.timeline}>
@@ -51,7 +45,13 @@ export function ScheduleTimeline({
                 </ul>
               )}
               {s.note && <p className={styles.stopNote}>{s.note}</p>}
-              {reportable && <PlaceReportDialog placeId={s.placeId} placeName={s.name} />}
+              {reportFrom && (
+                <PlaceReportDialog
+                  placeId={s.placeId}
+                  placeName={s.name}
+                  itineraryId={reportFrom}
+                />
+              )}
             </div>
             <span className={styles.stopCost}>
               <strong>{vnd(s.costPerPersonVnd)}</strong>

@@ -8,6 +8,7 @@ import {
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
   ADMIN_REPORTS_PATH,
+  ADMIN_SESSIONS_PATH,
 } from '@/lib/auth/routes';
 import styles from './admin.module.css';
 
@@ -18,6 +19,7 @@ const SECTIONS: readonly (readonly [string, string])[] = [
   [ADMIN_REPORTS_PATH, 'Báo cáo'],
   [ADMIN_AGENT_PATH, 'Nhật ký Agent'],
   [ADMIN_METRICS_PATH, 'Chỉ số'],
+  [ADMIN_SESSIONS_PATH, 'Phiên lập lịch'],
 ];
 
 export function sectionOf(pathname: string): string {

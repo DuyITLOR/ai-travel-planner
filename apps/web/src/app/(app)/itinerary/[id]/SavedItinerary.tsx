@@ -23,7 +23,8 @@ const LIST_PATH = '/itinerary';
 
 /**
  * Trang một lịch đã lưu: xem lịch và chi phí (tính lại lúc đọc), sửa bằng màn xếp thủ công, xoá.
- * Lịch Agent dựng và lịch tự xếp dùng chung trang này.
+ * Lịch Agent dựng và lịch tự xếp dùng chung trang này. Lịch của nhóm thì mọi thành viên sửa được
+ * (itineraries.md 4.5); chỉ người lưu xoá hay đưa lịch ra khỏi nhóm.
  */
 export function SavedItinerary({
   initial,
@@ -45,6 +46,7 @@ export function SavedItinerary({
   const draftKey = useRef(0);
 
   const { request } = itinerary;
+  const canEdit = itinerary.canEdit ?? itinerary.mine;
   const group = itinerary.tripId ? groups.find((g) => g.id === itinerary.tripId) : undefined;
   const multi = itinerary.days.length > 1;
   const last = itinerary.days[itinerary.days.length - 1]?.day ?? request.day;
@@ -91,6 +93,14 @@ export function SavedItinerary({
           conversationId={itinerary.conversationId}
           groups={groups}
           tripId={itinerary.tripId}
+          version={itinerary.version}
+          lockTarget={!itinerary.mine}
+          onConflictView={(current) => {
+            setItinerary(current);
+            setEditing(false);
+            setJustSaved(false);
+            router.refresh();
+          }}
           initial={{
             title: itinerary.title,
             origin: itinerary.origin,
@@ -163,11 +173,11 @@ export function SavedItinerary({
                       Ngày {i + 1} · {weekdayName(d.day)} {d.day}
                       <small>Mỗi người {vnd(d.cost.perPersonVnd)}</small>
                     </h3>
-                    <ScheduleTimeline stops={d.stops} reportable />
+                    <ScheduleTimeline stops={d.stops} reportFrom={itinerary.id} />
                   </section>
                 ))
               ) : (
-                <ScheduleTimeline stops={itinerary.stops} reportable />
+                <ScheduleTimeline stops={itinerary.stops} reportFrom={itinerary.id} />
               )}
             </section>
 
@@ -183,20 +193,28 @@ export function SavedItinerary({
                   nhóm.
                 </p>
               )}
+              {itinerary.updatedBy && (
+                <p className={styles.footNote}>
+                  Lưu gần nhất: {itinerary.updatedBy.displayName ?? 'một thành viên'}
+                  {itinerary.version !== undefined && ` · phiên bản ${itinerary.version}`}
+                </p>
+              )}
               <div className={styles.actions}>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className={styles.submit}
+                    onClick={() => {
+                      setJustSaved(false);
+                      setFailure(null);
+                      setEditing(true);
+                    }}
+                  >
+                    Sửa
+                  </button>
+                )}
                 {itinerary.mine ? (
                   <>
-                    <button
-                      type="button"
-                      className={styles.submit}
-                      onClick={() => {
-                        setJustSaved(false);
-                        setFailure(null);
-                        setEditing(true);
-                      }}
-                    >
-                      Chỉnh sửa
-                    </button>
                     {confirming ? (
                       <div className={styles.actionRow}>
                         <button
@@ -231,8 +249,9 @@ export function SavedItinerary({
                   </>
                 ) : (
                   <p className={styles.footNote}>
-                    Lịch của một thành viên khác trong nhóm: bạn xem được, chỉ người lưu sửa hay
-                    xoá.
+                    {canEdit
+                      ? 'Lịch của một thành viên khác trong nhóm: bạn sửa được, chỉ người lưu xoá hay đưa lịch ra khỏi nhóm.'
+                      : 'Lịch của một thành viên khác trong nhóm: bạn xem được, chỉ người lưu sửa hay xoá.'}
                   </p>
                 )}
                 <p className={styles.footNote}>

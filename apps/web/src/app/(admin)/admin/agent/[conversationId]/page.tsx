@@ -1,10 +1,11 @@
 import type { AdminAgentMessage, AgentRun } from '@atp/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ApiProblem, fetchAgentConversation } from '@/lib/admin/api';
+import { ApiProblem, fetchAgentConversation, fetchConversationPlaceReports } from '@/lib/admin/api';
 import { ADMIN_AGENT_PATH } from '@/lib/auth/routes';
 import styles from '../../admin.module.css';
 import { LOAD_FAILED, formatTime, load } from '../../load';
+import { PlaceReportItem } from '../../PlaceReportItem';
 import { RunLogs } from '../RunLogs';
 import { TraceTimeline, formatMs, limitLabel, outcomeIsGood, outcomeLabel } from '../TraceTimeline';
 
@@ -20,13 +21,16 @@ type Params = Promise<{ conversationId: string }>;
 /** Một cuộc chat Agent: các tin và trace từng lượt (docs/contract/admin.md 5.14). */
 export default async function AdminAgentConversationPage({ params }: { params: Params }) {
   const { conversationId } = await params;
-  const data = await load(
-    'agent conversation',
-    fetchAgentConversation(conversationId).catch((e: unknown) => {
-      if (e instanceof ApiProblem && e.slug === 'conversation-not-found') notFound();
-      throw e;
-    }),
-  );
+  const [data, reports] = await Promise.all([
+    load(
+      'agent conversation',
+      fetchAgentConversation(conversationId).catch((e: unknown) => {
+        if (e instanceof ApiProblem && e.slug === 'conversation-not-found') notFound();
+        throw e;
+      }),
+    ),
+    load('conversation place reports', fetchConversationPlaceReports(conversationId)),
+  ]);
 
   return (
     <section aria-labelledby="admin-agent-conversation" className={styles.block}>
@@ -72,6 +76,27 @@ export default async function AdminAgentConversationPage({ params }: { params: P
                 </li>
               ))}
             </ol>
+          )}
+
+          <h3 className={styles.subTitle}>
+            Báo cáo từ lịch này{reports ? ` (${reports.reports.length})` : ''}
+          </h3>
+          {!reports ? (
+            <p role="alert" className={styles.empty}>
+              {LOAD_FAILED}
+            </p>
+          ) : reports.reports.length === 0 ? (
+            <p className={styles.empty}>
+              Chưa ai báo sai thông tin một điểm của lịch mà cuộc này đã dựng.
+            </p>
+          ) : (
+            <ul className={styles.list}>
+              {reports.reports.map((r) => (
+                <li key={r.id}>
+                  <PlaceReportItem report={r} />
+                </li>
+              ))}
+            </ul>
           )}
 
           <h3 className={styles.subTitle}>Các tin ({data.messages.length})</h3>

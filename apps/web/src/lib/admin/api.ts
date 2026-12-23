@@ -18,6 +18,7 @@ import {
   Businesses,
   CompanionVisibility,
   type PlaceReportReviewInput,
+  PlanSessions,
   type PostStatus,
   type ReportReviewInput,
   type ReportStatus,
@@ -119,6 +120,20 @@ export function fetchAgentAlerts() {
 /** Mục 5.11. */
 export function fetchAdminPlaceReports(status: ReportStatus) {
   return call('GET', `/admin/place-reports?status=${status}`, AdminPlaceReports);
+}
+
+/** Mục 5.11 `?conversationId=`: báo cáo từ các lịch mà cuộc chat Agent này đã dựng, mọi trạng thái. */
+export function fetchConversationPlaceReports(conversationId: string) {
+  return call(
+    'GET',
+    `/admin/place-reports?conversationId=${id(conversationId)}`,
+    AdminPlaceReports,
+  );
+}
+
+/** Mục 5.17: phiên lập lịch mở trong `hours` giờ gần nhất (1–168). */
+export function fetchPlanSessions(hours: number) {
+  return call('GET', `/admin/plan-sessions?hours=${String(hours)}`, PlanSessions);
 }
 
 /** Mục 5.12. */

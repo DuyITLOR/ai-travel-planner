@@ -10,6 +10,7 @@ import { ClockIcon } from '@/components/icons/ClockIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
+import { RouteIcon } from '@/components/icons/RouteIcon';
 import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { LogoMark } from '@/components/LogoMark';
 import {
@@ -19,6 +20,7 @@ import {
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
   ADMIN_REPORTS_PATH,
+  ADMIN_SESSIONS_PATH,
   EXPLORE_PATH,
 } from '@/lib/auth/routes';
 import { inter } from '@/lib/fonts';
@@ -79,6 +81,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
               ADMIN_REPORTS_PATH,
               ADMIN_AGENT_PATH,
               ADMIN_METRICS_PATH,
+              ADMIN_SESSIONS_PATH,
             ]}
             className={appStyles.navLink}
           >
@@ -104,6 +107,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <NavLink href={ADMIN_METRICS_PATH} className={appStyles.navLink}>
             <ClockIcon size={22} />
             <span className={appStyles.navLabel}>Chỉ số</span>
+          </NavLink>
+          <NavLink href={ADMIN_SESSIONS_PATH} className={appStyles.navLink}>
+            <RouteIcon size={22} />
+            <span className={appStyles.navLabel}>Phiên lập lịch</span>
           </NavLink>
         </nav>
         <Link href={EXPLORE_PATH} className={`${appStyles.navLink} ${styles.backLink}`}>

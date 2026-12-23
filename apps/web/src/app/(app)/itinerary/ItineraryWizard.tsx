@@ -16,7 +16,8 @@ import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { CHAT_PATH, type Choices, type Chosen, conversationHref } from '@/lib/agent/history';
 import { awaitReply } from '@/lib/agent/reply';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
-import { createItinerary, itineraryHref } from '@/lib/itinerary/api';
+import { createItinerary, itineraryHref, openPlanSession } from '@/lib/itinerary/api';
+import { PlanSessionTracker } from '@/lib/itinerary/editing';
 import { SaveKeys } from '@/lib/itinerary/saveKey';
 import { type Failure, describeFailure, describeTurnError } from '@/lib/itinerary/failure';
 import { type PlannerPlace, defaultTitle, draftFrom } from '@/lib/itinerary/manual';
@@ -149,6 +150,8 @@ export function ItineraryWizard({
   const [saving, setSaving] = useState(false);
   // Bấm Lưu lại với cùng lịch gửi cùng Idempotency-Key: api chỉ lưu một lần.
   const saveKeys = useRef(new SaveKeys());
+  /** Phiên lập lịch (itineraries.md 4.8): từ lúc mở màn này tới lúc lưu, cho trang admin. */
+  const session = useRef(new PlanSessionTracker());
   const draftKey = useRef(0);
   const newKey = () => `stop-${(draftKey.current += 1)}`;
   const [stage, setStage] = useState<Stage>({ name: 'form' });
@@ -196,6 +199,14 @@ export function ItineraryWizard({
   }
 
   useEffect(() => () => controller.current?.abort(), []);
+  // Mở phiên khi mở màn tạo lịch mới. Mở hỏng thì lập lịch vẫn như thường, chỉ không đo.
+  useEffect(() => {
+    const opening = new AbortController();
+    openPlanSession(null, opening.signal)
+      .then((opened) => session.current.opened(opened.id))
+      .catch(() => undefined);
+    return () => opening.abort();
+  }, []);
   // sessionStorage chỉ có ở trình duyệt: đọc sau khi mount để HTML của server và client khớp.
   useEffect(() => {
     setDraft(loadManualDraft(window.sessionStorage));
@@ -433,7 +444,11 @@ export function ItineraryWizard({
           })),
         })),
       };
-      const itinerary = await createItinerary(input, saveKeys.current.for(input));
+      const itinerary = await createItinerary(
+        input,
+        saveKeys.current.for(input),
+        session.current.ref(),
+      );
       // Đã lưu: lần sau mở tab Lịch trình là một yêu cầu mới.
       remember(null);
       setTrip(null);
@@ -621,6 +636,7 @@ export function ItineraryWizard({
             router.push(itineraryHref(itinerary.id));
           }}
           onDraftChange={stage.source === 'manual' ? keepDraft : undefined}
+          session={session.current}
           backHint={stage.source === 'manual' ? 'Sửa yêu cầu' : undefined}
         />
       )}
@@ -756,10 +772,14 @@ export function ItineraryWizard({
                   },
             });
           }}
-          onPickAgain={() =>
-            setStage({ name: 'picking', offer: stage.offer, choices: stage.choices })
-          }
-          onRebuild={() => void build(stage.offer, stage.chosen, stage.choices)}
+          onPickAgain={() => {
+            session.current.edit();
+            setStage({ name: 'picking', offer: stage.offer, choices: stage.choices });
+          }}
+          onRebuild={() => {
+            session.current.edit();
+            void build(stage.offer, stage.chosen, stage.choices);
+          }}
         />
       )}
     </main>
