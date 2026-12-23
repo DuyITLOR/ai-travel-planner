@@ -73,12 +73,14 @@ function okLabel(step: AgentRunStep): string {
   }
 }
 
-function StepDetail({ step }: { step: AgentRunStep }) {
+/** `model`: the run's model (agent.md 4.10 AgentRun `model`), the same for every model call of the turn. */
+function StepDetail({ step, model }: { step: AgentRunStep; model: string | null }) {
   const d = step.detail;
   switch (step.kind) {
     case 'model':
       return (
         <span>
+          {model ?? 'model chưa cấu hình'} ·{' '}
           {typeof d.outcome === 'string' ? `${d.outcome} · ` : ''}
           Token vào {tokens(d.promptTokens)}, ra {tokens(d.completionTokens)}
         </span>
@@ -135,7 +137,7 @@ export function TraceTimeline({ run }: { run: AgentRun }) {
             <span>
               +{formatMs(s.startMs)} · {formatMs(s.durationMs)}
             </span>
-            <StepDetail step={s} />
+            <StepDetail step={s} model={run.model ?? null} />
           </div>
           <div className={styles.stepTrack} aria-hidden="true">
             <span
