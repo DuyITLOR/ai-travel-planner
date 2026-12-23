@@ -37,6 +37,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
 | `report-not-found`          | 404    | Report not found               | 5.9: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
+| `conversation-not-found`    | 404    | Conversation not found         | 5.12: không có cuộc chat Agent với id đó, hoặc id không phải UUID                                        |                                                                                                |
 | `profile-not-found`         | 404    | Profile not found              | 4.2: người gọi chưa có dòng `profiles`. 5.7, 5.10: không có tài khoản `{userId}`, hoặc id không phải UUID |                                                                                                |
 | `method-not-allowed`        | 405    | Method not allowed             | method không có ở mục 3 cho đường dẫn đó. Kèm header `Allow`                                            |                                                                                                |
 | `already-reviewed`          | 409    | Already reviewed               | duyệt bài, đơn hay báo cáo không còn ở trạng thái chờ (`pending` / `open`)                               |                                                                                                |
@@ -75,6 +76,8 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/users/{userId}/companion-visibility`    | ẩn, bỏ ẩn khỏi gợi ý (5.10)        | `PUT`             |
 | `/admin/reports`                                | báo cáo người dùng (5.8)           | `GET, HEAD`       |
 | `/admin/reports/{reportId}/review`              | xử lý báo cáo (5.9)                | `POST`            |
+| `/admin/agent-conversations`                    | cuộc chat Agent của mọi người (5.11) | `GET, HEAD`     |
+| `/admin/agent-conversations/{conversationId}`   | một cuộc chat và trace (5.12)      | `GET, HEAD`       |
 
 ## 4. Người dùng
 
@@ -237,6 +240,83 @@ Body `{ "hidden": bool }` (bắt buộc, `pointer` `/hidden`). `200`: `{ "userId
 có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý nếu họ đang công khai. Gửi lại cùng
 giá trị không đổi gì, không đổi báo cáo nào. Không có tài khoản → `404 profile-not-found`.
 
+### 5.11 `GET /admin/agent-conversations` — cuộc chat Agent của mọi người
+
+Nhật ký các lần chạy Agent (`docs/contract/agent.md` 4.10) để admin tra lại một lượt. Admin đọc được chữ người
+dùng đã gõ cho Agent; chỉ admin, và bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
+
+| Query   | Luật                                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------- |
+| `limit` | số nguyên 1–100, mặc định 50                                                                              |
+| `id`    | không bắt buộc. UUID dạng 36 ký tự có gạch: id của một cuộc chat **hoặc** `runId` của một lượt (5.12). Có thì chỉ trả cuộc khớp (0 hoặc 1 phần tử) |
+
+Giá trị sai luật → `400 validation` (`?limit`, `?id`). `200`: `{ "conversations": [AgentConversationSummary] }`,
+`updatedAt` mới trước, rồi theo `id`.
+
+```json
+{
+  "id": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77",
+  "title": "Mai đi bảo tàng",
+  "userId": "6f1c2a9e-1b0d-4c8e-9f3a-2d7b5e4c1a00",
+  "ownerName": "Đạt",
+  "createdAt": "2026-12-23T03:15:00.123456Z",
+  "updatedAt": "2026-12-23T03:16:10.456789Z",
+  "messageCount": 4,
+  "runCount": 2,
+  "lastOutcome": "complete"
+}
+```
+
+| Trường         | Luật                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `ownerName`    | `displayName` hiện tại của chủ cuộc, `null` khi chưa có                                  |
+| `messageCount` | số tin của cuộc (mọi `kind`), ≥ 0                                                        |
+| `runCount`     | số lượt đã ghi trace (agent.md 4.10), ≥ 0. Lượt chạy trước khi có trace không được đếm   |
+| `lastOutcome`  | `outcome` của lượt mới nhất, `null` khi chưa có lượt nào. Chuỗi mở (có thể thêm giá trị) |
+
+### 5.12 `GET /admin/agent-conversations/{conversationId}` — một cuộc chat và trace
+
+`200`: AgentConversationSummary (5.11) không có `messageCount`, `runCount`, `lastOutcome`, cộng:
+
+- `messages`: các tin của cuộc theo thứ tự gửi, tối đa 500, mỗi tin
+  `{ "id", "role", "kind", "text", "payload", "contextTokens", "createdAt" }` như tin của agent.md 4.7 (`id` là
+  `messageId` của 4.1/4.2; `payload` `null` với `kind` `text`; `contextTokens` số hoặc `null`).
+- `runs`: các lượt đã ghi trace (agent.md 4.10) theo `startedAt` cũ trước, tối đa 200, mỗi lượt là AgentRun:
+
+```json
+{
+  "runId": "0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650",
+  "turn": "schedule",
+  "messageId": 1043,
+  "startedAt": "2026-12-23T03:16:01.000000Z",
+  "elapsedMs": 9120,
+  "outcome": "complete",
+  "model": "gemini-3.5-flash-lite",
+  "toolCalls": 5,
+  "modelCalls": 3,
+  "repairRounds": 1,
+  "promptTokens": 18240,
+  "completionTokens": 1310,
+  "steps": [
+    { "seq": 0, "kind": "tool", "name": "get_menu", "startMs": 2, "durationMs": 1, "ok": true, "detail": { "seeded": true } },
+    { "seq": 1, "kind": "model", "name": "model call", "startMs": 3, "durationMs": 2810, "ok": true, "detail": { "outcome": "text", "promptTokens": 6020, "completionTokens": 410 } },
+    { "seq": 2, "kind": "validator", "name": "validate", "startMs": 2815, "durationMs": 0, "ok": false, "detail": { "violations": ["outside-opening-hours"] } },
+    { "seq": 3, "kind": "repair", "name": "repair round 1", "startMs": 2815, "durationMs": 0, "ok": true, "detail": { "rules": ["outside-opening-hours"] } }
+  ]
+}
+```
+
+| Trường                                        | Luật                                                                                         |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `turn`                                        | `suggest` (4.1) hoặc `schedule` (4.2)                                                        |
+| `messageId`                                   | id tin Agent kết thúc lượt; `null` khi tin đó không lưu được                                 |
+| `elapsedMs`, `toolCalls`, `modelCalls`, `repairRounds`, `promptTokens`, `completionTokens` | số nguyên ≥ 0                |
+| `outcome`                                     | chuỗi mở: `complete`, `draft`, `question`, `candidates`, `timeout`, `agent-unavailable`, `agent-failed`, `store-error`, … |
+| `model`                                       | tên model của gateway lúc lượt chạy, `null` khi không cấu hình                               |
+| `steps`                                       | theo `seq` tăng dần. Mỗi bước: `kind` (chuỗi mở: `model`, `tool`, `repair`, `validator`), `name`, `startMs` (ms từ đầu lượt), `durationMs` (≥ 0), `ok`, `detail` (object, trường theo `kind`, agent.md 4.10) |
+
+Không có cuộc với id đó, hoặc id không phải UUID → `404 conversation-not-found`.
+
 ## 6. Thay đổi
 
 Bản sau có thể **thêm** trường vào các tài nguyên, giá trị trạng thái hay `type` lỗi. Client bỏ qua trường lạ và
@@ -246,3 +326,4 @@ xử lý `type` lạ theo `status`.
 | ----------- | -------- |
 | 22 Dec 2026 | Bản đầu. |
 | 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
+| 23 Dec 2026 | Thêm 5.11, 5.12 (nhật ký Agent: cuộc chat của mọi người và trace từng lượt), lỗi `conversation-not-found`. |

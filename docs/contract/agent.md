@@ -944,6 +944,39 @@ kiểm tra tự đọc những gì đã rời server:
 - Không đặt (hoặc để trống) thì không ghi gì: đó là mặc định ở mọi nơi (local, CI, Render). Ghi file thất
   bại chỉ được log cảnh báo, lượt vẫn chạy. File lớn dần, không tự xoay vòng: chỉ bật khi cần kiểm tra.
 
+### 4.10 Trace của một lượt
+
+Mỗi lượt 4.1 hay 4.2 chạy nền có một **`runId`** (UUID) do server tạo khi lượt bắt đầu. Không response nào của
+4.1–4.9 đổi, và trace không tới model.
+
+**Log.** Mọi dòng log của api trong lượt (từng `model call`, dòng `agent run` cuối lượt, cảnh báo lưu tin) nằm
+trong span `agent_turn` có `run_id`, `conversation_id` và `turn` (`suggest`, `schedule`), nên một `run_id` tìm
+ra mọi dòng của lượt đó. Lượt quá `agent_turn_timeout` (4.1) vẫn có một dòng `agent run` với
+`outcome=timeout`. Log không bao giờ có tên, email hay chữ người dùng gõ.
+
+**Bảng `agent_runs`.** Sau khi tin Agent kết thúc lượt đã lưu (4.7), server ghi một dòng: `runId`, cuộc, người
+gọi, `turn`, `messageId` của tin đó (`null` khi tin không lưu được), `startedAt`, `elapsedMs`, `outcome`, tên
+model của gateway, tổng `toolCalls`, `modelCalls`, `repairRounds`, `promptTokens`, `completionTokens`, và
+`steps`. Ghi lỗi chỉ được log cảnh báo: lượt và tin không bị ảnh hưởng. Lượt quá `agent_turn_timeout` ghi các
+bước đã có tới lúc đó với `outcome` `timeout`. Chỉ api đọc và ghi bảng này (RLS bật, không policy nào); admin
+đọc qua `docs/contract/admin.md` 5.11, 5.12.
+
+`outcome`: như dòng `agent run`: `question`, `candidates` (4.1); `complete`, `draft` (4.2); `agent-unavailable`,
+`agent-failed`, `store-error`, `timeout`.
+
+**Bước** (`steps`, theo `seq` từ 0), mỗi bước `{ seq, kind, name, startMs, durationMs, ok, detail }`, `startMs`
+tính từ đầu lượt:
+
+| `kind`      | Khi nào                                                                 | `name`            | `ok`                                                                 | `detail`                                                                   |
+| ----------- | ----------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `model`     | mỗi request tới gateway (cả bước lập kế hoạch, vòng sửa)               | `model call`      | gateway trả một câu trả lời trước hạn                                | `outcome` (`tool-calls`, `text`, `error`, `deadline`), `promptTokens`, `completionTokens` (số hoặc `null`) |
+| `tool`      | mỗi lần gọi tool tính vào 12 (4.4): của model, server tự chạy, trả lại từ cache, bị từ chối | tên tool | **cấu trúc đúng**: tham số là một JSON object và qua bước kiểm tham số của 4.4 | `seeded` (server tự chạy), `cached` (trả lại kết quả đã có), `refused` (quá 12), `error` khi `ok` `false` |
+| `validator` | mỗi lần bộ luật 4.5 chạy trên một bản lịch (bản nháp của model, bản server tự xếp) | `validate` | không còn vi phạm                                                     | `violations`: mã luật theo thứ tự                                          |
+| `repair`    | mỗi vòng sửa của 4.2 (bản lịch bị gửi lại cho model)                    | `repair round <n>` | luôn `true`                                                          | `rules`: mã luật của bản bị gửi lại                                        |
+
+Tool trả `{"error": ...}` vì thiếu dữ liệu (không có dự báo, không đọc được hồ sơ) vẫn là `ok` `true`: chỉ tham
+số sai mới là cấu trúc sai. Bước là chuỗi mở: client bỏ qua `kind` lạ.
+
 ## 5. Thay đổi
 
 - Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
@@ -993,3 +1026,4 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
 | 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
+| 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.11, 5.12). Response không đổi. |
