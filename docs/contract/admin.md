@@ -75,7 +75,7 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/business-applications/{applicationId}/review` | duyệt đơn (5.5)              | `POST`            |
 | `/admin/businesses`                             | doanh nghiệp hiện có (5.6)         | `GET, HEAD`       |
 | `/admin/users/{userId}/business`                | cấp, thu hồi doanh nghiệp (5.7)    | `PUT`             |
-| `/admin/users/{userId}/companion-visibility`    | ẩn, bỏ ẩn khỏi gợi ý (5.10)        | `PUT`             |
+| `/admin/users/{userId}/companion-visibility`    | ẩn, bỏ ẩn khỏi gợi ý và tìm kiếm (5.10)        | `PUT`             |
 | `/admin/reports`                                | báo cáo người dùng (5.8)           | `GET, HEAD`       |
 | `/admin/reports/{reportId}/review`              | xử lý báo cáo (5.9)                | `POST`            |
 | `/places/{placeId}/reports`                     | báo sai thông tin địa điểm (4.3)   | `POST`            |
@@ -190,7 +190,7 @@ Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin`
 | ------------------ | ----------------------------------------------------------------------------------------------------- |
 | `status`           | `open` (chưa xử lý), `resolved` (đã xử lý), `dismissed` (bỏ qua)                                      |
 | `reason`, `detail` | như Report của `docs/contract/companions.md` mục 3.5                                                  |
-| `reportedHidden`   | người bị báo đang bị admin ẩn khỏi gợi ý bạn đồng hành                                                |
+| `reportedHidden`   | người bị báo đang bị admin ẩn khỏi gợi ý và tìm kiếm bạn đồng hành                                                |
 | `otherReportCount` | số báo cáo **khác** đang nhắm cùng người bị báo, mọi trạng thái                                       |
 | `updatedAt`        | lần người báo báo cáo (hoặc báo cáo lại) gần nhất. Báo cáo lại một báo cáo đã xử lý đưa nó về `open` |
 
@@ -276,15 +276,15 @@ Query `status`: `open` (mặc định), `resolved`, `dismissed`. `200`: `{ "repo
 | `hideProfile` | thiếu (mặc định `false`) hoặc `true`/`false` JSON. `true` chỉ đi với `resolve`             | `/hideProfile`    |
 | `note`        | ghi chú (mục 1), không bắt buộc                                                            | `/note`           |
 
-`200`: AdminReport sau khi xử lý. `hideProfile: true` ẩn người bị báo khỏi **gợi ý bạn đồng hành** của mọi người
-(`docs/contract/companions.md` 4.2), kể cả khi họ tự bật lại công khai; họ vẫn xem được gợi ý của mình, bài đăng
-và tin nhắn không đổi. Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` → `409
+`200`: AdminReport sau khi xử lý. `hideProfile: true` ẩn người bị báo khỏi **gợi ý và tìm kiếm bạn đồng hành** của mọi
+người (`docs/contract/companions.md` 4.2, 4.6), kể cả khi họ tự bật lại công khai; họ vẫn xem được gợi ý của mình và
+tìm được người khác, bài đăng và tin nhắn không đổi. Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` → `409
 already-reviewed`. Bỏ ẩn: 5.10.
 
-### 5.10 `PUT /admin/users/{userId}/companion-visibility` — ẩn hoặc bỏ ẩn khỏi gợi ý
+### 5.10 `PUT /admin/users/{userId}/companion-visibility` — ẩn hoặc bỏ ẩn khỏi gợi ý và tìm kiếm
 
 Body `{ "hidden": bool }` (bắt buộc, `pointer` `/hidden`). `200`: `{ "userId": "…", "hidden": bool }`. `hidden: true`
-có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý nếu họ đang công khai. Gửi lại cùng
+có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý và tìm kiếm nếu họ đang công khai. Gửi lại cùng
 giá trị không đổi gì, không đổi báo cáo nào. Không có tài khoản → `404 profile-not-found`.
 
 ### 5.11 `GET /admin/place-reports` — báo cáo địa điểm
@@ -311,3 +311,4 @@ xử lý `type` lạ theo `status`.
 | 22 Dec 2026 | Bản đầu. |
 | 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
 | 23 Dec 2026 | Thêm báo sai thông tin địa điểm: 4.3, 5.11, 5.12, `place-not-found`, `openPlaceReports` ở 5.1. |
+| 23 Dec 2026 | 5.9, 5.10: ẩn khỏi gợi ý **và tìm kiếm** bạn đồng hành (`companions.md` 4.6). |
