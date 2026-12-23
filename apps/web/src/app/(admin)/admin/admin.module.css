@@ -1,6 +1,51 @@
 /* Trang quản trị (F9). Chưa có artboard riêng: theo bố cục và token của Bạn đồng hành
    (companions.module.css) và bộ lọc của Cộng đồng. Màu là biến của `.shell` trong app.module.css. */
 
+/* ---------- Khung riêng của khu quản trị ----------
+   Cùng khung với app (app.module.css) nhưng thanh bên xanh đậm để thấy ngay là màn khác.
+   `[data-sidebar]` (AppShell gắn trên cùng phần tử) để thắng `.shell` của app.module.css. */
+.shell[data-sidebar] {
+  --sidebar-bg: var(--brand-dark);
+  --sidebar-ink: #fffdf8;
+  --sidebar-line: rgba(255, 253, 248, 0.14);
+  --sidebar-hover: rgba(255, 253, 248, 0.1);
+  --sidebar-active: #fffdf8;
+  --sidebar-on-active: var(--brand-dark);
+  --sidebar-focus: #f2c94c;
+}
+
+.shell[data-sidebar] aside :focus-visible {
+  outline-color: var(--sidebar-focus);
+}
+
+.brandText {
+  display: flex;
+  flex-direction: column;
+}
+
+.brandSub {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+/* Lối về app: dưới cùng thanh bên, tách khỏi các mục quản trị bằng một đường kẻ. */
+.backLink {
+  margin-top: auto;
+  margin-bottom: 20px;
+  border-top: 1px solid var(--sidebar-line);
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+
+@media (max-width: 900px) {
+  .backLink {
+    margin: 0;
+    border-top: 0;
+    border-radius: var(--r-lg);
+  }
+}
+
 .head {
   display: flex;
   flex-direction: column;
