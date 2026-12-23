@@ -233,7 +233,7 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
 | `stops[].end`     | `HH:MM`, sau `start`                                                                                                  | `/stops/<i>/end`                               |
 | `stops[].items`   | thiếu hoặc mảng tối đa 20 phần tử `{ "itemId": chuỗi 1–80 ký tự, "quantity": số nguyên 1–20 }`. `itemId` lặp được gộp. Lúc lưu, thiếu hay rỗng là vi phạm `no-item` ("Món ở mỗi điểm" bên dưới), không phải `validation` | `/stops/<i>/items`, `/stops/<i>/items/<j>/...` |
 | `stops[].note`    | thiếu, `null`, hoặc chuỗi tối đa 200 ký tự; rỗng sau khi cắt khoảng trắng là `null`                                   | `/stops/<i>/note`                              |
-| `version`         | chỉ `PUT` (`POST` bỏ qua): thiếu, `null`, hoặc số nguyên 1 tới 2⁵³−1, là `version` của lịch lúc người gọi đọc (mục 3.1). Khác phiên bản đang lưu thì `409 itinerary-conflict` (mục 4.5). Thiếu hay `null` thì không so: lưu đè như trước | `/version` |
+| `version`         | chỉ `PUT` (`POST` bỏ qua): thiếu, `null`, hoặc số nguyên 1 tới 2⁵³−1, là `version` của lịch lúc người gọi đọc (mục 3.1). Khác phiên bản đang lưu thì `409 itinerary-conflict` (mục 4.5). Thiếu hay `null`: lịch của một nhóm → `409 itinerary-conflict` (không biết người gọi đã đọc bản nào); lịch riêng thì không so, lưu đè như trước | `/version` |
 | `session`         | thiếu, `null`, hoặc `{ "id": UUID 36 ký tự, "edits": số nguyên 0 tới 10000 }`: phiên lập lịch (mục 4.8) mà lần lưu này đóng, và số lần người dùng đã sửa bản nháp trước khi bấm Lưu (web đếm). Không vào lịch, không vào so sánh `Idempotency-Key` (mục 4.2) | `/session`, `/session/id`, `/session/edits` |
 
 Mọi chỗ sai được báo cùng lúc. Thứ tự các điểm trong `stops` không quan trọng: server xếp theo `start`.
@@ -439,7 +439,9 @@ nhận `404 itinerary-not-found`, như khi đọc. Thành viên không phải ng
 **Sửa cùng lúc.** Mỗi lần `PUT` thành công tăng `version`. Body có `version` mà khác phiên bản đang lưu (một thành
 viên khác vừa lưu) → `409 itinerary-conflict` kèm `current` là lịch đang lưu, không có gì được ghi: client giữ bản
 người dùng đang sửa, cho biết ai đã lưu (`current.updatedBy`) và để người dùng chọn xem bản mới hay lưu lại với
-`version` của `current` (ghi đè có biết). Không gửi `version` thì không so (client cũ).
+`version` của `current` (ghi đè có biết). Không gửi `version`: lịch đang lưu vào một nhóm cũng là `409
+itinerary-conflict` kèm `current`, vì server không biết người gọi đã đọc bản nào và hai thành viên không bao giờ
+đè nhau mà không biết; lịch riêng (chỉ người đã lưu sửa) thì không so (client cũ).
 
 ### 4.6 `DELETE /itineraries/{id}` — xoá một lịch
 
@@ -491,3 +493,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) từ chối điểm dừng không có món: `items` thiếu hay rỗng là vi phạm `no-item` và `422 plan-rejected` (mục 3.2 "Món ở mỗi điểm"), như bộ chấm `eval/eval.mjs` đếm `NO_ITEM`. Trước đây điểm đó được lưu với tiền 0. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client); `check` và lúc đọc không đổi. |
 | 16 Dec 2026 | Rời nhóm, bị mời ra hay xoá nhóm (`docs/contract/trips.md` 4.8, 4.10) xoá lịch trong nhóm: của người ra, hoặc của cả nhóm. Trước đây xoá nhóm chỉ làm lịch rời nhóm (`tripId` = `null`). |
 | 23 Dec 2026 | Sửa cùng nhau: mọi thành viên của nhóm `PUT` được lịch của nhóm (trước đây chỉ người đã lưu, thành viên nhận `404`); thành viên không đổi `tripId`, người đã lưu hay cuộc chat. Thêm `version`, `updatedBy`, `canEdit` trong Itinerary, `version` trong body của `PUT` và lỗi `409 itinerary-conflict` (problem type mới) kèm `current`. Thêm cảnh báo `public-holiday` (mục 3.2 "Ngày lễ"), `session` trong body (mục 3.2 "Phiên lập lịch") và `POST /plan-sessions` (4.8). Không breaking cho client cũ: trường mới, `version` tuỳ chọn. `DELETE` không đổi. |
+| 24 Dec 2026 | 4.5: `PUT` lịch của một nhóm không có `version` → `409 itinerary-conflict` kèm `current` (trước đây lưu đè không so), để hai thành viên không bao giờ đè nhau mà không biết. Web của repo này luôn gửi `version`; lịch riêng không đổi. |
