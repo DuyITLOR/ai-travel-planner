@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { DataCredits } from '@/components/DataCredits';
 import { ArrowLeftIcon } from '@/components/icons/ArrowLeftIcon';
 import { BuildingIcon } from '@/components/icons/BuildingIcon';
+import { ClockIcon } from '@/components/icons/ClockIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
@@ -14,6 +15,7 @@ import { LogoMark } from '@/components/LogoMark';
 import {
   ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
+  ADMIN_METRICS_PATH,
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
   ADMIN_REPORTS_PATH,
@@ -78,6 +80,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
               ADMIN_BUSINESSES_PATH,
               ADMIN_REPORTS_PATH,
               ADMIN_AGENT_PATH,
+              ADMIN_METRICS_PATH,
             ]}
             className={appStyles.navLink}
           >
@@ -99,6 +102,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <NavLink href={ADMIN_AGENT_PATH} className={appStyles.navLink}>
             <SparkleIcon size={22} />
             <span className={appStyles.navLabel}>Nhật ký Agent</span>
+          </NavLink>
+          <NavLink href={ADMIN_METRICS_PATH} className={appStyles.navLink}>
+            <ClockIcon size={22} />
+            <span className={appStyles.navLabel}>Chỉ số</span>
           </NavLink>
         </nav>
         <Link href={EXPLORE_PATH} className={`${appStyles.navLink} ${styles.backLink}`}>

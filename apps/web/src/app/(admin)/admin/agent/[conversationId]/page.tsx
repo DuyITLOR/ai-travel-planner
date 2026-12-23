@@ -5,7 +5,8 @@ import { ApiProblem, fetchAgentConversation } from '@/lib/admin/api';
 import { ADMIN_AGENT_PATH } from '@/lib/auth/routes';
 import styles from '../../admin.module.css';
 import { LOAD_FAILED, formatTime, load } from '../../load';
-import { TraceTimeline, formatMs, outcomeIsGood, outcomeLabel } from '../TraceTimeline';
+import { RunLogs } from '../RunLogs';
+import { TraceTimeline, formatMs, limitLabel, outcomeIsGood, outcomeLabel } from '../TraceTimeline';
 
 const number = new Intl.NumberFormat('vi-VN');
 
@@ -99,6 +100,9 @@ function RunItem({ run }: { run: AgentRun }) {
         <span className={`${styles.badge} ${outcomeIsGood(run.outcome) ? '' : styles.badgeWarn}`}>
           {outcomeLabel(run.outcome)}
         </span>
+        {run.limitHit !== null && (
+          <span className={`${styles.badge} ${styles.badgeDanger}`}>Chạm giới hạn</span>
+        )}
         <span className={styles.meta}>
           <time dateTime={run.startedAt}>{formatTime(run.startedAt)}</time> ·{' '}
           {formatMs(run.elapsedMs)}
@@ -109,6 +113,12 @@ function RunItem({ run }: { run: AgentRun }) {
         <dd>
           <code className={styles.code}>{run.runId}</code>
         </dd>
+        <dt>Kế hoạch</dt>
+        <dd>
+          {run.planSeq === null ? 'Không ghi (lượt cũ)' : `Kế hoạch thứ ${String(run.planSeq + 1)}`}
+        </dd>
+        <dt>Giới hạn</dt>
+        <dd>{run.limitHit === null ? 'Không chạm' : limitLabel(run.limitHit)}</dd>
         <dt>Tin kết thúc lượt</dt>
         <dd>{run.messageId === null ? 'Không lưu được' : `#${run.messageId}`}</dd>
         <dt>Model</dt>
@@ -123,6 +133,7 @@ function RunItem({ run }: { run: AgentRun }) {
         </dd>
       </dl>
       <TraceTimeline run={run} />
+      <RunLogs logs={run.logs} runId={run.runId} />
     </article>
   );
 }

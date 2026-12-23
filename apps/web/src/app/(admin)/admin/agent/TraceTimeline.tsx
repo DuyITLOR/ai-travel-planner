@@ -26,6 +26,19 @@ export function outcomeLabel(outcome: string): string {
   return OUTCOME_LABEL.get(outcome) ?? outcome;
 }
 
+const LIMIT_LABEL: ReadonlyMap<string, string> = new Map([
+  ['tool-calls', 'Hết lượt gọi tool (12 của kế hoạch, hay 7 của bước đề xuất)'],
+  ['deadline', 'Hết 90 giây của kế hoạch'],
+  ['repairs', 'Hết 2 vòng sửa mà lịch còn vi phạm'],
+  ['plan-spent', 'Kế hoạch đã hết phần của bước đề xuất'],
+  ['server-schedule', 'Lịch do server tự xếp'],
+]);
+
+/** `limitHit` là chuỗi mở (agent.md 4.10): giá trị web chưa biết thì hiện nguyên mã. */
+export function limitLabel(limit: string): string {
+  return LIMIT_LABEL.get(limit) ?? limit;
+}
+
 /** Kết quả tốt (không lỗi, không quá giờ) hiện màu thường, còn lại màu cảnh báo. */
 export function outcomeIsGood(outcome: string): boolean {
   return ['question', 'candidates', 'complete'].includes(outcome);

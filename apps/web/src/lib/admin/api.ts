@@ -9,6 +9,8 @@ import {
   AdminReport,
   AdminReports,
   type AdminReviewInput,
+  AgentAlerts,
+  AgentMetrics,
   type ApplicationStatus,
   BusinessFlag,
   Businesses,
@@ -99,4 +101,14 @@ export function fetchAgentConversation(conversationId: string) {
     `/admin/agent-conversations/${id(conversationId)}`,
     AdminAgentConversationDetail,
   );
+}
+
+/** Mục 5.13: chỉ số của `hours` giờ gần nhất (1–168). */
+export function fetchAgentMetrics(hours: number) {
+  return call('GET', `/admin/agent-metrics?hours=${String(hours)}`, AgentMetrics);
+}
+
+/** Mục 5.14. */
+export function fetchAgentAlerts() {
+  return call('GET', '/admin/alerts', AgentAlerts);
 }

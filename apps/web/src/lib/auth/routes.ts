@@ -30,6 +30,8 @@ export const ADMIN_AGENT_PATH = `${ADMIN_PATH}/agent`;
 export function adminAgentConversationPath(conversationId: string): string {
   return `${ADMIN_AGENT_PATH}/${encodeURIComponent(conversationId)}`;
 }
+/** Chỉ số các lượt Agent, SLO và lịch sử alert (admin.md 5.13, 5.14). */
+export const ADMIN_METRICS_PATH = `${ADMIN_PATH}/metrics`;
 /** Khám phá địa điểm, khách xem được. */
 export const EXPLORE_PATH = '/explore';
 
