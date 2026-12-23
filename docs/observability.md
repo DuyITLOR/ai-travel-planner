@@ -16,6 +16,8 @@ cost); `docs/contract/admin.md` 5.13–5.16 (the admin endpoints).
 | The dashboard              | `/admin/metrics` (`GET /admin/agent-metrics?hours=1..168`)                                |
 | The alert history          | `/admin/metrics`, bottom table (`GET /admin/alerts`); table `agent_alerts`                |
 | Alert notifications        | the webhook in `ALERT_WEBHOOK_URL` (Discord-compatible), when it is set                   |
+| Planning sessions          | `/admin/sessions` (`GET /admin/plan-sessions?hours=1..168`); table `plan_sessions`        |
+| Place reports of one run   | **Báo cáo từ lịch này** on `/admin/agent/<conversationId>` (`?conversationId=` of 5.11)   |
 
 Only admins (`profiles.is_admin`) see `/admin`. `agent_runs` and `agent_alerts` have RLS on and no
 policy: only the api reads and writes them.
@@ -47,6 +49,24 @@ What a turn logs: one `model call` line per request to the model (time, outcome,
 time), and warnings (a profile or feed that could not be read, a message that could not be
 saved). Log lines never hold a prompt, a name, an email or text a user typed.
 
+### Planning sessions and place reports
+
+A planning session runs from opening `/itinerary` to pressing Save (docs/contract/itineraries.md
+4.8). Each step writes one line with ids and counts only:
+
+| `message`               | `fields`                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------- |
+| `plan session opened`   | `session_id`                                                                                      |
+| `plan session check`    | `session_id`, `violations` (a `POST /itineraries/check` that found some)                         |
+| `plan session rejected` | `session_id`, `violations` (a save refused with `422 plan-rejected`)                              |
+| `plan session saved`    | `session_id`, `mode`, `elapsed_ms`, `edits`, `violations_blocked`, `itinerary_id`, `conversation_id` |
+| `place report filed`    | `report_id`, `place_id`, `reason`, `itinerary_id`, `conversation_id` (docs/contract/admin.md 4.3) |
+
+`/admin/sessions` shows the same sessions with the median time to Save for each mode and the
+agent-to-manual ratio. A report filed from a saved itinerary keeps that itinerary's
+`conversation_id`, so `grep '"conversation_id":"<id>"'` on stdout finds the agent run's lines and
+the reports against the plan it built.
+
 ### Every log line of one run
 
 1. Open **Nhật ký Agent** (`/admin/agent`), paste a run id or a conversation id, press **Tìm**.
@@ -54,7 +74,7 @@ saved). Log lines never hold a prompt, a name, an email or text a user typed.
    **Log của lượt**: the lines written during that turn, in order (at most 200, each value cut to
    2 KiB).
 3. The same lines are on stdout with that `run_id`, e.g.
-   `docker logs atp-api 2>&1 | grep '"run_id":"0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650"'`.
+   `docker logs travel-api 2>&1 | grep '"run_id":"0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650"'`.
 
 Lines written after the turn's trace is saved (a failed trace save, `slo alert fired`) are only on
 stdout, still with the turn's `run_id`.
@@ -150,7 +170,8 @@ webhook message are from real turns.
 
 - Log lines and the webhook text hold ids, names of tools, times, counts, tokens and rule codes:
   no prompt, no name, no email, no text a user typed (tests: `apps/api/tests/agent_run_logs.rs`,
-  `apps/api/tests/slo_alert.rs`).
+  `apps/api/tests/slo_alert.rs`, `apps/api/tests/plan_sessions_contract.rs`,
+  `apps/api/tests/place_report_run_link.rs`). `plan_sessions` holds ids, counts and times only.
 - The admin pages show a conversation's owner display name and the messages users typed: those
   are admin views of user data, not logs, and only admins can open them.
 - `ALERT_WEBHOOK_URL` holds the webhook's secret: it lives only in the api's env (`deploy/.env` on

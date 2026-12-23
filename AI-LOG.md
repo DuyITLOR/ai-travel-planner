@@ -1373,3 +1373,65 @@ do nothing` against the unique index, webhook only when a row comes back); the l
   `.shell[data-sidebar] a` rule (removed; the top bar's links keep the text colour).
 - **Checked:** web typecheck, lint, 397 tests; the overview, metrics, agent trace and reports pages at desktop
   width. Not checked: phone width (Chrome refused to resize the window below the desktop size).
+
+## 2026-12-24 — PA#5: editing together, report → run log, holidays, version footer, planning sessions (Đạt)
+
+**Tool:** Claude Code (Opus 5.5), as the implementer of `docs/plans/pa5-remaining-scope.md` (its "Challenge" section
+wins where it differs).
+
+- **Asked for:** the remaining PA#5 gaps: members edit a group itinerary with a version check, a place report filed
+  from an itinerary reaches the agent run that built it, a `public-holiday` warning for any date, the api commit in
+  the footer, and planning sessions (time from opening a request to Save) for the admin.
+- **Built:** contracts first (`itineraries.md` 4.5, 4.8, `itinerary-conflict`; `agent.md` 4.5 "Ngày lễ"; `admin.md`
+  4.3, 5.11 `?conversationId=`, 5.17); one migration (`version`, `updated_by` set by a trigger that refuses a
+  non-saver moving the row, member policies, report link columns, two reasons, `plan_sessions`); Rust stores,
+  handlers and 5 new test files; Zod schemas; web: Sửa for members with the 409 warning (Xem bản mới / Giữ bản
+  của tôi), the report dialog sends `itineraryId`, the admin "Phiên lập lịch" page and "Báo cáo từ lịch này",
+  the footer version in `<Suspense>`.
+- **Done differently:** `AdminStore` got a new defaulted method for `?conversationId=` instead of a changed
+  `place_reports` signature (a test file implements the trait); the agent's edits are counted in the wizard
+  ("Chọn lại điểm", "Dựng lại"), `DraftReview` is unchanged; `main.rs` unchanged (`AppState::new` wires the
+  session store).
+- **Checked:** `pnpm format && pnpm lint && pnpm typecheck && pnpm test` green (836 Rust, 205 shared, 416 web tests).
+  The migration and the screens were checked afterwards (next entry).
+
+## 2026-12-24 — PA#5: migration, browser check, post-mortem and the manual-vs-agent tooling (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session; Claude in Chrome for the Supabase SQL editor and the screens.
+
+- **Migration:** `20261223162404_pa5_scope.sql` read in full before running it (additive only; the trigger skips
+  rows changed by a foreign key cascade). Pre-check in the SQL editor: not applied yet, `place_reports_reason_check`
+  and `private.is_trip_member` exist. Run in one transaction with its `schema_migrations` row. Verified: 2 new
+  columns on `itineraries` and on `place_reports`, the trigger, 3 member policies, `plan_sessions` with RLS on,
+  0 policies, `authenticated` cannot select it, every existing itinerary at version 1.
+- **Browser check (local web and api, production database):** `/itinerary` opened → `plan session opened`; a manual
+  plan on 1 Jan 2027 showed the holiday warning before and after Save; Save → `plan session saved` (mode, elapsed,
+  edits); the same plan opened in two tabs, saved in tab A (version 2), then saved from tab B → the conflict
+  warning naming who saved and when, with **Xem bản mới** / **Giữ bản của tôi**, nothing overwritten; a stop of an
+  agent plan reported as `too_far` → `place report filed` line, the admin list's **Xem nhật ký Agent** link, and
+  **Báo cáo từ lịch này (1)** on that run; `/admin/sessions` listed both sessions; footer "Phiên bản local". At
+  390 px no page scrolls sideways (measured in a 390 px frame; Chrome would not shrink the window).
+- **Changed (the assistant got it wrong, caught by a log line):** the implementer counted an edit on every change
+  of the title, request, days or target, i.e. every keystroke, and once more from React's double effect run in
+  development. The first `plan session saved` line said `"edits":27` for one added stop and one ticket. Now only a
+  change of the schedule counts, compared with the previous value; the rerun logged `"edits":2`.
+- **Changed (found by reading the saved row):** a plan started for a group and switched to "Tự nhập" in the manual
+  builder still sent the group's total and lowest cap, so the solo plan was saved with a 1.000đ cap per person.
+  This was older than PA#5. The builder now drops the group fields when a plan opened for a group is switched to
+  solo; the rerun saved the 200.000đ cap typed in the form.
+- **Post-mortem:** `docs/postmortem/2026-12-13-save-skipped-pinned-places.md`, a real production bug (Save accepted a
+  schedule without the pinned places). The timeline was drafted from `git log`, the PRs and the CI and deploy runs,
+  and every entry was checked against them. The impact came from a read-only production query (appendix).
+  Detection says our latency alert would not catch it today: a schedule missing a pin is saved fast.
+- **Manual against agent:** `docs/manual-vs-agent.md` (10 requests from the dev set, alternating order) and
+  `scripts/manual-vs-agent.mjs`. The script reads `GET /admin/plan-sessions` with an admin token from the
+  environment and pairs the 20 saves with the requests in procedure order, stopping on a mode that does not match.
+  It writes the table, the raw `plan session …` lines (from `--log`), the median ratio and the verdict. It was
+  tried on made-up sessions only; the timed runs are still to do.
+- **Docs:** PA5.md filled where the facts exist (footer version, migrations by SQL editor, scope, observability,
+  SLO, the alert that fired, post-mortem link); SELF_ASSESSMENT_REPORT.md for PA#5 (the PA#4 one moved to
+  `docs/pa4/`); container name `travel-api` fixed in `docs/observability.md`.
+- **Checked:** `pnpm format:check`, `lint`, `typecheck`, `test` all green (836 Rust, 205 shared, 416 web tests).
+- **Left open:** the 10 × 2 timed runs; a working model key, then the measured cost of one plan from
+  `/admin/metrics`; tag `pa5`, deploy it and rehearse the rollback on the VM; the recording; close the rehearsal
+  alert; resolve the two `[test PA5]` place reports and delete the `[test PA5]` itinerary.
