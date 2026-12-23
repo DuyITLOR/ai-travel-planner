@@ -2,14 +2,14 @@
 //! `InMemoryCompanionStore` in tests (injected with `AppState::with_companions`, so tests reach
 //! no network).
 
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Mutex};
+use std::{cmp::Reverse, collections::HashMap, future::Future, pin::Pin, sync::Mutex};
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::model::{
     BLOCKS_MAX, Block, CANDIDATES_MAX, Candidate, Lookup, Report, ReportInput, ReportReason,
-    ReportStatus, Standing, Traits,
+    ReportStatus, SEARCH_ROWS_MAX, Standing, Traits,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +27,16 @@ pub type StoreResult<T> = Result<T, StoreError>;
 pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = StoreResult<T>> + Send + 'a>>;
 
 /// Every call acts as `user`: writes only ever touch that user's own rows, and other users'
-/// travel profiles are read only as `private.companion_candidates()` returns them.
+/// travel profiles are read only as `private.companion_candidates()` and
+/// `private.search_companions()` return them.
 pub trait CompanionStore: Send + Sync {
     /// Sets the caller's `is_public`; `TravelProfileNotFound` without a travel profile.
     fn set_public(&self, user: Uuid, is_public: bool) -> StoreFuture<'_, bool>;
     /// The caller's standing and, when public, the candidates (section 4.2).
     fn lookup(&self, user: Uuid) -> StoreFuture<'_, Lookup>;
+    /// The caller's standing and, when public, the public users whose name has every word of `q`
+    /// (section 4.6), at most `SEARCH_ROWS_MAX`, in the contract's order.
+    fn search(&self, user: Uuid, q: String) -> StoreFuture<'_, Lookup>;
     /// Whom the caller blocked, newest first, at most `BLOCKS_MAX`.
     fn blocks(&self, user: Uuid) -> StoreFuture<'_, Vec<Block>>;
     /// Blocking again keeps `blocked_at`.
@@ -114,10 +118,36 @@ pub enum ReportRefusal {
 }
 
 /// Companions kept in memory, for tests. Follows the rules of
-/// `supabase/migrations/*_create_companions.sql`, `companion_candidates()` included.
+/// `supabase/migrations/*_create_companions.sql`, `companion_candidates()` included, and of
+/// `*_search_companions.sql`.
 #[derive(Default)]
 pub struct InMemoryCompanionStore {
     inner: Mutex<Inner>,
+}
+
+/// `private.fold_name()` for Vietnamese letters: lower case, no marks, `đ` as `d`. Postgres
+/// decomposes any letter; this table covers what the tests need without a Unicode crate.
+fn fold_name(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ'
+            | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => {
+                'e'
+            }
+            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ'
+            | 'ở' | 'ỡ' | 'ợ' => 'o',
+            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => {
+                'u'
+            }
+            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+            'đ' => 'd',
+            other => other,
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -144,6 +174,43 @@ impl Inner {
 
     fn blocked_either_way(&self, a: Uuid, b: Uuid) -> bool {
         self.blocks.contains_key(&(a, b)) || self.blocks.contains_key(&(b, a))
+    }
+
+    fn standing(&self, user: Uuid) -> Standing {
+        match self.profiles.get(&user) {
+            None => Standing::NoTravelProfile,
+            Some(p) if !p.is_public => Standing::NotPublic,
+            Some(p) => Standing::Public(p.traits()),
+        }
+    }
+
+    /// Whom `user` may see, with when their travel profile was saved: the one visibility rule
+    /// of suggestions and search. Empty unless `user` is public.
+    fn visible_to(&self, user: Uuid) -> Vec<(DateTime<Utc>, Candidate)> {
+        if !matches!(self.standing(user), Standing::Public(_)) {
+            return Vec::new();
+        }
+        self.profiles
+            .iter()
+            .filter(|(id, p)| p.is_public && **id != user)
+            .filter(|(id, _)| !self.blocked_either_way(user, **id))
+            .filter_map(|(id, p)| {
+                let account = self
+                    .accounts
+                    .get(id)
+                    .filter(|a| !a.hidden_from_companions)?;
+                Some((
+                    p.updated_at,
+                    Candidate {
+                        user_id: *id,
+                        display_name: account.display_name.clone(),
+                        bio: account.bio.clone(),
+                        avatar_path: None,
+                        traits: p.traits(),
+                    },
+                ))
+            })
+            .collect()
     }
 
     fn record(&self, (reporter, reported): (Uuid, Uuid), r: &StoredReport) -> ReportRecord {
@@ -304,45 +371,36 @@ impl CompanionStore for InMemoryCompanionStore {
     fn lookup(&self, user: Uuid) -> StoreFuture<'_, Lookup> {
         Box::pin(async move {
             let inner = self.lock();
-            let standing = match inner.profiles.get(&user) {
-                None => Standing::NoTravelProfile,
-                Some(p) if !p.is_public => Standing::NotPublic,
-                Some(p) => Standing::Public(p.traits()),
-            };
-            if !matches!(standing, Standing::Public(_)) {
-                return Ok(Lookup {
-                    standing,
-                    candidates: Vec::new(),
-                });
-            }
-            let mut rows: Vec<(DateTime<Utc>, Uuid, Candidate)> = inner
-                .profiles
-                .iter()
-                .filter(|(id, p)| p.is_public && **id != user)
-                .filter(|(id, _)| !inner.blocked_either_way(user, **id))
-                .filter_map(|(id, p)| {
-                    let account = inner
-                        .accounts
-                        .get(id)
-                        .filter(|a| !a.hidden_from_companions)?;
-                    Some((
-                        p.updated_at,
-                        *id,
-                        Candidate {
-                            user_id: *id,
-                            display_name: account.display_name.clone(),
-                            bio: account.bio.clone(),
-                            avatar_path: None,
-                            traits: p.traits(),
-                        },
-                    ))
-                })
-                .collect();
-            rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut rows = inner.visible_to(user);
+            rows.sort_by_key(|(updated_at, c)| (Reverse(*updated_at), c.user_id));
             rows.truncate(CANDIDATES_MAX);
             Ok(Lookup {
-                standing,
-                candidates: rows.into_iter().map(|(_, _, c)| c).collect(),
+                standing: inner.standing(user),
+                candidates: rows.into_iter().map(|(_, c)| c).collect(),
+            })
+        })
+    }
+
+    fn search(&self, user: Uuid, q: String) -> StoreFuture<'_, Lookup> {
+        Box::pin(async move {
+            let inner = self.lock();
+            let folded = fold_name(&q);
+            let words: Vec<&str> = folded.split_whitespace().collect();
+            let phrase = words.join(" ");
+            let mut rows: Vec<(String, Candidate)> = inner
+                .visible_to(user)
+                .into_iter()
+                .map(|(_, c)| (fold_name(&c.display_name), c))
+                .filter(|(name, _)| !words.is_empty() && words.iter().all(|w| name.contains(w)))
+                .collect();
+            rows.sort_by(|(a, x), (b, y)| {
+                let key = |name: &str| Reverse(name.starts_with(&phrase));
+                (key(a), a, x.user_id).cmp(&(key(b), b, y.user_id))
+            });
+            rows.truncate(SEARCH_ROWS_MAX);
+            Ok(Lookup {
+                standing: inner.standing(user),
+                candidates: rows.into_iter().map(|(_, c)| c).collect(),
             })
         })
     }

@@ -1,23 +1,23 @@
 //! Travel companions: docs/contract/companions.md. Checks run in the order of its section 4:
-//! sign-in, `{userId}` shape, not the caller, Content-Type, size, JSON, fields, write.
+//! sign-in, `{userId}` shape, not the caller, Content-Type, size, JSON, fields or `?q`, write.
 
 use axum::{
     body::Body,
-    extract::{Path, State, rejection::PathRejection},
+    extract::{Path, Query, State, rejection::PathRejection},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use uuid::Uuid;
 
-use super::posts::{json_response, read_object, validation};
+use super::posts::{Params, json_response, param, read_object, validation};
 use crate::{
     AppState,
     auth::AuthUser,
     companions::{
         self, Scorer,
         model::{
-            BlockView, BlocksView, ReportView, SettingsView, Standing, SuggestionState,
-            SuggestionsView, parse_report, parse_settings,
+            BlockView, BlocksView, ReportView, SearchView, SettingsView, Standing, SuggestionState,
+            SuggestionsView, parse_report, parse_search, parse_settings,
         },
         store::StoreError,
     },
@@ -126,6 +126,26 @@ pub async fn suggestions(
         }
     };
     json_response(StatusCode::OK, &view)
+}
+
+/// 4.6 `GET /companions/search?q=`. Never scored, so the model is not called.
+pub async fn search(
+    State(state): State<AppState>,
+    // 1. Sign-in: `AuthUser` is extracted before the query is read.
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    handle_search(state, user, params)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn handle_search(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
+    // 7. `q`; a query string that cannot be read has none.
+    let params = params.map(|Query(p)| p).unwrap_or_default();
+    let q = parse_search(param(&params, "q")).map_err(validation)?;
+    let lookup = state.companions.search(user, q).await.map_err(to_problem)?;
+    Ok(json_response(StatusCode::OK, &SearchView::new(&lookup)))
 }
 
 /// 4.3 `GET /me/blocks`

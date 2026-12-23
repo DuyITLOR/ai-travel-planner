@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::score::rule_score;
 use crate::{
     posts::model::field_error,
     travel_profile::model::{DailyBudget, FreeTime, INTERESTS, Pace},
@@ -17,6 +18,14 @@ pub const SUGGESTIONS_SHOWN: usize = 20;
 pub const MODEL_CANDIDATES: usize = 30;
 /// Section 5 step 1; the same limit is in `private.companion_candidates()`.
 pub const CANDIDATES_MAX: usize = 100;
+/// Section 3.7 `items`.
+pub const SEARCH_SHOWN: usize = 20;
+/// One row past `SEARCH_SHOWN` tells `hasMore`; the same limit is in
+/// `private.search_companions()`.
+pub const SEARCH_ROWS_MAX: usize = SEARCH_SHOWN + 1;
+/// Section 4.6 `q`, in code points; a display name has at most 40.
+pub const SEARCH_QUERY_MIN: usize = 2;
+pub const SEARCH_QUERY_MAX: usize = 40;
 /// Section 4.3.
 pub const BLOCKS_MAX: i64 = 200;
 /// Section 4.5 `detail`.
@@ -65,7 +74,8 @@ impl Traits {
     }
 }
 
-/// Another public user, as `private.companion_candidates()` returns them.
+/// Another public user, as `private.companion_candidates()` and `private.search_companions()`
+/// return them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub user_id: Uuid,
@@ -83,8 +93,8 @@ pub enum Standing {
     Public(Traits),
 }
 
-/// What the store reads for one `GET /companions/suggestions`; `candidates` is empty unless
-/// the caller is public.
+/// What the store reads for one `GET /companions/suggestions` or `GET /companions/search`;
+/// `candidates` is empty unless the caller is public.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
     pub standing: Standing,
@@ -257,6 +267,24 @@ pub fn parse_report(obj: &Map<String, Value>) -> Result<ReportInput, Vec<Value>>
     }
 }
 
+/// Section 4.6: `q` without the whitespace around it.
+pub fn parse_search(q: Option<&str>) -> Result<String, Vec<Value>> {
+    let q = q.unwrap_or_default().trim();
+    if q.chars().any(char::is_control) {
+        return Err(vec![field_error(
+            "?q",
+            "must not contain control characters",
+        )]);
+    }
+    if !(SEARCH_QUERY_MIN..=SEARCH_QUERY_MAX).contains(&q.chars().count()) {
+        return Err(vec![field_error(
+            "?q",
+            &format!("must be {SEARCH_QUERY_MIN} to {SEARCH_QUERY_MAX} characters"),
+        )]);
+    }
+    Ok(q.to_string())
+}
+
 // ---------- views (section 3) ----------
 
 fn timestamp(t: DateTime<Utc>) -> String {
@@ -337,6 +365,72 @@ impl SuggestionsView {
             is_public: true,
             items: items.iter().map(SuggestionView::new).collect(),
             scored_by,
+        }
+    }
+}
+
+/// Section 3.6.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionMatchView {
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub bio: Option<String>,
+    pub avatar_path: Option<String>,
+    pub shared_interests: Vec<&'static str>,
+    pub pace: Option<Pace>,
+    pub daily_budget: Option<DailyBudget>,
+    pub reasons: Vec<Reason>,
+}
+
+impl CompanionMatchView {
+    /// What `found` shares with `me`. The rule score is left out: a search does not score
+    /// (section 3.6).
+    pub fn new(me: &Traits, found: &Candidate) -> Self {
+        let rules = rule_score(me, &found.traits);
+        Self {
+            user_id: found.user_id,
+            display_name: found.display_name.clone(),
+            bio: found.bio.clone(),
+            avatar_path: found.avatar_path.clone(),
+            shared_interests: rules.shared_interests,
+            pace: found.traits.pace,
+            daily_budget: found.traits.daily_budget,
+            reasons: rules.reasons,
+        }
+    }
+}
+
+/// Section 3.7.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchView {
+    pub state: SuggestionState,
+    pub is_public: bool,
+    pub items: Vec<CompanionMatchView>,
+    pub has_more: bool,
+}
+
+impl SearchView {
+    pub fn new(lookup: &Lookup) -> Self {
+        let (state, items) = match &lookup.standing {
+            Standing::NoTravelProfile => (SuggestionState::NeedsTravelProfile, Vec::new()),
+            Standing::NotPublic => (SuggestionState::NotPublic, Vec::new()),
+            Standing::Public(me) => (
+                SuggestionState::Ok,
+                lookup
+                    .candidates
+                    .iter()
+                    .take(SEARCH_SHOWN)
+                    .map(|c| CompanionMatchView::new(me, c))
+                    .collect(),
+            ),
+        };
+        Self {
+            state,
+            is_public: state == SuggestionState::Ok,
+            has_more: lookup.candidates.len() > items.len(),
+            items,
         }
     }
 }
@@ -447,6 +541,18 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(parse_report(&obj(json!({ "reason": "spam", "detail": "a\u{0}b" }))).is_err());
         assert!(parse_report(&obj(json!({ "reason": "spam", "detail": "a\n\tb" }))).is_ok());
+    }
+
+    #[test]
+    fn a_search_is_trimmed_and_counted_in_code_points() {
+        assert_eq!(parse_search(Some("  Tuấn Kiệt ")), Ok("Tuấn Kiệt".into()));
+        assert!(parse_search(Some("ấn")).is_ok());
+        assert!(parse_search(Some(&"ấ".repeat(SEARCH_QUERY_MAX))).is_ok());
+        for bad in ["", "   ", " ấ ", "a\u{0}b", "a\nb"] {
+            assert!(parse_search(Some(bad)).is_err(), "{bad:?}");
+        }
+        assert!(parse_search(Some(&"a".repeat(SEARCH_QUERY_MAX + 1))).is_err());
+        assert!(parse_search(None).is_err());
     }
 
     #[test]
