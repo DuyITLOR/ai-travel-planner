@@ -21,7 +21,7 @@ import {
   ADMIN_REPORTS_PATH,
   EXPLORE_PATH,
 } from '@/lib/auth/routes';
-import { beVietnamPro, lora } from '@/lib/fonts';
+import { inter } from '@/lib/fonts';
 import { fetchMe } from '@/lib/posts/api';
 import { avatarUrl } from '@/lib/posts/image';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
@@ -33,6 +33,7 @@ import { HeaderAccount } from '@/app/(app)/HeaderAccount';
 import { NavLink } from '@/app/(app)/NavLink';
 import { SidebarToggle } from '@/app/(app)/SidebarToggle';
 import styles from './admin.module.css';
+import { AdminCrumb } from './AdminCrumb';
 
 export const metadata: Metadata = { title: 'Quản trị · AI Travel Planner' };
 
@@ -57,17 +58,14 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const name = me.displayName || user.email?.split('@')[0] || 'Admin';
 
   return (
-    <AppShell
-      initial={sidebar}
-      className={`${appStyles.shell} ${styles.shell} ${beVietnamPro.className}`}
-    >
+    <AppShell initial={sidebar} className={`${appStyles.shell} ${styles.shell} ${inter.className}`}>
       <aside id="app-sidebar" className={appStyles.sidebar}>
         <div className={appStyles.sideHead}>
           <Link href={ADMIN_PATH} className={appStyles.brand}>
             <LogoMark size={32} className={appStyles.brandMark} />
             <span className={`${appStyles.brandText} ${styles.brandText}`}>
-              Quản trị
-              <span className={styles.brandSub}>AI Travel Planner</span>
+              AI Travel Planner
+              <span className={styles.brandSub}>Quản trị hệ thống</span>
             </span>
           </Link>
           <SidebarToggle className={appStyles.sideToggle} />
@@ -114,20 +112,18 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         </Link>
       </aside>
       <div className={appStyles.content}>
-        <div className={appStyles.topbar}>
+        <div className={`${appStyles.topbar} ${styles.topbar}`}>
+          <AdminCrumb />
           <HeaderAccount
             email={user.email ?? ''}
             name={name}
             avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath ?? null)}
           />
         </div>
-        <main className={appStyles.main}>
-          <header className={styles.head}>
-            <h1 className={`${styles.title} ${lora.className}`}>Quản trị</h1>
-          </header>
-          {children}
-        </main>
-        <DataCredits />
+        <main className={`${appStyles.main} ${styles.main}`}>{children}</main>
+        <div className={styles.credits}>
+          <DataCredits />
+        </div>
       </div>
     </AppShell>
   );

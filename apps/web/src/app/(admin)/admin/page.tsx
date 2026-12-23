@@ -48,14 +48,20 @@ export default async function AdminOverviewPage() {
   ];
 
   return (
-    <section aria-label="Việc đang chờ" className={styles.cards}>
-      {cards.map((c) => (
-        <Link key={c.href} href={c.href} className={styles.countCard}>
-          <span className={styles.count}>{c.count}</span>
-          <span className={styles.countLabel}>{c.label}</span>
-          <span className={styles.countHint}>{c.hint}</span>
-        </Link>
-      ))}
+    <section aria-labelledby="admin-overview" className={styles.block}>
+      <h2 id="admin-overview" className={styles.blockTitle}>
+        Tổng quan
+      </h2>
+      <p className={styles.meta}>Các việc đang chờ admin xử lý. Bấm vào một ô để mở danh sách.</p>
+      <div className={styles.cards}>
+        {cards.map((c) => (
+          <Link key={c.href} href={c.href} className={styles.countCard}>
+            <span className={styles.count}>{c.count}</span>
+            <span className={styles.countLabel}>{c.label}</span>
+            <span className={styles.countHint}>{c.hint}</span>
+          </Link>
+        ))}
+      </div>
     </section>
   );
 }
