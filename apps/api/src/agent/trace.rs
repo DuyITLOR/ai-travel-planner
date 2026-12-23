@@ -13,12 +13,25 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::llm::Usage;
+use crate::logging::LogLine;
 
 /// Section 4.10 `kind` of a step.
 pub const MODEL: &str = "model";
 pub const TOOL: &str = "tool";
 pub const VALIDATOR: &str = "validator";
 pub const REPAIR: &str = "repair";
+
+/// Section 4.10 `limitHit`: the limit that stopped a turn.
+/// A tool call refused: past the plan's 12, or past the 7 of its suggest turns.
+pub const LIMIT_TOOL_CALLS: &str = "tool-calls";
+/// The plan's 90 seconds ran out.
+pub const LIMIT_DEADLINE: &str = "deadline";
+/// The 2 repair rounds ran out while the schedule still broke a rule.
+pub const LIMIT_REPAIRS: &str = "repairs";
+/// The plan's suggest share was spent when the turn began.
+pub const LIMIT_PLAN_SPENT: &str = "plan-spent";
+/// The server built the schedule by code.
+pub const LIMIT_SERVER_SCHEDULE: &str = "server-schedule";
 
 /// The turn a run belongs to: section 4.1 or 4.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +135,7 @@ struct Inner {
     started: Instant,
     steps: Vec<Step>,
     outcome: Option<&'static str>,
+    limit_hit: Option<&'static str>,
 }
 
 impl Default for Trace {
@@ -142,6 +156,7 @@ impl Trace {
                 started: Instant::now(),
                 steps: Vec::new(),
                 outcome: None,
+                limit_hit: None,
             })),
         }
     }
@@ -232,6 +247,11 @@ impl Trace {
         self.lock().outcome = Some(outcome);
     }
 
+    /// Section 4.10 `limitHit`: the first limit the turn reached; a later one never replaces it.
+    pub fn set_limit(&self, limit: &'static str) {
+        self.lock().limit_hit.get_or_insert(limit);
+    }
+
     /// What the turn has recorded so far, with its totals counted from the steps.
     pub fn summary(&self) -> TraceSummary {
         let inner = self.lock();
@@ -252,6 +272,7 @@ impl Trace {
         TraceSummary {
             elapsed_ms: millis(inner.started, Instant::now()),
             outcome: inner.outcome,
+            limit_hit: inner.limit_hit,
             tool_calls,
             model_calls: count(MODEL),
             repair_rounds: count(REPAIR),
@@ -269,6 +290,8 @@ pub struct TraceSummary {
     pub elapsed_ms: u64,
     /// `None` when the run never finished (it was dropped at `agent_turn_timeout`).
     pub outcome: Option<&'static str>,
+    /// Section 4.10 `limitHit`; `None` when no limit stopped the turn.
+    pub limit_hit: Option<&'static str>,
     pub tool_calls: usize,
     pub model_calls: usize,
     pub repair_rounds: usize,
@@ -308,6 +331,8 @@ pub struct RunMeta {
     pub turn: Turn,
     pub started_at: DateTime<Utc>,
     pub model: Option<String>,
+    /// Section 4.10 `planSeq`: which plan of the conversation the turn belongs to (4.4).
+    pub plan_seq: u32,
 }
 
 fn count(n: usize) -> u64 {
@@ -337,6 +362,53 @@ impl RunRecord {
             prompt_tokens: summary.prompt_tokens,
             completion_tokens: summary.completion_tokens,
             steps: summary.steps,
+        }
+    }
+}
+
+/// A run with what section 4.10 added to `agent_runs` after its first version: the plan, the
+/// limit that stopped it and its log lines. Rows written before carry the defaults.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TracedRun {
+    #[serde(flatten)]
+    pub record: RunRecord,
+    /// `None` for a run recorded before `plan_seq` existed.
+    #[serde(default)]
+    pub plan_seq: Option<u32>,
+    #[serde(default)]
+    pub limit_hit: Option<String>,
+    #[serde(default)]
+    pub logs: Vec<LogLine>,
+}
+
+impl From<RunRecord> for TracedRun {
+    /// A run as a row written before plans, limits and logs were recorded.
+    fn from(record: RunRecord) -> Self {
+        Self {
+            record,
+            plan_seq: None,
+            limit_hit: None,
+            logs: Vec::new(),
+        }
+    }
+}
+
+impl TracedRun {
+    /// The row a finished turn writes: its record, its plan, its limit and its captured logs.
+    pub fn finished(
+        meta: RunMeta,
+        summary: TraceSummary,
+        outcome: &str,
+        message_id: Option<i64>,
+        logs: Vec<LogLine>,
+    ) -> Self {
+        let plan_seq = Some(meta.plan_seq);
+        let limit_hit = summary.limit_hit.map(str::to_string);
+        Self {
+            record: RunRecord::new(meta, summary, outcome, message_id),
+            plan_seq,
+            limit_hit,
+            logs,
         }
     }
 }
@@ -372,5 +444,14 @@ mod tests {
         assert_eq!(s.steps[3].detail, json!({ "error": "x" }));
         assert_eq!(s.steps[0].detail, json!({ "seeded": true }));
         assert_eq!(s.steps[5].name, "repair round 1");
+        assert_eq!(s.limit_hit, None);
+    }
+
+    #[test]
+    fn the_first_limit_is_kept() {
+        let trace = Trace::new();
+        trace.set_limit(LIMIT_TOOL_CALLS);
+        trace.set_limit(LIMIT_SERVER_SCHEDULE);
+        assert_eq!(trace.summary().limit_hit, Some(LIMIT_TOOL_CALLS));
     }
 }

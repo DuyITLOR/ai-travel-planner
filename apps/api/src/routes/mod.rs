@@ -123,6 +123,14 @@ pub fn router() -> Router<AppState> {
             "/admin/agent-conversations/{conversation_id}",
             get(admin::agent_conversation).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
+        .route(
+            "/admin/agent-metrics",
+            get(admin::agent_metrics).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
+            "/admin/alerts",
+            get(admin::alerts).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
         // Hồ sơ du lịch: docs/contract/travel-profile.md.
         .route(
             "/me/travel-profile",

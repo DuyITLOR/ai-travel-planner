@@ -22,17 +22,22 @@ use crate::{
     AppState,
     admin::{
         model::{
-            AgentConversationSummaryView, AgentConversationView, parse_application,
-            parse_business_flag, parse_hidden_flag, parse_report_review, parse_review,
+            AgentConversationSummaryView, AgentConversationView, AgentMetricsView, AlertView,
+            parse_application, parse_business_flag, parse_hidden_flag, parse_report_review,
+            parse_review,
         },
         store::{PostQuery, StoreError},
     },
     agent::{
         model::parse_conversation_id,
-        trace_store::{LIST_DEFAULT as TRACE_LIST_DEFAULT, LIST_MAX as TRACE_LIST_MAX, TraceError},
+        trace_store::{
+            ALERTS_MAX, LIST_DEFAULT as TRACE_LIST_DEFAULT, LIST_MAX as TRACE_LIST_MAX, TraceError,
+            WINDOW_RUNS_MAX,
+        },
     },
     auth::AuthUser,
     companions::model::ReportStatus,
+    observe::metrics::{self, Context, Window, month_start},
     posts::model::{ReviewStatus, field_error},
     problem::{Problem, ProblemType},
 };
@@ -571,4 +576,98 @@ async fn handle_agent_conversation(
         StatusCode::OK,
         &AgentConversationView::new(&conversation),
     ))
+}
+
+// ---------- 5.13, 5.14: the agent dashboard and the SLO's alerts ----------
+
+/// admin.md 5.13 `hours`: 1–168 (a week), 24 when absent.
+const HOURS_DEFAULT: u32 = 24;
+const HOURS_MAX: u32 = 168;
+
+fn parse_hours(raw: Option<&str>, errors: &mut Vec<Value>) -> u32 {
+    match raw {
+        None => HOURS_DEFAULT,
+        Some(v) => match v.parse::<u32>() {
+            Ok(n) if (1..=HOURS_MAX).contains(&n) => n,
+            _ => {
+                errors.push(field_error(
+                    "?hours",
+                    &format!("must be an integer from 1 to {HOURS_MAX}"),
+                ));
+                HOURS_DEFAULT
+            }
+        },
+    }
+}
+
+/// 5.13 `GET /admin/agent-metrics`
+pub async fn agent_metrics(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_agent_metrics(state, user, params).await)
+}
+
+async fn handle_agent_metrics(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin, before any check of the query.
+    require_admin(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let hours = parse_hours(param(&params, "hours"), &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let from = to - chrono::TimeDelta::hours(i64::from(hours));
+    let runs = state.traces.window(from, to).await.map_err(trace_problem)?;
+    if runs.len() >= WINDOW_RUNS_MAX {
+        tracing::warn!(hours, max = WINDOW_RUNS_MAX, "the dashboard window was cut");
+    }
+    let month_tokens = state
+        .traces
+        .tokens(month_start(to), to)
+        .await
+        .map_err(trace_problem)?;
+    let slo_durations = state
+        .traces
+        .durations(state.slo.window_from(to), to)
+        .await
+        .map_err(trace_problem)?;
+    let computed = metrics::compute(
+        &runs,
+        Window { from, to, hours },
+        Context {
+            pricing: state.pricing,
+            month_tokens,
+            slo: state.slo,
+            slo_durations: &slo_durations,
+        },
+    );
+    Ok(json_response(
+        StatusCode::OK,
+        &AgentMetricsView::new(&computed),
+    ))
+}
+
+/// 5.14 `GET /admin/alerts`
+pub async fn alerts(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
+    finish(handle_alerts(state, user).await)
+}
+
+async fn handle_alerts(state: AppState, user: Uuid) -> Result<Response, Problem> {
+    // 2. Admin.
+    require_admin(&state, user).await?;
+    let list = state
+        .traces
+        .alerts(ALERTS_MAX)
+        .await
+        .map_err(trace_problem)?;
+    let views: Vec<AlertView> = list.iter().map(AlertView::new).collect();
+    Ok(json_response(StatusCode::OK, &json!({ "alerts": views })))
 }

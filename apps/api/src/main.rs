@@ -7,33 +7,57 @@ use atp_api::{
     build_app,
     config::{
         Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env,
-        agent_prompt_log_from_env, osrm_url_from_env,
+        agent_prompt_log_from_env, alert_webhook_from_env, log_format_from_env, osrm_url_from_env,
+        pricing_from_env, slo_from_env,
     },
     db::Db,
     directions::{source::OsrmSource, store::PgPlaceCoords},
+    logging::{JsonLayer, LogFormat, RunLogLayer, RunLogs},
+    observe::WebhookNotifier,
     weather::system_clock,
 };
-use tracing_subscriber::{EnvFilter, fmt};
+use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // .env chỉ dùng khi chạy local; trên Render biến môi trường đặt trong dashboard.
     dotenvy::dotenv().ok();
-    fmt()
-        .with_env_filter(
-            std::env::var("RUST_LOG")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .and_then(|v| EnvFilter::try_new(v).ok())
-                .unwrap_or_else(|| "atp_api=info,tower_http=info".into()),
-        )
-        .init();
+    // The subscriber starts before `Config`, so `LOG_FORMAT` is read first (agent.md 4.10).
+    let (format, bad_format) = log_format_from_env();
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .and_then(|v| EnvFilter::try_new(v).ok())
+        .unwrap_or_else(|| "atp_api=info,tower_http=info".into());
+    // Every turn's log lines are kept here until its trace is saved (agent.md 4.10 `logs`).
+    let run_logs = RunLogs::default();
+    let registry = tracing_subscriber::registry()
+        .with(filter)
+        .with(RunLogLayer::new(run_logs.clone()));
+    match format {
+        LogFormat::Json => registry.with(JsonLayer::new(std::io::stdout)).init(),
+        LogFormat::Text => registry.with(fmt::layer()).init(),
+    }
+    if let Some(value) = bad_format {
+        tracing::warn!(%value, "LOG_FORMAT is neither json nor text: using json");
+    }
 
     let config = Config::from_env()?;
     let db = Db::connect(config.database_url.as_deref())?;
     let osrm_url = osrm_url_from_env();
     tracing::info!(osrm = %osrm_url, "directions use OSRM");
+    let slo = slo_from_env();
+    tracing::info!(
+        turn_seconds = slo.turn_seconds,
+        target_percent = slo.target_percent,
+        window_minutes = slo.window_minutes,
+        min_turns = slo.min_turns,
+        "agent turn SLO"
+    );
     let mut state = AppState::new(db.clone())
+        .with_run_logs(run_logs)
+        .with_pricing(pricing_from_env())
+        .with_slo(slo)
         .with_auth(JwtVerifier::from_env())
         .with_forecast_rules(true)
         .with_directions(
@@ -68,6 +92,11 @@ async fn main() -> anyhow::Result<()> {
             "AGENT_PROMPT_LOG is set: every model request is appended to this file"
         );
         state = state.with_prompt_log(path);
+    }
+    if let Some(url) = alert_webhook_from_env() {
+        // The URL holds the webhook's secret: only that it is set is logged.
+        tracing::info!("ALERT_WEBHOOK_URL is set: a fired SLO alert is posted to it");
+        state = state.with_notifier(Arc::new(WebhookNotifier::new(url)));
     }
     let app = build_app(&config, state);
 

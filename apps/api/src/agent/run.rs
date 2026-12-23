@@ -28,7 +28,10 @@ use super::{
         Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
         schedule_specs, suggest_specs,
     },
-    trace::{ToolStep, Trace},
+    trace::{
+        LIMIT_DEADLINE, LIMIT_PLAN_SPENT, LIMIT_REPAIRS, LIMIT_SERVER_SCHEDULE, LIMIT_TOOL_CALLS,
+        ToolStep, Trace,
+    },
     validator::{Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, within_opening_hours},
 };
 use crate::{
@@ -740,7 +743,10 @@ async fn plan_step(
             let (ran, search_times) =
                 tokio::time::timeout_at(deadline, progress.run_plan(store, &searches, max_calls))
                     .await
-                    .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
+                    .map_err(|_| {
+                        stats.trace.set_limit(LIMIT_DEADLINE);
+                        AgentError::Failed("deadline reached during a tool".into())
+                    })??;
             // Section 4.4: every tool call of the turn counts toward the 12, the server's
             // searches too, so the model's loop gets what is left of them.
             stats.plan_searches = progress
@@ -812,6 +818,7 @@ pub async fn suggest_traced(
     if share.suggest_share_spent() {
         // Section 4.4 "Lượt 4.1 không còn phần nào": no model call, no failure; the fixed
         // question ends the plan, so the next message starts a new one.
+        stats.trace.set_limit(LIMIT_PLAN_SPENT);
         log_run("suggest", &stats, started, "plan-spent");
         return Ok(SuggestOutcome {
             reply: SuggestReply::Question {
@@ -951,6 +958,7 @@ async fn suggest_inner(
         )
         .await?
         else {
+            stats.trace.set_limit(LIMIT_DEADLINE);
             return deadline_offer(store, briefing, known_request.as_ref(), &messages).await;
         };
 
@@ -958,6 +966,7 @@ async fn suggest_inner(
         // only the text can still be an answer.
         if last_turn && !reply.tool_calls.is_empty() {
             limit_reached = true;
+            stats.trace.set_limit(LIMIT_TOOL_CALLS);
             for call in &reply.tool_calls {
                 stats
                     .trace
@@ -973,6 +982,7 @@ async fn suggest_inner(
                 let called = Instant::now();
                 if stats.tool_calls >= max_calls {
                     limit_reached = true;
+                    stats.trace.set_limit(LIMIT_TOOL_CALLS);
                     stats
                         .trace
                         .tool_call(&call.name, called, refused_step(call));
@@ -1039,6 +1049,7 @@ async fn suggest_inner(
                 let result = match result {
                     Ok(r) => r?,
                     Err(_) => {
+                        stats.trace.set_limit(LIMIT_DEADLINE);
                         return deadline_offer(store, briefing, known_request.as_ref(), &messages)
                             .await;
                     }
@@ -1576,7 +1587,9 @@ async fn schedule_inner(
     // limit by itself), the deadline, or repairs while the plan still breaks a rule.
     let mut limit_reached = false;
     let mut calls_refused = false;
+    let trace = stats.trace.clone();
     let refuse = |calls_refused: &mut bool, warnings: &mut Vec<String>| {
+        trace.set_limit(LIMIT_TOOL_CALLS);
         if !*calls_refused {
             *calls_refused = true;
             warnings.push(format!(
@@ -1611,6 +1624,7 @@ async fn schedule_inner(
         .await?
         else {
             limit_reached = true;
+            stats.trace.set_limit(LIMIT_DEADLINE);
             warnings.push(format!(
                 "Kế hoạch đã hết {} giây (tính cả bước đề xuất điểm); đây là bản lịch tốt nhất \
                  đã có.",
@@ -1746,6 +1760,7 @@ async fn schedule_inner(
     };
     if repairs_spent && !best.violations.is_empty() {
         limit_reached = true;
+        stats.trace.set_limit(LIMIT_REPAIRS);
         warnings.push(format!(
             "Sau {REPAIR_ROUNDS} lần sửa lịch vẫn còn vi phạm; đây là bản nháp tốt nhất."
         ));
@@ -1851,6 +1866,7 @@ fn server_schedule(
     let checking = Instant::now();
     let checked = ctx.check(&draft);
     trace.validator(checking, &rules_of(&checked));
+    trace.set_limit(LIMIT_SERVER_SCHEDULE);
     warnings.push(SERVER_SCHEDULE_WARNING.to_string());
     ScheduleReply {
         text: schedule_text(&checked),

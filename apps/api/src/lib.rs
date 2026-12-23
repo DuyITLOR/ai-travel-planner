@@ -6,8 +6,10 @@ pub mod config;
 pub mod db;
 pub mod directions;
 pub mod itineraries;
+pub mod logging;
 pub mod messages;
 pub mod notebook;
+pub mod observe;
 pub mod plans;
 pub mod posts;
 pub mod problem;
@@ -54,8 +56,10 @@ use crate::{
         store::{PgPlaceCoords, PlaceCoords},
     },
     itineraries::{pg::PgItineraryStore, store::ItineraryStore},
+    logging::RunLogs,
     messages::{pg::PgMessageStore, store::MessageStore},
     notebook::{pg::PgNotebookStore, store::NotebookStore},
+    observe::{Notifier, Pricing, Slo},
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     travel_profile::{pg::PgTravelProfileStore, store::TravelProfileStore},
@@ -124,6 +128,17 @@ pub struct AppState {
     pub weather: Arc<CachedWeather>,
     /// Road routes between itinerary stops (docs/contract/directions.md), cached.
     pub directions: Arc<CachedDirections>,
+    /// The log lines of each running turn (agent.md 4.10 `logs`), filled by the `RunLogLayer`
+    /// that `main` builds on the same handle; empty here, where no layer fills it.
+    pub run_logs: RunLogs,
+    /// Model prices and the monthly cap (agent.md 4.11), for admin.md 5.13.
+    pub pricing: Pricing,
+    /// The SLO judged after each turn (agent.md 4.11).
+    pub slo: Slo,
+    /// Where a fired alert is posted (`ALERT_WEBHOOK_URL`); `None` here: nothing is sent.
+    pub notifier: Option<Arc<dyn Notifier>>,
+    /// The time of the dashboard's window and of the SLO's checks; tests fix it.
+    pub clock: Clock,
 }
 
 impl AppState {
@@ -168,6 +183,11 @@ impl AppState {
                 Arc::new(OpenMeteoSource::new()),
                 system_clock(),
             )),
+            run_logs: RunLogs::default(),
+            pricing: Pricing::default(),
+            slo: Slo::default(),
+            notifier: None,
+            clock: system_clock(),
         }
     }
 
@@ -299,6 +319,33 @@ impl AppState {
 
     pub fn with_agent_context_tokens(mut self, tokens: u64) -> Self {
         self.agent_context_tokens = tokens;
+        self
+    }
+
+    /// The buffer a `RunLogLayer` fills (agent.md 4.10 `logs`).
+    pub fn with_run_logs(mut self, run_logs: RunLogs) -> Self {
+        self.run_logs = run_logs;
+        self
+    }
+
+    pub fn with_pricing(mut self, pricing: Pricing) -> Self {
+        self.pricing = pricing;
+        self
+    }
+
+    pub fn with_slo(mut self, slo: Slo) -> Self {
+        self.slo = slo;
+        self
+    }
+
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    /// The clock of the dashboard and the SLO checks; the turns keep their own start times.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
         self
     }
 

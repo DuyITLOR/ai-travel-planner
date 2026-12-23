@@ -141,3 +141,92 @@ pub fn osrm_url_from_env() -> String {
 fn is_truthy(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")
 }
+
+/// `LOG_FORMAT` (docs/contract/agent.md section 4.10): `json` (the default) or `text`. Read before
+/// the subscriber starts, so a value it does not know is returned to be warned about once it runs.
+pub fn log_format_from_env() -> (crate::logging::LogFormat, Option<String>) {
+    use crate::logging::LogFormat;
+    let Some(raw) = env::var("LOG_FORMAT")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
+        return (LogFormat::Json, None);
+    };
+    if raw.eq_ignore_ascii_case("json") {
+        (LogFormat::Json, None)
+    } else if raw.eq_ignore_ascii_case("text") {
+        (LogFormat::Text, None)
+    } else {
+        (LogFormat::Json, Some(raw))
+    }
+}
+
+/// An integer variable within `range`; unset is `default`, anything else is `default` with a
+/// warning (docs/contract/agent.md section 4.11: a bad value never stops the api).
+fn int_from_env(name: &str, default: i64, range: std::ops::RangeInclusive<i64>) -> i64 {
+    let Some(raw) = env::var(name).ok().filter(|v| !v.trim().is_empty()) else {
+        return default;
+    };
+    match raw.trim().parse::<i64>() {
+        Ok(n) if range.contains(&n) => n,
+        _ => {
+            tracing::warn!(
+                variable = name,
+                value = %raw,
+                default,
+                min = *range.start(),
+                max = *range.end(),
+                "not an integer in range: using the default"
+            );
+            default
+        }
+    }
+}
+
+/// Integers a JavaScript client reads stay within 2^53 − 1.
+const MAX_SAFE_I64: i64 = (1 << 53) - 1;
+
+/// `LLM_PRICE_INPUT_MICROUSD_PER_M`, `LLM_PRICE_OUTPUT_MICROUSD_PER_M`, `LLM_SPEND_CAP_MICROUSD`
+/// (docs/contract/agent.md section 4.11 "Chi phí model"), integer micro-USD.
+pub fn pricing_from_env() -> crate::observe::Pricing {
+    let d = crate::observe::Pricing::default();
+    crate::observe::Pricing {
+        input_micro_usd_per_m: int_from_env(
+            "LLM_PRICE_INPUT_MICROUSD_PER_M",
+            d.input_micro_usd_per_m,
+            0..=MAX_SAFE_I64,
+        ),
+        output_micro_usd_per_m: int_from_env(
+            "LLM_PRICE_OUTPUT_MICROUSD_PER_M",
+            d.output_micro_usd_per_m,
+            0..=MAX_SAFE_I64,
+        ),
+        cap_micro_usd: int_from_env("LLM_SPEND_CAP_MICROUSD", d.cap_micro_usd, 1..=MAX_SAFE_I64),
+    }
+}
+
+/// `SLO_TURN_SECONDS`, `SLO_TARGET_PERCENT`, `SLO_WINDOW_MINUTES`, `SLO_MIN_TURNS`
+/// (docs/contract/agent.md section 4.11).
+pub fn slo_from_env() -> crate::observe::Slo {
+    let d = crate::observe::Slo::default();
+    let get = |name: &str, default: u32, max: i64| {
+        u32::try_from(int_from_env(name, i64::from(default), 1..=max)).unwrap_or(default)
+    };
+    crate::observe::Slo {
+        // Up to an hour; the window up to the dashboard's 168 hours.
+        turn_seconds: get("SLO_TURN_SECONDS", d.turn_seconds, 3600),
+        target_percent: get("SLO_TARGET_PERCENT", d.target_percent, 100),
+        window_minutes: get("SLO_WINDOW_MINUTES", d.window_minutes, 168 * 60),
+        min_turns: get("SLO_MIN_TURNS", d.min_turns, 10_000),
+    }
+}
+
+/// `ALERT_WEBHOOK_URL` (docs/contract/agent.md section 4.11): where a fired alert is posted.
+/// Unset or empty is `None`, the default: no request is ever sent. Never logged.
+pub fn alert_webhook_from_env() -> Option<String> {
+    env::var("ALERT_WEBHOOK_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
