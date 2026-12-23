@@ -331,7 +331,13 @@ impl ItineraryStore for InMemoryItineraryStore {
             if owner != user && input.trip_id != current.input.trip_id {
                 return Err(StoreError::TripNotFound);
             }
-            if expected_version.is_some_and(|v| v != current.version) {
+            // Section 4.5: no version on a group itinerary is a conflict too, since the server
+            // cannot tell which copy the caller read.
+            let stale = match expected_version {
+                Some(v) => v != current.version,
+                None => current.input.trip_id.is_some(),
+            };
+            if stale {
                 return Err(StoreError::Conflict(Box::new(current)));
             }
             inner.may_save(user, &input)?;

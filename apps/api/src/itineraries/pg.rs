@@ -137,8 +137,9 @@ const FIND_KEY_SQL: &str = "select id::text, idempotency_fingerprint::text from 
      where user_id = $1::uuid and idempotency_key = $2";
 
 /// As `INSERT_SQL` without the key, plus `$14` the itinerary id and `$15` the version the
-/// caller read (null: no comparison). The saver or a member of its trip (contract section 4.5);
-/// a member keeps the stored conversation. A stale `$15` matches no row, in this one statement.
+/// caller read (null: no comparison for an itinerary outside a trip, no match for one in a trip).
+/// The saver or a member of its trip (contract section 4.5); a member keeps the stored
+/// conversation. A stale `$15` matches no row, in this one statement.
 const UPDATE_SQL: &str = concat!(
     "update public.itineraries i
         set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
@@ -152,7 +153,8 @@ const UPDATE_SQL: &str = concat!(
         and (i.user_id = $1::uuid
              or exists (select 1 from public.trip_members m
                          where m.trip_id = i.trip_id and m.user_id = $1::uuid))
-        and ($15::bigint is null or i.version = $15::bigint)
+        and (case when $15::bigint is null then i.trip_id is null
+                  else i.version = $15::bigint end)
      returning id::text, ",
     ts!("created_at"),
     ", ",
@@ -596,23 +598,23 @@ impl PgItineraryStore {
     }
 
     /// After an update matched no row: `Conflict` with the stored itinerary when the caller can
-    /// read it and its version is not `expected`, else `NotFound`.
+    /// read it and its version is not `expected` (or, with no `expected`, it is in a trip: section
+    /// 4.5), else `NotFound`.
     async fn why_not_updated(
         tx: &mut Transaction<'static, Postgres>,
         user: Uuid,
         id: Uuid,
         expected: Option<i64>,
     ) -> StoreResult<StoreError> {
-        let Some(expected) = expected else {
-            return Ok(StoreError::NotFound);
-        };
-        let stored: Option<i64> = sqlx::query_scalar(VERSION_SQL)
-            .bind(id.to_string())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(db_error)?;
-        if stored.is_none_or(|v| v == expected) {
-            return Ok(StoreError::NotFound);
+        if let Some(expected) = expected {
+            let stored: Option<i64> = sqlx::query_scalar(VERSION_SQL)
+                .bind(id.to_string())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            if stored.is_none_or(|v| v == expected) {
+                return Ok(StoreError::NotFound);
+            }
         }
         let row: Option<GetRow> = sqlx::query_as(GET_SQL)
             .bind(id.to_string())
@@ -620,10 +622,14 @@ impl PgItineraryStore {
             .fetch_optional(&mut **tx)
             .await
             .map_err(db_error)?;
-        Ok(match row {
-            Some(row) => StoreError::Conflict(Box::new(from_row(row)?)),
-            None => StoreError::NotFound,
-        })
+        let Some(row) = row else {
+            return Ok(StoreError::NotFound);
+        };
+        let current = from_row(row)?;
+        if expected.is_none() && current.input.trip_id.is_none() {
+            return Ok(StoreError::NotFound);
+        }
+        Ok(StoreError::Conflict(Box::new(current)))
     }
 }
 

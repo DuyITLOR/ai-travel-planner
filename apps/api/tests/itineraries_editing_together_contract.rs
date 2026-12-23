@@ -365,23 +365,65 @@ async fn s4_5_two_saves_of_the_same_version_never_both_succeed() {
 }
 
 #[tokio::test]
-async fn s4_5_without_version_the_last_save_wins() {
+async fn s4_5_a_group_itinerary_without_version_is_409_and_nothing_written() {
     let w = world().await;
     let path = saved_into_trip(&w).await;
-    for (user, title) in [(LINH, "Một"), (MINH, "Hai")] {
+    let res = send(
+        &w.app,
+        Method::PUT,
+        &path,
+        LINH,
+        Some(with_version(example(Some(w.trip), "Bản của Linh"), 1)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+
+    // Neither the member nor the saver overwrites the group's copy without saying which one
+    // they read.
+    for user in [MINH, LINH] {
         let res = send(
             &w.app,
             Method::PUT,
             &path,
             user,
-            Some(example(Some(w.trip), title)),
+            Some(example(Some(w.trip), "Không có version")),
         )
         .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        assert_problem(&res, ProblemType::ItineraryConflict);
+        assert_eq!(res.json["current"]["title"], "Bản của Linh");
+        assert_eq!(res.json["current"]["version"], 2);
     }
     let res = send(&w.app, Method::GET, &path, LINH, None).await;
-    assert_eq!(res.json["title"], "Hai");
-    assert_eq!(res.json["version"], 3);
+    assert_eq!(res.json["title"], "Bản của Linh");
+    assert_eq!(res.json["version"], 2);
+}
+
+#[tokio::test]
+async fn s4_5_a_private_itinerary_without_version_is_saved_as_before() {
+    let w = world().await;
+    let res = send(
+        &w.app,
+        Method::POST,
+        "/itineraries",
+        LINH,
+        Some(example(None, "Riêng")),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    let path = format!(
+        "/itineraries/{}",
+        res.json["id"].as_str().unwrap_or_default()
+    );
+    let res = send(
+        &w.app,
+        Method::PUT,
+        &path,
+        LINH,
+        Some(example(None, "Riêng, sửa")),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["version"], 2);
 }
 
 #[tokio::test]
@@ -425,7 +467,7 @@ async fn s4_5_a_member_does_not_move_it_out_of_the_trip() {
 async fn s4_5_a_member_put_keeps_the_conversation() {
     let w = world().await;
     let path = saved_into_trip(&w).await;
-    let mut body = example(Some(w.trip), "Của Minh");
+    let mut body = with_version(example(Some(w.trip), "Của Minh"), 1);
     body["conversationId"] = json!(MINH_CHAT);
     let res = send(&w.app, Method::PUT, &path, MINH, Some(body)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);

@@ -466,6 +466,8 @@ async fn s4_5_a_member_who_did_not_save_it_replaces_it() {
 
     let mut body = example(Some(w.trip));
     body["title"] = json!("Của Minh");
+    // The version MINH read: a group itinerary is never saved without one (section 4.5).
+    body["version"] = json!(1);
     let res = send(&w.app, Method::PUT, &path, MINH, Some(body)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
 
@@ -492,7 +494,9 @@ async fn s4_5_a_put_without_trip_id_takes_it_out_of_the_trip() {
     let w = world(1_000_000).await;
     let id = saved_into_trip(&w).await;
     let path = format!("/itineraries/{id}");
-    let res = send(&w.app, Method::PUT, &path, LINH, Some(example(None))).await;
+    let mut body = example(None);
+    body["version"] = json!(1);
+    let res = send(&w.app, Method::PUT, &path, LINH, Some(body)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.json);
     assert_eq!(res.json["tripId"], Value::Null);
     let res = send(&w.app, Method::GET, &path, MINH, None).await;
