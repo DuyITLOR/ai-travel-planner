@@ -87,6 +87,7 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/agent-metrics`                          | chỉ số các lượt Agent (5.15)       | `GET, HEAD`       |
 | `/admin/alerts`                                 | lịch sử alert của SLO (5.16)       | `GET, HEAD`       |
 | `/admin/plan-sessions`                          | phiên lập lịch và thời gian (5.17) | `GET, HEAD`       |
+| `/admin/logs`                                   | dòng log của api theo id (5.18)    | `GET, HEAD`       |
 
 ## 4. Người dùng
 
@@ -543,6 +544,57 @@ Sai luật → `400 validation` (`?hours`). `200`:
 Số đếm và mili giây là số nguyên ≥ 0; giây và tỉ số là số ≥ 0. Phiên không chứa tên, email hay chữ người dùng gõ,
 ngoài `userName` đọc lúc trả lời.
 
+### 5.18 `GET /admin/logs` — dòng log của api theo một id
+
+Mọi dòng log JSON của api mức `INFO` trở lên (`docs/contract/agent.md` 4.10 "Định dạng log của api"), trong lượt Agent
+hay ngoài lượt, cũng được lưu ở bảng `api_logs` 14 ngày, kèm các UUID dòng đó nhắc tới: `run_id`, `conversation_id`
+của span `agent_turn`, và mọi UUID dạng 36 ký tự có gạch nằm trong `message` hay trong một giá trị của `fields`. Dòng
+lưu là dòng stdout, mỗi `message` và mỗi giá trị của `fields` tối đa 2 KiB (cắt bớt): không tên, email hay chữ người
+dùng gõ. Dòng của chính bộ ghi `api_logs` và của `sqlx` không được lưu. Ghi không bao giờ chặn hay làm lỗi một
+request: khi hàng đợi đầy (10 000 dòng) dòng chỉ còn ở stdout. Không cấu hình database thì không lưu gì. Chỉ api đọc
+và ghi bảng này (RLS bật, không policy nào). Bước 2 (admin) đứng trước kiểm tra query.
+
+| Query   | Luật                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `id`    | không bắt buộc. UUID dạng 36 ký tự có gạch: chỉ các dòng nhắc tới id này (lượt, cuộc chat, phiên lập lịch, lịch, alert, báo cáo, …) |
+| `level` | không bắt buộc. `WARN` (dòng `WARN` và `ERROR`) hoặc `ERROR`                                                               |
+| `hours` | số nguyên 1–168, mặc định 168 (cửa sổ)                                                                                     |
+
+Sai luật → `400 validation` (`?id`, `?level`, `?hours`). `200`: các dòng có `time` trong cửa sổ, `time` mới trước;
+tối đa 500 dòng khi có `id`, 200 dòng khi không có.
+
+```json
+{
+  "from": "2026-12-17T09:00:00.000000Z",
+  "to": "2026-12-24T09:00:00.000000Z",
+  "hours": 168,
+  "id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "level": null,
+  "lines": [
+    {
+      "time": "2026-12-23T08:03:12.456789Z",
+      "level": "INFO",
+      "target": "atp_api::routes::sessions",
+      "message": "plan session saved",
+      "fields": { "session_id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", "mode": "agent", "elapsed_ms": 192333 },
+      "runId": null,
+      "conversationId": null,
+      "turn": null,
+      "ids": ["9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"]
+    }
+  ]
+}
+```
+
+| Trường                            | Luật                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `id`, `level`                     | query đã dùng, `null` khi không có                                                    |
+| `time`                            | lúc ghi dòng                                                                          |
+| `level` của dòng                  | `INFO`, `WARN`, `ERROR` (chuỗi mở)                                                    |
+| `fields`                          | object như dòng stdout                                                                |
+| `runId`, `conversationId`, `turn` | của span `agent_turn` (agent.md 4.10), `null` khi dòng nằm ngoài lượt                 |
+| `ids`                             | các UUID của dòng (chữ thường), không trùng                                           |
+
 ## 6. Thay đổi
 
 Bản sau có thể **thêm** trường vào các tài nguyên, giá trị trạng thái hay `type` lỗi. Client bỏ qua trường lạ và
@@ -556,3 +608,4 @@ xử lý `type` lạ theo `status`.
 | 23 Dec 2026 | Thêm 5.13, 5.14 (đánh số sau 5.11, 5.12 của báo cáo địa điểm) (nhật ký Agent: cuộc chat của mọi người và trace từng lượt), lỗi `conversation-not-found`. |
 | 23 Dec 2026 | 5.14: AgentRun thêm `planSeq`, `limitHit`, `logs`. Thêm 5.15 (chỉ số), 5.16 (lịch sử alert). |
 | 23 Dec 2026 | 4.3: `itineraryId` trong body (báo từ một lịch; báo cáo lưu `itineraryId`, `conversationId` của lịch, dòng log `place report filed`), lý do `too_far`, `not_a_good_fit`. AdminPlaceReport thêm `itineraryId`, `conversationId`. 5.11 thêm `?conversationId=`. Thêm 5.17 (phiên lập lịch). Không breaking: trường, giá trị và query mới. |
+| 24 Dec 2026 | Thêm 5.18 (`GET /admin/logs`): mọi dòng log của api lưu 14 ngày ở `api_logs`, tìm theo một id. Không breaking: endpoint mới, không problem type mới. |

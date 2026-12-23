@@ -995,11 +995,16 @@ lượt.
 
 **Log của lượt** (`logs`): các dòng log ghi trong span `agent_turn` của lượt, theo thứ tự, tối đa 200 dòng, mỗi
 `message` và mỗi giá trị trong `fields` tối đa 2 KiB (cắt bớt). Dòng ghi **sau** khi lượt đã lưu (cảnh báo lưu
-trace thất bại, alert của 4.11) không nằm trong `logs` của lượt, chỉ ở stdout.
+trace thất bại, alert của 4.11) không nằm trong `logs` của lượt; chúng ở stdout và ở `api_logs` (dưới đây).
 
 **Định dạng log của api**: mỗi dòng stdout là một JSON object
 `{ "time", "level", "service": "atp-api", "target", "message", "fields", "run_id"?, "conversation_id"?, "turn"? }`
 (ba trường cuối khi dòng nằm trong span `agent_turn`). `LOG_FORMAT=text` giữ định dạng chữ cũ (để chạy local).
+
+**Dòng log được lưu** (`api_logs`): mọi dòng mức `INFO` trở lên, trong lượt hay ngoài lượt (mở, kiểm, lưu phiên lập
+lịch, báo cáo địa điểm, alert, lúc khởi động, cảnh báo), cũng được lưu 14 ngày với các UUID dòng đó nhắc tới, cùng
+giới hạn 2 KiB như `logs` của lượt. Admin tìm mọi dòng của một `run_id`, cuộc chat, phiên hay id khác qua
+`docs/contract/admin.md` 5.18. Lưu không bao giờ chặn hay làm lỗi lượt hay request.
 
 ### 4.11 SLO và alert
 
@@ -1071,3 +1076,4 @@ US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project kh
 | 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.13, 5.14). Response không đổi. |
 | 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |
 | 23 Dec 2026 | Thêm mã cảnh báo `public-holiday` (4.5 "Ngày lễ"): ngày đi là ngày lễ thì `ruleWarnings` có một cảnh báo không chặn; prompt của 4.1, 4.2 dặn Agent nói về ngày lễ. Không breaking: mã cảnh báo mới, client đã phải chấp nhận mã lạ. |
+| 24 Dec 2026 | 4.10: mọi dòng log `INFO` trở lên của api được lưu 14 ngày ở `api_logs`, tìm theo id qua `admin.md` 5.18. Response không đổi. |
