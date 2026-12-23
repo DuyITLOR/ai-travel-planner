@@ -3,7 +3,7 @@
 -- Mọi thứ trong một transaction và rollback ở cuối: không để lại dữ liệu.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(31);
 
 -- A là người tìm. Những người còn lại mang chữ "zq" trong tên để không lẫn với dữ liệu có sẵn.
 insert into auth.users (id, email, aud, role, raw_user_meta_data) values
@@ -36,6 +36,13 @@ insert into public.travel_profiles (user_id, interests, is_public) values
 select is(private.fold_name('Đặng TUẤN Kiệt'), 'dang tuan kiet', 'Bỏ dấu, chữ thường, đ thành d');
 select is(
   private.fold_name(normalize('Nguyễn Ưởng', nfd)), 'nguyen uong', 'Tên lưu dạng NFD cũng bỏ dấu được'
+);
+select is(
+  private.fold_name(U&'  Tuấn\00A0\3000 Kiệt\2003'), 'tuan kiet',
+  'Khoảng trắng Unicode gộp thành một dấu cách, hai đầu thì bỏ'
+);
+select is(
+  private.fold_name(U&'Tuấn\00A0Kiệt' collate "C"), 'tuan kiet', 'Dưới collation "C" cũng vậy'
 );
 
 -- Tên tìm được, theo thứ tự của hàm.
@@ -71,7 +78,25 @@ select is(pg_temp.found('zq 100%'), '{Zq 100%}', '% khớp chính nó');
 select is(pg_temp.found('zq%kiet'), '{}', '% không phải ký tự đại diện');
 select is(pg_temp.found('zq __'), '{}', '_ không phải ký tự đại diện');
 select is(pg_temp.found(U&'\0300\0301'), '{}', 'q chỉ gồm dấu không khớp ai');
+select is(
+  pg_temp.found(U&'tuan\00A0kiet zq'), '{Tuấn Kiệt Zq}', 'Khoảng trắng không ngắt cũng tách từ'
+);
+select is(pg_temp.found('kiet kiet kiet zq'), '{Tuấn Kiệt Zq}', 'Từ lặp lại không đổi kết quả');
 select is(pg_temp.found('   '), '{}', 'q trống không khớp ai');
+
+-- ---------- Khoảng trắng trong tên đã lưu ----------
+reset role;
+update public.profiles set display_name = U&'  Zq \00A0 Vui'
+  where id = 'f0000000-0000-4000-8000-000000000006';
+update public.profiles set display_name = 'An Zq Vui'
+  where id = 'c0000000-0000-4000-8000-000000000003';
+set local role authenticated;
+select is(
+  pg_temp.found('zq vui'), array[U&'  Zq \00A0 Vui', 'An Zq Vui'],
+  'Tên thừa khoảng trắng vẫn được tính là bắt đầu bằng từ khoá'
+);
+select is(pg_temp.found(U&'zq\3000 \00A0vui'), array[U&'  Zq \00A0 Vui', 'An Zq Vui'],
+  'Khoảng trắng thừa trong q không đổi thứ tự');
 
 -- ---------- Chặn, cả hai chiều ----------
 insert into public.user_blocks (blocker_id, blocked_id)
