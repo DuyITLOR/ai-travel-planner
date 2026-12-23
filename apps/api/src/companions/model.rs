@@ -267,7 +267,8 @@ pub fn parse_report(obj: &Map<String, Value>) -> Result<ReportInput, Vec<Value>>
     }
 }
 
-/// Section 4.6: `q` without the whitespace around it.
+/// Section 4.6: `q` without the whitespace around it, each run of whitespace inside it as one
+/// space, so both stores split the same words. The length counts before that collapse.
 pub fn parse_search(q: Option<&str>) -> Result<String, Vec<Value>> {
     let q = q.unwrap_or_default().trim();
     if q.chars().any(char::is_control) {
@@ -282,7 +283,7 @@ pub fn parse_search(q: Option<&str>) -> Result<String, Vec<Value>> {
             &format!("must be {SEARCH_QUERY_MIN} to {SEARCH_QUERY_MAX} characters"),
         )]);
     }
-    Ok(q.to_string())
+    Ok(q.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 // ---------- views (section 3) ----------
@@ -546,6 +547,13 @@ mod tests {
     #[test]
     fn a_search_is_trimmed_and_counted_in_code_points() {
         assert_eq!(parse_search(Some("  Tuấn Kiệt ")), Ok("Tuấn Kiệt".into()));
+        assert_eq!(
+            parse_search(Some("\u{a0}Tuấn\u{a0}\u{3000} Kiệt")),
+            Ok("Tuấn Kiệt".into())
+        );
+        // The length counts before the inner whitespace collapses.
+        let spaced = format!("a{}b", " ".repeat(SEARCH_QUERY_MAX - 1));
+        assert!(parse_search(Some(&spaced)).is_err());
         assert!(parse_search(Some("ấn")).is_ok());
         assert!(parse_search(Some(&"ấ".repeat(SEARCH_QUERY_MAX))).is_ok());
         for bad in ["", "   ", " ấ ", "a\u{0}b", "a\nb"] {

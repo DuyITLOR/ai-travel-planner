@@ -125,10 +125,12 @@ pub struct InMemoryCompanionStore {
     inner: Mutex<Inner>,
 }
 
-/// `private.fold_name()` for Vietnamese letters: lower case, no marks, `đ` as `d`. Postgres
-/// decomposes any letter; this table covers what the tests need without a Unicode crate.
+/// `private.fold_name()` for Vietnamese letters: lower case, no marks, `đ` as `d`, each run of
+/// whitespace as one space. Postgres decomposes any letter; this table covers what the tests
+/// need without a Unicode crate.
 fn fold_name(text: &str) -> String {
-    text.chars()
+    let letters: String = text
+        .chars()
         .flat_map(char::to_lowercase)
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .map(|c| match c {
@@ -147,7 +149,8 @@ fn fold_name(text: &str) -> String {
             'đ' => 'd',
             other => other,
         })
-        .collect()
+        .collect();
+    letters.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Default)]
@@ -384,9 +387,8 @@ impl CompanionStore for InMemoryCompanionStore {
     fn search(&self, user: Uuid, q: String) -> StoreFuture<'_, Lookup> {
         Box::pin(async move {
             let inner = self.lock();
-            let folded = fold_name(&q);
-            let words: Vec<&str> = folded.split_whitespace().collect();
-            let phrase = words.join(" ");
+            let phrase = fold_name(&q);
+            let words: Vec<&str> = phrase.split_whitespace().collect();
             let mut rows: Vec<(String, Candidate)> = inner
                 .visible_to(user)
                 .into_iter()

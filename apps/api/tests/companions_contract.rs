@@ -1183,6 +1183,24 @@ async fn s4_6_names_match_without_marks_or_case_and_need_every_word() {
 }
 
 #[tokio::test]
+async fn s4_6_whitespace_is_collapsed_in_q_and_in_names() {
+    let (app, _) = app_with_names(&["An Minh Tú", " Minh \u{a0} Tú"]).await;
+    // One space, two spaces, a no-break space, an ideographic space.
+    for q in [
+        "minh+tu",
+        "minh++tu",
+        "minh%C2%A0tu",
+        "%C2%A0minh%E3%80%80tu",
+    ] {
+        assert_eq!(
+            found(&app, LINH, q).await,
+            [" Minh \u{a0} Tú", "An Minh Tú"],
+            "{q}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn s4_6_a_name_starting_with_q_comes_first() {
     let (app, _) = app_with_names(&["Bảo Minh", "Minh Tú", "Minh Anh", "Minh Anh"]).await;
     let res = search(&app, LINH, "?q=minh").await;
