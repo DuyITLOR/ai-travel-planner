@@ -94,8 +94,8 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | Save re-checks the pins of the plan's conversation | Lê Nhựt Duy | Done, `39ef3b6` |
 | Save re-checks the pins of every day's conversation | Lê Nhựt Duy | Done, `fe893ec` |
 | **Detection:** contract tests that fail when Save ignores pins (`itineraries_pins_contract.rs`, `itineraries_day_pins_contract.rs`) | Lê Nhựt Duy | Done, `852a49b`, `7926dcc` |
-| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99); test `apps/api/tests/plan_sessions_contract.rs` |
-| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
+| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99), released with `pa5`; test `apps/api/tests/plan_sessions_contract.rs` |
+| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99), released with `pa5` (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
 | Review habit: a rule added to `agent.md` names every endpoint that must run it, or says why not | Whole team | Open |
 
 ## Appendix: impact query (read-only, run 23 Dec 2026)

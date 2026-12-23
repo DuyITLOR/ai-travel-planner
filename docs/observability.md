@@ -195,6 +195,11 @@ webhook message are from real turns.
   `apps/api/tests/place_report_run_link.rs`). `plan_sessions` holds ids, counts and times only.
 - The admin pages show a conversation's owner display name and the messages users typed: those
   are admin views of user data, not logs, and only admins can open them.
+- `AGENT_PROMPT_LOG` (every model request appended to a file) is for eval runs on a laptop: it is not in
+  `deploy/.env.example` and stays unset on the VM, so no prompt is written anywhere on the deployment. It
+  writes a file, never a log line, and a prompt holds places, interests, times and amounts only.
+- The observer account in `ACCESS.md` reads the observability pages only; it cannot review, hide or change
+  anything.
 - `ALERT_WEBHOOK_URL` holds the webhook's secret: it lives only in the api's env (`deploy/.env` on
   the VPS) and is never logged.
 

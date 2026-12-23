@@ -4,18 +4,20 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Tools
 
-| Tool                   | Used for                                                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                                                    |
-| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, the fixes after a trial grading, these hand-in documents |
-| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run                              |
-| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)                                 |
-| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                                                     |
-| Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                            |
-| Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                          |
-| Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                      |
-| Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                           |
-| Claude Code (Opus 5.5) | PA#5 (Đạt): the admin area's own layout, the agent run trace and the admin agent log (criterion 3); its plan review, fixes and checks              |
+| Tool                   | Used for                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                                                              |
+| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, the fixes after a trial grading, these hand-in documents           |
+| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run                                        |
+| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)                                           |
+| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                                                               |
+| Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                                      |
+| Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                                    |
+| Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                                |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                                     |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): the admin area's own layout, the agent run trace and the admin agent log (criterion 3); its plan review, fixes and checks                        |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): logs, dashboard, SLO and alert, the remaining scope, stored logs and `/admin/logs`, the observer account, the post-mortem, the comparison script |
+| Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
 
 ## Data that leaves our system
 

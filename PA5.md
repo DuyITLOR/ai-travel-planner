@@ -20,6 +20,7 @@ The app runs on an always-on VM, so there is no cold start.
 Both apps run as Docker containers (compose project `travel`, `deploy/docker-compose.yml`) on our own VM. The VM's Caddy terminates HTTPS and proxies to `travel-web:3000` and `travel-api:4000` (`deploy/Caddyfile.travel`). The database and auth are Supabase cloud.
 
 - **Automatic:** merge to `main` → CI passes → `.github/workflows/cd.yml` runs on the self-hosted runner on the VM: it checks out the tested commit and runs `deploy/scripts/deploy.sh`, which builds the images, tags them `travel-<api|web>:<sha>`, exports `GIT_SHA` (reported by `/health` as `commit`), restarts the containers and runs `deploy/scripts/health-check.sh`. Each run is listed under the repo's _Deployments → production_.
+- **The `pa5` tag** is the commit CD built and `/health` reports: after PR #99 is merged and its CD run is green, `git tag pa5 <merge sha>` (the sha `/health` shows) and push the tag; before submitting, `git rev-parse --short pa5` must equal `/health`'s `commit` and the footer.
 - **By hand:** Actions → CD → _Run workflow_ (component `all|api|web`), or on the VM: `deploy/scripts/deploy.sh [api|web|all]`.
 - **Database migrations:** `supabase/migrations`, applied to the cloud project by hand, never from CI. Supabase CLI 3.5.0 `db push` fails on our config (`[inbucket]`), so each file is run in the dashboard SQL editor inside one transaction together with its `supabase_migrations.schema_migrations` row (AI-LOG 2026-12-23). Migrations only add columns, tables and policies, so the release before still runs on the new schema.
 
@@ -105,6 +106,8 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result: median agent ÷ 
 ## Walkthrough recording
 
 <!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5 -->
+
+<!-- TODO after deploy, rollback and alert rehearsals: an AI-LOG entry "PA#5: deploy pa5, rollback and alert rehearsal" with the times, shas, run and alert ids; the post-mortem's follow-ups then cite the merge commit of PR #99. -->
 
 ## Also in this submission
 
