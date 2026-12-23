@@ -1357,3 +1357,19 @@ do nothing` against the unique index, webhook only when a row comes back); the l
   for the Supabase schemas; the report and review flow in headless Chrome against that database. The itinerary
   page was checked there with a sample itinerary, not one read from a database.
 - **Pushed to the cloud database (asked first):** this migration only.
+
+## 2026-12-23 — PA#5: admin console style (Đạt)
+
+**Tool:** Claude Code (Opus 5.5), in the main session; checked in Chrome against the local api and web.
+
+- **Asked for:** an admin area that looks like a professional console and clearly not like the member app.
+- **Built:** `(admin)/admin/admin.module.css` rewritten on the same class names, so no page logic changed: Inter
+  (`lib/fonts.ts`, Vietnamese subset), slate/blue tokens set on the admin `.shell` only, dark sidebar with a side
+  marker for the open item, small radii, KPI cards (label above the number, tabular figures), segmented tabs,
+  uppercase table heads, a dark console for the run logs and payloads; a sticky top bar with the breadcrumb
+  "Bảng quản trị / <mục>" (`AdminCrumb.tsx`) instead of the big serif "Quản trị"; a title on the overview page.
+- **Changed after looking at it in Chrome:** the title sat on the right next to the account card (the app's
+  `.topbar` rule won on load order; now `.topbar.topbar`), and the account name was painted link-blue by the new
+  `.shell[data-sidebar] a` rule (removed; the top bar's links keep the text colour).
+- **Checked:** web typecheck, lint, 397 tests; the overview, metrics, agent trace and reports pages at desktop
+  width. Not checked: phone width (Chrome refused to resize the window below the desktop size).
