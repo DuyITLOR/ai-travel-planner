@@ -117,7 +117,9 @@ function ReportItem({ report }: { report: AdminReport }) {
         <span className={styles.name}>{report.reported.displayName}</span>
         <span className={styles.meta}>bị báo cáo bởi {report.reporter.displayName}</span>
         {report.reportedHidden && (
-          <span className={`${styles.badge} ${styles.badgeDanger}`}>Đang ẩn khỏi gợi ý và tìm kiếm</span>
+          <span className={`${styles.badge} ${styles.badgeDanger}`}>
+            Đang ẩn khỏi gợi ý và tìm kiếm
+          </span>
         )}
       </header>
       <dl className={styles.facts}>
