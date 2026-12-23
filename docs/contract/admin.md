@@ -78,6 +78,8 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/admin/reports/{reportId}/review`              | xử lý báo cáo (5.9)                | `POST`            |
 | `/admin/agent-conversations`                    | cuộc chat Agent của mọi người (5.11) | `GET, HEAD`     |
 | `/admin/agent-conversations/{conversationId}`   | một cuộc chat và trace (5.12)      | `GET, HEAD`       |
+| `/admin/agent-metrics`                          | chỉ số các lượt Agent (5.13)       | `GET, HEAD`       |
+| `/admin/alerts`                                 | lịch sử alert của SLO (5.14)       | `GET, HEAD`       |
 
 ## 4. Người dùng
 
@@ -314,8 +316,89 @@ Giá trị sai luật → `400 validation` (`?limit`, `?id`). `200`: `{ "convers
 | `outcome`                                     | chuỗi mở: `complete`, `draft`, `question`, `candidates`, `timeout`, `agent-unavailable`, `agent-failed`, `store-error`, … |
 | `model`                                       | tên model của gateway lúc lượt chạy, `null` khi không cấu hình                               |
 | `steps`                                       | theo `seq` tăng dần. Mỗi bước: `kind` (chuỗi mở: `model`, `tool`, `repair`, `validator`), `name`, `startMs` (ms từ đầu lượt), `durationMs` (≥ 0), `ok`, `detail` (object, trường theo `kind`, agent.md 4.10) |
+| `planSeq`                                     | kế hoạch thứ mấy của cuộc (agent.md 4.4), từ 0; `null` với lượt ghi trước 23 Dec 2026         |
+| `limitHit`                                    | giới hạn đã dừng lượt (agent.md 4.10), chuỗi mở hoặc `null`                                  |
+| `logs`                                        | các dòng log của lượt (agent.md 4.10), theo thứ tự ghi: `{ "time", "level", "target", "message", "fields" }`, tối đa 200 |
 
 Không có cuộc với id đó, hoặc id không phải UUID → `404 conversation-not-found`.
+
+### 5.13 `GET /admin/agent-metrics` — chỉ số các lượt Agent
+
+Dashboard của nhật ký Agent, tính từ các lượt đã ghi (agent.md 4.10) có `startedAt` trong cửa sổ. Bước 2 (admin)
+đứng trước kiểm tra query.
+
+| Query   | Luật                                  |
+| ------- | ------------------------------------- |
+| `hours` | số nguyên 1–168, mặc định 24 (cửa sổ) |
+
+Sai luật → `400 validation` (`?hours`). `200`:
+
+```json
+{
+  "from": "2026-12-22T09:00:00.000000Z",
+  "to": "2026-12-23T09:00:00.000000Z",
+  "hours": 24,
+  "turns": 42,
+  "plans": 11,
+  "plansPerHour": [{ "hour": "2026-12-23T08:00:00.000000Z", "plans": 3 }],
+  "planSeconds": { "p50": 14.2, "p90": 31.7 },
+  "turnSeconds": { "p50": 5.1, "p90": 12.9 },
+  "toolCalls": { "total": 180, "wellFormed": 176 },
+  "repairRounds": { "total": 6, "runsWithRepairs": 4 },
+  "violationsBlocked": { "total": 7, "byRule": [{ "rule": "outside-opening-hours", "count": 4 }] },
+  "limitStops": { "toolCalls": 1, "deadline": 0, "repairs": 1, "planSpent": 0, "serverSchedule": 0 },
+  "outcomes": [{ "outcome": "complete", "count": 9 }],
+  "tokens": { "prompt": 402113, "completion": 30551 },
+  "spend": { "windowMicroUsd": 196971, "monthMicroUsd": 512004, "capMicroUsd": 5000000 },
+  "slo": {
+    "turnSeconds": 60,
+    "targetPercent": 90,
+    "windowMinutes": 60,
+    "minTurns": 5,
+    "turnsInWindow": 7,
+    "withinPercent": 100,
+    "breached": false
+  }
+}
+```
+
+| Trường              | Luật                                                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `plans`             | số kế hoạch (cuộc, `planSeq`) có một lượt `schedule` trong cửa sổ. Lượt có `planSeq` `null` không tính                     |
+| `plansPerHour`      | theo giờ UTC của lượt `schedule` đầu tiên của kế hoạch, giờ cũ trước; giờ không có kế hoạch nào không có phần tử           |
+| `planSeconds`       | tổng `elapsedMs` các lượt của một kế hoạch (thời gian Agent chạy, không tính lúc người dùng chọn điểm), p50/p90; `null` khi chưa có kế hoạch |
+| `turnSeconds`       | `elapsedMs` của từng lượt, p50/p90; `null` khi không có lượt nào                                                           |
+| `toolCalls`         | số bước `tool` và số bước `tool` có `ok` `true` (cấu trúc đúng)                                                            |
+| `violationsBlocked` | các mã luật ở bước `repair` (bản lịch bị gửi lại), đếm theo mã, nhiều trước                                                 |
+| `limitStops`        | số lượt theo `limitHit`                                                                                                    |
+| `outcomes`          | số lượt theo `outcome`, nhiều trước. Lỗi model là `agent-unavailable`, `agent-failed`; quá giờ là `timeout`                |
+| `spend`             | micro-USD (số nguyên): token × giá mỗi 1M token của cấu hình api (agent.md 4.11). `monthMicroUsd` từ đầu tháng UTC         |
+| `slo`               | SLO của agent.md 4.11 trên cửa sổ của nó tính tới `to`. `withinPercent` `null` khi ít hơn `minTurns` lượt; `breached` khi không `null` và nhỏ hơn `targetPercent` |
+
+Số đếm, token và micro-USD là số nguyên ≥ 0; giây và phần trăm là số ≥ 0.
+
+### 5.14 `GET /admin/alerts` — lịch sử alert
+
+`200`: `{ "alerts": [Alert] }`, `firedAt` mới trước, tối đa 100.
+
+```json
+{
+  "id": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+  "rule": "turn-latency",
+  "firedAt": "2026-12-23T08:15:02.123456Z",
+  "resolvedAt": null,
+  "valuePercent": 60,
+  "targetPercent": 90,
+  "turnSeconds": 60,
+  "windowMinutes": 60,
+  "turnsInWindow": 5,
+  "runId": "0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650",
+  "notified": true
+}
+```
+
+`rule` là chuỗi mở. `runId` là lượt làm alert bắn. `notified`: webhook đã nhận (2xx). Một `rule` có tối đa một
+alert đang mở (`resolvedAt` `null`).
 
 ## 6. Thay đổi
 
@@ -327,3 +410,4 @@ xử lý `type` lạ theo `status`.
 | 22 Dec 2026 | Bản đầu. |
 | 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
 | 23 Dec 2026 | Thêm 5.11, 5.12 (nhật ký Agent: cuộc chat của mọi người và trace từng lượt), lỗi `conversation-not-found`. |
+| 23 Dec 2026 | 5.12: AgentRun thêm `planSeq`, `limitHit`, `logs`. Thêm 5.13 (chỉ số), 5.14 (lịch sử alert). |

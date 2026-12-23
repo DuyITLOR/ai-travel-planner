@@ -977,6 +977,41 @@ tính từ đầu lượt:
 Tool trả `{"error": ...}` vì thiếu dữ liệu (không có dự báo, không đọc được hồ sơ) vẫn là `ok` `true`: chỉ tham
 số sai mới là cấu trúc sai. Bước là chuỗi mở: client bỏ qua `kind` lạ.
 
+**Giới hạn đã dừng lượt** (`limitHit`, chuỗi mở, `null` khi không có): `tool-calls` (một lần gọi tool bị từ chối: quá
+12 của kế hoạch, hay quá phần 7 của các lượt 4.1), `deadline` (hết 90 giây của kế hoạch), `repairs` (hết 2 vòng sửa
+mà lịch còn vi phạm), `plan-spent` (kế hoạch đã hết phần của lượt 4.1 khi lượt bắt đầu), `server-schedule` (lịch do
+server tự xếp). Lượt chạm nhiều giới hạn ghi giới hạn **đầu tiên**. Lượt bị cắt ở 120 giây của route là `outcome`
+`timeout`, không phải `limitHit`.
+
+**Kế hoạch** (`planSeq`): kế hoạch thứ mấy của cuộc theo ranh giới của 4.4, từ 0, cùng cách tính với giới hạn của
+lượt.
+
+**Log của lượt** (`logs`): các dòng log ghi trong span `agent_turn` của lượt, theo thứ tự, tối đa 200 dòng, mỗi
+`message` và mỗi giá trị trong `fields` tối đa 2 KiB (cắt bớt). Dòng ghi **sau** khi lượt đã lưu (cảnh báo lưu
+trace thất bại, alert của 4.11) không nằm trong `logs` của lượt, chỉ ở stdout.
+
+**Định dạng log của api**: mỗi dòng stdout là một JSON object
+`{ "time", "level", "service": "atp-api", "target", "message", "fields", "run_id"?, "conversation_id"?, "turn"? }`
+(ba trường cuối khi dòng nằm trong span `agent_turn`). `LOG_FORMAT=text` giữ định dạng chữ cũ (để chạy local).
+
+### 4.11 SLO và alert
+
+**SLO**: 90% lượt (4.1 và 4.2) kết thúc trong 60 giây, tính trên các lượt có `startedAt` trong 60 phút gần nhất,
+chỉ xét khi cửa sổ có ít nhất 5 lượt. Các số là cấu hình của api: `SLO_TURN_SECONDS` (60), `SLO_TARGET_PERCENT`
+(90), `SLO_WINDOW_MINUTES` (60), `SLO_MIN_TURNS` (5). Giá trị sai thì api ghi cảnh báo và dùng mặc định.
+
+**Alert** `turn-latency`: sau mỗi lượt đã ghi vào `agent_runs`, api tính SLO. Vi phạm mà chưa có alert đang mở thì
+ghi một dòng `agent_alerts` (lúc bắn, phần trăm đạt, ngưỡng, số lượt, `runId` của lượt vừa xong) và một dòng log
+`WARN` `slo alert fired` có `alert_id`; tối đa một alert đang mở mỗi `rule`, kể cả khi hai lượt xong cùng lúc. SLO
+đạt lại thì alert đang mở được đóng (`resolvedAt`). Khi `ALERT_WEBHOOK_URL` được đặt, alert vừa bắn được gửi
+`POST` JSON `{ "content": "..." }` (dạng webhook của Discord) chỉ gồm tên luật, các con số, `runId` và thời điểm,
+không bao giờ có tên, email hay chữ người dùng gõ; `notified` là webhook trả 2xx. Tính SLO, ghi alert và gửi webhook
+không bao giờ làm lượt hay tin của nó lỗi; lỗi chỉ được log.
+
+**Chi phí model**: token × giá mỗi 1M token theo micro-USD (số nguyên): `LLM_PRICE_INPUT_MICROUSD_PER_M` (300000 =
+US$0.30), `LLM_PRICE_OUTPUT_MICROUSD_PER_M` (2500000 = US$2.50), so với `LLM_SPEND_CAP_MICROUSD` mỗi tháng (5000000 =
+US$5). Chỉ để hiển thị (admin.md 5.13): cap cứng vẫn là project không gắn billing (README).
+
 ## 5. Thay đổi
 
 - Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
@@ -1027,3 +1062,4 @@ số sai mới là cấu trúc sai. Bước là chuỗi mở: client bỏ qua `k
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
 | 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
 | 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.11, 5.12). Response không đổi. |
+| 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |
