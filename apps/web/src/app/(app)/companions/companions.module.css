@@ -126,6 +126,65 @@
   transform: translateX(18px);
 }
 
+/* ---------- Ô tìm theo tên ---------- */
+.searchForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.searchLabel {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brand-dark);
+}
+
+.searchRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.searchInput {
+  box-sizing: border-box;
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.searchInput::placeholder {
+  color: var(--ink-muted);
+}
+
+.searchInput[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.searchInput:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.searchError {
+  margin: 0;
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.found {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Gợi ý ---------- */
 .results {
   display: flex;
