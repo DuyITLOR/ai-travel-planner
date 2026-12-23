@@ -1,18 +1,23 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { COMPANIONS_PATH } from '@/lib/auth/routes';
 import styles from './companions.module.css';
 import { SuggestionsLink } from './SuggestionsLink';
+import { readSearch } from './search';
 
 /**
  * Ô tìm người theo tên (docs/contract/companions.md mục 4.6): form GET, nên từ khoá nằm ở `?q=` và
  * còn nguyên khi trang tải lại sau một lần chặn hay báo cáo.
  */
-export function SearchForm({ q, error }: { q: string; error: string | null }) {
+export function SearchForm({ q, error: pageError }: { q: string; error: string | null }) {
   const inputId = useId();
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  // Báo từ khoá sai ngay lúc bấm Tìm: gửi đi thì trang phải tải lại gợi ý (có thể chờ model) rồi mới báo.
+  // Lỗi gắn với `q` của trang lúc đó, nên `q` đổi (Xoá tìm kiếm, Back/Forward) là hết.
+  const [rejected, setRejected] = useState<{ pageQ: string; message: string } | null>(null);
+  const error = rejected?.pageQ === q ? rejected.message : pageError;
   // Xoá xong thì link vừa bấm biến mất: đưa focus về ô tìm thay vì để rơi về đầu trang.
   const cleared = useRef(false);
   useEffect(() => {
@@ -20,7 +25,19 @@ export function SearchForm({ q, error }: { q: string; error: string | null }) {
     cleared.current = false;
   }, [q]);
   return (
-    <form action={COMPANIONS_PATH} role="search" className={styles.searchForm}>
+    <form
+      action={COMPANIONS_PATH}
+      role="search"
+      className={styles.searchForm}
+      onSubmit={(e) => {
+        const message = readSearch(inputRef.current?.value).error;
+        setRejected(message === null ? null : { pageQ: q, message });
+        if (message !== null) {
+          e.preventDefault();
+          inputRef.current?.focus();
+        }
+      }}
+    >
       <label htmlFor={inputId} className={styles.searchLabel}>
         Tìm người theo tên
       </label>
@@ -29,7 +46,7 @@ export function SearchForm({ q, error }: { q: string; error: string | null }) {
           // Ô không điều khiển: `q` của URL đổi (Xoá tìm kiếm, Back/Forward) thì dựng lại ô.
           key={q}
           ref={inputRef}
-          autoFocus={error !== null}
+          autoFocus={pageError !== null}
           id={inputId}
           name="q"
           type="search"
