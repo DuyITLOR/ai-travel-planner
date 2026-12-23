@@ -261,7 +261,26 @@ export const AgentRunStep = z
   .passthrough();
 export type AgentRunStep = z.infer<typeof AgentRunStep>;
 
-/** Mục 5.12 AgentRun. `outcome` là chuỗi mở; `messageId` `null` khi tin không lưu được. */
+/**
+ * Một dòng log của lượt (agent.md 4.10 `logs`): `level` như `INFO`, `WARN`; `fields` là các trường
+ * của dòng, đọc lỏng.
+ */
+export const AgentRunLogLine = z
+  .object({
+    time: z.string(),
+    level: z.string(),
+    target: z.string(),
+    message: z.string(),
+    fields: z.record(z.unknown()),
+  })
+  .passthrough();
+export type AgentRunLogLine = z.infer<typeof AgentRunLogLine>;
+
+/**
+ * Mục 5.12 AgentRun. `outcome` và `limitHit` là chuỗi mở; `messageId` `null` khi tin không lưu được;
+ * `planSeq` `null` với lượt ghi trước khi có kế hoạch. Ví dụ AgentRun của contract không có
+ * `planSeq`, `limitHit`, `logs`, nên ba trường này thiếu thì đọc như lượt cũ.
+ */
 export const AgentRun = z
   .object({
     runId: z.string(),
@@ -277,6 +296,9 @@ export const AgentRun = z
     promptTokens: nonNegativeInt,
     completionTokens: nonNegativeInt,
     steps: z.array(AgentRunStep),
+    planSeq: nonNegativeInt.nullable().default(null),
+    limitHit: z.string().nullable().default(null),
+    logs: z.array(AgentRunLogLine).default([]),
   })
   .passthrough();
 export type AgentRun = z.infer<typeof AgentRun>;
@@ -295,3 +317,90 @@ export const AdminAgentConversationDetail = z
   })
   .passthrough();
 export type AdminAgentConversationDetail = z.infer<typeof AdminAgentConversationDetail>;
+
+// ---------- Chỉ số và alert của Agent (mục 5.13, 5.14; docs/contract/agent.md 4.11) ----------
+
+/** Mục 5.13: cửa sổ `hours` 1–168, mặc định 24 (cũng là `HOURS_*` của apps/api/src/routes/admin.rs). */
+export const AGENT_METRICS_HOURS_DEFAULT = 24;
+export const AGENT_METRICS_HOURS_MAX = 168;
+
+/** Micro-USD: số nguyên, không bao giờ số thực (agent.md 4.11). */
+const microUsd = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+/** Giây và phần trăm: số ≥ 0, có thể lẻ. */
+const nonNegative = z.number().min(0);
+
+const Percentiles = z
+  .object({ p50: nonNegative.nullable(), p90: nonNegative.nullable() })
+  .passthrough();
+
+/** `GET /admin/agent-metrics` (mục 5.13). `outcome` và `rule` là chuỗi mở. */
+export const AgentMetrics = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    turns: nonNegativeInt,
+    plans: nonNegativeInt,
+    plansPerHour: z.array(z.object({ hour: z.string(), plans: nonNegativeInt }).passthrough()),
+    planSeconds: Percentiles,
+    turnSeconds: Percentiles,
+    toolCalls: z.object({ total: nonNegativeInt, wellFormed: nonNegativeInt }).passthrough(),
+    repairRounds: z
+      .object({ total: nonNegativeInt, runsWithRepairs: nonNegativeInt })
+      .passthrough(),
+    violationsBlocked: z
+      .object({
+        total: nonNegativeInt,
+        byRule: z.array(z.object({ rule: z.string(), count: nonNegativeInt }).passthrough()),
+      })
+      .passthrough(),
+    limitStops: z
+      .object({
+        toolCalls: nonNegativeInt,
+        deadline: nonNegativeInt,
+        repairs: nonNegativeInt,
+        planSpent: nonNegativeInt,
+        serverSchedule: nonNegativeInt,
+      })
+      .passthrough(),
+    outcomes: z.array(z.object({ outcome: z.string(), count: nonNegativeInt }).passthrough()),
+    tokens: z.object({ prompt: nonNegativeInt, completion: nonNegativeInt }).passthrough(),
+    spend: z
+      .object({ windowMicroUsd: microUsd, monthMicroUsd: microUsd, capMicroUsd: microUsd })
+      .passthrough(),
+    slo: z
+      .object({
+        turnSeconds: nonNegativeInt,
+        targetPercent: nonNegativeInt,
+        windowMinutes: nonNegativeInt,
+        minTurns: nonNegativeInt,
+        turnsInWindow: nonNegativeInt,
+        withinPercent: nonNegative.max(100).nullable(),
+        breached: z.boolean(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+export type AgentMetrics = z.infer<typeof AgentMetrics>;
+
+/** Mục 5.14 Alert. `rule` là chuỗi mở; `resolvedAt` `null` khi alert còn mở. */
+export const AgentAlert = z
+  .object({
+    id: z.string(),
+    rule: z.string(),
+    firedAt: z.string(),
+    resolvedAt: z.string().nullable(),
+    valuePercent: nonNegative.max(100),
+    targetPercent: nonNegativeInt,
+    turnSeconds: nonNegativeInt,
+    windowMinutes: nonNegativeInt,
+    turnsInWindow: nonNegativeInt,
+    runId: z.string(),
+    notified: z.boolean(),
+  })
+  .passthrough();
+export type AgentAlert = z.infer<typeof AgentAlert>;
+
+/** `GET /admin/alerts` (mục 5.14). */
+export const AgentAlerts = z.object({ alerts: z.array(AgentAlert) }).passthrough();
+export type AgentAlerts = z.infer<typeof AgentAlerts>;
