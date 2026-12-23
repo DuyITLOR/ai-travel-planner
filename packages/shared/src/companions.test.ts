@@ -3,12 +3,16 @@ import { describe, expect, it } from 'vitest';
 import {
   Block,
   Blocks,
+  COMPANION_SEARCH_MAX,
+  CompanionMatch,
+  CompanionSearchQuery,
   CompanionSettings,
   REPORT_DETAIL_MAX,
   REPORT_REASONS,
   Report,
   ReportInput,
   SUGGESTION_REASONS,
+  SearchResult,
   Suggestion,
   Suggestions,
 } from './companions';
@@ -91,6 +95,38 @@ describe('ví dụ trong contract (docs/contract/companions.md mục 3)', () => 
     expect(Suggestions.safeParse({ ...base, scoredBy: 'ai' }).success).toBe(false);
     const many = Array.from({ length: 21 }, () => suggestion());
     expect(Suggestions.safeParse({ ...base, items: many }).success).toBe(false);
+  });
+});
+
+describe('tìm theo tên (mục 3.6, 3.7, 4.6)', () => {
+  it('CompanionMatch trong contract parse được và không có score', () => {
+    const match = CompanionMatch.parse(exampleAfter('### 3.6 CompanionMatch'));
+    expect(match.displayName).toBe('Minh');
+    expect(match).not.toHaveProperty('score');
+  });
+
+  it('SearchResult nhận ba state, từ chối thiếu hasMore và hơn 20 người', () => {
+    for (const state of ['needs-travel-profile', 'not-public', 'ok']) {
+      const r = SearchResult.safeParse({ state, isPublic: false, items: [], hasMore: false });
+      expect(r.success, state).toBe(true);
+    }
+    const base = { state: 'ok', isPublic: true, items: [] };
+    expect(SearchResult.safeParse(base).success).toBe(false);
+    const many = Array.from({ length: 21 }, () => suggestion());
+    expect(SearchResult.safeParse({ ...base, items: many, hasMore: true }).success).toBe(false);
+  });
+
+  it('q bỏ khoảng trắng hai đầu và đếm theo code point', () => {
+    expect(CompanionSearchQuery.parse('  Tuấn Kiệt ')).toBe('Tuấn Kiệt');
+    expect(CompanionSearchQuery.safeParse('😀'.repeat(COMPANION_SEARCH_MAX)).success).toBe(true);
+    expect(CompanionSearchQuery.safeParse('😀').success).toBe(false);
+  });
+
+  it('từ chối q ngắn, dài và có ký tự điều khiển', () => {
+    const long = 'a'.repeat(COMPANION_SEARCH_MAX + 1);
+    for (const q of ['', '   ', ' a ', long, 'a\u0000b', 'a\nb']) {
+      expect(CompanionSearchQuery.safeParse(q).success, JSON.stringify(q)).toBe(false);
+    }
   });
 });
 
