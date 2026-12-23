@@ -114,11 +114,14 @@ describe('tìm theo tên (mục 3.6, 3.7, 4.6)', () => {
     expect(SearchResult.safeParse(base).success).toBe(false);
     const many = Array.from({ length: 21 }, () => suggestion());
     expect(SearchResult.safeParse({ ...base, items: many, hasMore: true }).success).toBe(false);
+    const full = { ...base, items: many.slice(0, 20), hasMore: true };
+    expect(SearchResult.parse(full).items).toHaveLength(20);
   });
 
   it('q bỏ khoảng trắng hai đầu và đếm theo code point', () => {
     expect(CompanionSearchQuery.parse('  Tuấn Kiệt ')).toBe('Tuấn Kiệt');
     expect(CompanionSearchQuery.safeParse('😀'.repeat(COMPANION_SEARCH_MAX)).success).toBe(true);
+    expect(CompanionSearchQuery.parse('ấn')).toBe('ấn');
     expect(CompanionSearchQuery.safeParse('😀').success).toBe(false);
   });
 
