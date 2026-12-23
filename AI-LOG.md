@@ -1435,3 +1435,34 @@ wins where it differs).
 - **Left open:** the 10 × 2 timed runs; a working model key, then the measured cost of one plan from
   `/admin/metrics`; tag `pa5`, deploy it and rehearse the rollback on the VM; the recording; close the rehearsal
   alert; resolve the two `[test PA5]` place reports and delete the `[test PA5]` itinerary.
+
+## 2026-12-24 — PA#5: required version on group plans, stored logs and /admin/logs (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session, the `implementer` subagent for the log store (plan
+`docs/plans/pa5-log-search.md`); Claude in Chrome for the Supabase SQL editor.
+
+- **Changed (a review of 4.5 found it):** a `PUT` without `version` still saved over a group plan, so a client that
+  left the field out could overwrite another member's save silently, which is what part 7 must not do. Contract first
+  (`39a42db`): on a group itinerary a missing or null version is `409 itinerary-conflict`; private plans unchanged.
+  Then `180ace0`: the in-memory store and the SQL `UPDATE` (`case when $15 is null then trip_id is null else
+version = $15 end`). The old test "without version the last save wins" was replaced by two (group → 409 and nothing
+  written; private → saved as before), and three member tests now send `version: 1`.
+- **Changed (caught by CI on PR #99):** the `agent run` line written on a timeout had no `run_id`, so the trace test
+  for a timed-out turn failed in CI (run 51394075678) but not locally, depending on which line was captured
+  first. `55db9b8` adds `run_id` to that line.
+- **Logs outside a turn:** only a turn's lines were kept (with its run); a `plan session …`, `place report filed` or
+  `slo alert fired` line lived only on the container's stdout. Contract `admin.md` 5.18 and `agent.md` 4.10
+  (`0d38359`), migration `20261224090000_api_logs.sql` (`0bc90b0`), a tracing layer that sends every `INFO`+ line
+  with the UUIDs it names to `api_logs` in batches without blocking a request, deletes lines older than 14 days,
+  and `GET /admin/logs?id=&level=` (`bbc64e4`); page **Log hệ thống** linked from sessions and run pages (`46fdade`).
+  The implementer did not add the model name to each trace step in the api because that needed a test edit; the
+  page shows the run's model on each model step instead (`df9d5b2`).
+- **Migration:** read in full, run in the SQL editor in one transaction with its `schema_migrations` row. Verified:
+  applied, RLS on, 0 policies, `authenticated` cannot select, 3 indexes. A local api against the cloud database then
+  stored `plan session opened` for session `c995e7d5-…`, found by `ids @> array[…]`.
+- **Docs:** `deploy/.env.example` lists the log, price, cap, SLO and webhook variables; the post-mortem timeline
+  quotes the CI and deploy log lines it relies on, and the entry whose report was not kept says so;
+  `docs/manual-vs-agent.md` says how to repeat a request on later dates; PA5.md names the model and the cost of one
+  plan and says the rehearsal's `slo alert fired` line was not kept.
+- **Left open:** the same as the entry above, and the `[test PA5]` and "Đi chơi Thứ Tư 2026-12-30" itineraries to
+  delete.
