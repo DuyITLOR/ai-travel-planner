@@ -386,7 +386,7 @@
   align-self: center;
 }
 
-/* ---------- Nhật ký Agent (admin.md 5.11, 5.12) ---------- */
+/* ---------- Nhật ký Agent (admin.md 5.13, 5.14) ---------- */
 .search {
   display: flex;
   flex-direction: column;
@@ -562,7 +562,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------- Chỉ số Agent (admin.md 5.13, 5.14) ---------- */
+/* ---------- Chỉ số Agent (admin.md 5.15, 5.16) ---------- */
 .tile {
   display: flex;
   flex-direction: column;

@@ -1,10 +1,15 @@
 import Link from 'next/link';
 import { fetchAdminOverview } from '@/lib/admin/api';
-import { ADMIN_BUSINESSES_PATH, ADMIN_POSTS_PATH, ADMIN_REPORTS_PATH } from '@/lib/auth/routes';
+import {
+  ADMIN_BUSINESSES_PATH,
+  ADMIN_PLACE_REPORTS_HREF,
+  ADMIN_POSTS_PATH,
+  ADMIN_REPORTS_PATH,
+} from '@/lib/auth/routes';
 import styles from './admin.module.css';
 import { LOAD_FAILED, load } from './load';
 
-/** Tổng quan: ba việc đang chờ (docs/contract/admin.md mục 5.1). */
+/** Tổng quan: các việc đang chờ (docs/contract/admin.md mục 5.1). */
 export default async function AdminOverviewPage() {
   const overview = await load('overview', fetchAdminOverview());
   if (!overview) {
@@ -31,8 +36,14 @@ export default async function AdminOverviewPage() {
     {
       href: ADMIN_REPORTS_PATH,
       count: overview.openReports,
-      label: 'Báo cáo chưa xử lý',
+      label: 'Báo cáo người dùng chưa xử lý',
       hint: 'Báo cáo người dùng từ Bạn đồng hành',
+    },
+    {
+      href: ADMIN_PLACE_REPORTS_HREF,
+      count: overview.openPlaceReports,
+      label: 'Báo cáo địa điểm chưa xử lý',
+      hint: 'Giá, giờ mở cửa, địa chỉ… bị báo sai',
     },
   ];
 

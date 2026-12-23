@@ -191,6 +191,10 @@ impl InMemoryPostStore {
         self.lock().profiles.get(&id).cloned()
     }
 
+    pub fn place_name(&self, id: &str) -> Option<String> {
+        self.lock().places.get(id).map(|p| p.name.clone())
+    }
+
     pub fn place_exists(&self, id: &str) -> bool {
         self.lock().places.contains_key(id)
     }

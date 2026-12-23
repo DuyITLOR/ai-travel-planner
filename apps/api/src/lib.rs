@@ -98,7 +98,7 @@ pub struct AppState {
     pub places: Arc<dyn PlaceStore>,
     /// The agent's chat history (docs/contract/agent.md sections 4.6, 4.7).
     pub conversations: Arc<dyn ConversationStore>,
-    /// The traces of agent turns (docs/contract/agent.md 4.10), read by admins (admin.md 5.11).
+    /// The traces of agent turns (docs/contract/agent.md 4.10), read by admins (admin.md 5.13).
     pub traces: Arc<dyn TraceStore>,
     /// The agent's model; `None` until `LLM_GATEWAY_*` is configured (`503 agent-unavailable`).
     pub model: Option<Arc<dyn ChatModel>>,
@@ -131,7 +131,7 @@ pub struct AppState {
     /// The log lines of each running turn (agent.md 4.10 `logs`), filled by the `RunLogLayer`
     /// that `main` builds on the same handle; empty here, where no layer fills it.
     pub run_logs: RunLogs,
-    /// Model prices and the monthly cap (agent.md 4.11), for admin.md 5.13.
+    /// Model prices and the monthly cap (agent.md 4.11), for admin.md 5.15.
     pub pricing: Pricing,
     /// The SLO judged after each turn (agent.md 4.11).
     pub slo: Slo,

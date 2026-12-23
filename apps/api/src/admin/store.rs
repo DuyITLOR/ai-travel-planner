@@ -13,8 +13,10 @@ use chrono::{DateTime, Duration, SecondsFormat, TimeZone, Utc};
 use uuid::Uuid;
 
 use super::model::{
-    AdminApplication, AdminPost, AdminReport, Application, BUSINESSES_MAX, Business, BusinessFlag,
-    CompanionVisibility, Decision, LIST_MAX, NewApplication, Overview, ReportReview, Review,
+    AdminApplication, AdminPlaceReport, AdminPost, AdminReport, Application, BUSINESSES_MAX,
+    Business, BusinessFlag, CompanionVisibility, Decision, LIST_MAX, NewApplication,
+    NewPlaceReport, Overview, PlaceReport, PlaceReportReason, PlaceReportReview, ReportReview,
+    Review,
 };
 use crate::{
     companions::{
@@ -23,7 +25,7 @@ use crate::{
     },
     posts::{
         memory::{InMemoryPostStore, ReviewRefusal, ReviewedPost},
-        model::{Author, Profile, ReviewStatus},
+        model::{Author, PlaceRef, Profile, ReviewStatus},
     },
 };
 
@@ -33,9 +35,9 @@ pub enum StoreError {
     PostNotFound,
     ApplicationNotFound,
     ReportNotFound,
-    /// 4.2: the caller has no `profiles` row; 5.7, 5.10: no account with this id.
+    /// 4.2, 4.3: the caller has no `profiles` row; 5.7, 5.10: no account with this id.
     ProfileNotFound,
-    /// 4.2: `placeId` names no place.
+    /// 4.2: `placeId` names no place; 4.3: no place with this id.
     PlaceNotFound,
     /// The post, application or report is no longer waiting for a review.
     AlreadyReviewed,
@@ -60,7 +62,7 @@ pub struct PostQuery {
 }
 
 /// The caller of every `admin` method has been checked with `is_admin` by the handler; the
-/// `user` of `my_application` and `apply` is the caller and only ever acts for themselves.
+/// `user` of `my_application`, `apply` and `report_place` is the caller and only ever acts for themselves.
 pub trait AdminStore: Send + Sync {
     /// `false` also when the account has no `profiles` row (section 2 step 2).
     fn is_admin(&self, user: Uuid) -> StoreFuture<'_, bool>;
@@ -103,6 +105,22 @@ pub trait AdminStore: Send + Sync {
         report_id: Uuid,
         review: ReportReview,
     ) -> StoreFuture<'_, AdminReport>;
+    /// 4.3: updates the caller's open report of the same place and reason, or adds one.
+    fn report_place(
+        &self,
+        user: Uuid,
+        place_id: String,
+        report: NewPlaceReport,
+    ) -> StoreFuture<'_, PlaceReport>;
+    /// 5.11.
+    fn place_reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>>;
+    /// 5.12: only the report changes, never the place.
+    fn review_place_report(
+        &self,
+        admin: Uuid,
+        report_id: Uuid,
+        review: PlaceReportReview,
+    ) -> StoreFuture<'_, AdminPlaceReport>;
 }
 
 // ---------- in memory ----------
@@ -122,9 +140,24 @@ struct StoredApplication {
     created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+struct StoredPlaceReport {
+    id: Uuid,
+    place_id: String,
+    reporter: Uuid,
+    reason: PlaceReportReason,
+    detail: Option<String>,
+    status: ReportStatus,
+    resolution_note: Option<String>,
+    resolved_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
 #[derive(Default)]
 struct Inner {
     applications: Vec<StoredApplication>,
+    place_reports: Vec<StoredPlaceReport>,
     /// Each write is one microsecond after the previous one, so order is deterministic.
     clock: i64,
 }
@@ -169,6 +202,18 @@ fn application(a: &StoredApplication) -> Application {
         review_note: a.review_note.clone(),
         reviewed_at: a.reviewed_at.map(time),
         created_at: time(a.created_at),
+    }
+}
+
+fn place_report(r: &StoredPlaceReport) -> PlaceReport {
+    PlaceReport {
+        id: r.id,
+        place_id: r.place_id.clone(),
+        reason: r.reason,
+        detail: r.detail.clone(),
+        status: r.status.as_str().to_string(),
+        created_at: time(r.created_at),
+        updated_at: time(r.updated_at),
     }
 }
 
@@ -235,6 +280,88 @@ impl InMemoryAdminStore {
             resolution_note: r.resolution_note.clone(),
             resolved_at: r.resolved_at.map(time),
         })
+    }
+
+    fn admin_place_report(&self, r: &StoredPlaceReport) -> StoreResult<AdminPlaceReport> {
+        let missing = || StoreError::Internal(format!("place report {} lost its rows", r.id));
+        Ok(AdminPlaceReport {
+            id: r.id,
+            status: r.status.as_str().to_string(),
+            reason: r.reason,
+            detail: r.detail.clone(),
+            place: PlaceRef {
+                id: r.place_id.clone(),
+                name: self.posts.place_name(&r.place_id).ok_or_else(missing)?,
+            },
+            reporter: self.author(r.reporter).ok_or_else(missing)?,
+            created_at: time(r.created_at),
+            updated_at: time(r.updated_at),
+            resolution_note: r.resolution_note.clone(),
+            resolved_at: r.resolved_at.map(time),
+        })
+    }
+
+    /// One lock for the whole of 4.3.
+    fn report_place_now(
+        &self,
+        user: Uuid,
+        place_id: String,
+        new: NewPlaceReport,
+    ) -> StoreResult<PlaceReport> {
+        let mut inner = self.lock();
+        if !self.posts.place_exists(&place_id) {
+            return Err(StoreError::PlaceNotFound);
+        }
+        if self.posts.profile_of(user).is_none() {
+            return Err(StoreError::ProfileNotFound);
+        }
+        let at = inner.tick();
+        if let Some(open) = inner.place_reports.iter_mut().find(|r| {
+            r.reporter == user
+                && r.place_id == place_id
+                && r.reason == new.reason
+                && r.status == ReportStatus::Open
+        }) {
+            open.detail = new.detail.or_else(|| open.detail.take());
+            open.updated_at = at;
+            return Ok(place_report(open));
+        }
+        let row = StoredPlaceReport {
+            id: Uuid::new_v4(),
+            place_id,
+            reporter: user,
+            reason: new.reason,
+            detail: new.detail,
+            status: ReportStatus::Open,
+            resolution_note: None,
+            resolved_at: None,
+            created_at: at,
+            updated_at: at,
+        };
+        let out = place_report(&row);
+        inner.place_reports.push(row);
+        Ok(out)
+    }
+
+    fn review_place_report_now(
+        &self,
+        report_id: Uuid,
+        review: PlaceReportReview,
+    ) -> StoreResult<AdminPlaceReport> {
+        let mut inner = self.lock();
+        let at = inner.tick();
+        let row = inner
+            .place_reports
+            .iter_mut()
+            .find(|r| r.id == report_id)
+            .ok_or(StoreError::ReportNotFound)?;
+        if row.status != ReportStatus::Open {
+            return Err(StoreError::AlreadyReviewed);
+        }
+        row.status = review.decision.status();
+        row.resolution_note = review.note;
+        row.resolved_at = Some(at);
+        self.admin_place_report(row)
     }
 
     /// One lock for the whole of 4.2.
@@ -362,10 +489,18 @@ impl AdminStore for InMemoryAdminStore {
                 .filter(|r| r.status == ReportStatus::Open)
                 .count(),
         );
+        let open_place_reports = count(
+            inner
+                .place_reports
+                .iter()
+                .filter(|r| r.status == ReportStatus::Open)
+                .count(),
+        );
         ready(Ok(Overview {
             pending_posts: self.posts.pending_promo_count(),
             pending_applications,
             open_reports,
+            open_place_reports,
         }))
     }
 
@@ -512,5 +647,40 @@ impl AdminStore for InMemoryAdminStore {
                     .ok_or_else(|| StoreError::Internal("a reported account has no profile".into()))
             });
         ready(result)
+    }
+
+    fn report_place(
+        &self,
+        user: Uuid,
+        place_id: String,
+        report: NewPlaceReport,
+    ) -> StoreFuture<'_, PlaceReport> {
+        ready(self.report_place_now(user, place_id, report))
+    }
+
+    fn place_reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        let inner = self.lock();
+        let mut rows: Vec<&StoredPlaceReport> = inner
+            .place_reports
+            .iter()
+            .filter(|r| r.status == status)
+            .collect();
+        rows.sort_by_key(|r| (std::cmp::Reverse(r.updated_at), r.id));
+        let limit = usize::try_from(LIST_MAX).unwrap_or(usize::MAX);
+        let result = rows
+            .into_iter()
+            .take(limit)
+            .map(|r| self.admin_place_report(r))
+            .collect();
+        ready(result)
+    }
+
+    fn review_place_report(
+        &self,
+        _admin: Uuid,
+        report_id: Uuid,
+        review: PlaceReportReview,
+    ) -> StoreFuture<'_, AdminPlaceReport> {
+        ready(self.review_place_report_now(report_id, review))
     }
 }

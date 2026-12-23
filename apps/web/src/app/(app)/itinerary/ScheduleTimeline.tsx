@@ -1,5 +1,6 @@
 import type { AgentStop } from '@atp/shared';
 import Link from 'next/link';
+import { PlaceReportDialog } from '@/components/PlaceReportDialog';
 import styles from './itinerary.module.css';
 
 const money = new Intl.NumberFormat('vi-VN');
@@ -9,9 +10,16 @@ type Stop = AgentStop & { note?: string | null };
 
 /**
  * Lịch trong ngày: giờ, tên, món và tiền mỗi người của từng điểm (artboard W09). Dùng cho lịch
- * Agent vừa dựng và lịch đã lưu; mọi số tiền lấy nguyên từ response.
+ * Agent vừa dựng và lịch đã lưu; mọi số tiền lấy nguyên từ response. `reportable`: mỗi điểm có nút
+ * báo sai thông tin (lịch đã lưu, mọi thành viên của nhóm đều thấy).
  */
-export function ScheduleTimeline({ stops }: { stops: Stop[] }) {
+export function ScheduleTimeline({
+  stops,
+  reportable = false,
+}: {
+  stops: Stop[];
+  reportable?: boolean;
+}) {
   if (stops.length === 0) return <p className={styles.help}>Chưa có điểm nào trong lịch.</p>;
   return (
     <ol className={styles.timeline}>
@@ -43,6 +51,7 @@ export function ScheduleTimeline({ stops }: { stops: Stop[] }) {
                 </ul>
               )}
               {s.note && <p className={styles.stopNote}>{s.note}</p>}
+              {reportable && <PlaceReportDialog placeId={s.placeId} placeName={s.name} />}
             </div>
             <span className={styles.stopCost}>
               <strong>{vnd(s.costPerPersonVnd)}</strong>

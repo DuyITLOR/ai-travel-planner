@@ -19,8 +19,8 @@ function exampleAfter(heading: string): unknown {
   return JSON.parse(block ?? 'null');
 }
 
-const summary = exampleAfter('### 5.11');
-const run = exampleAfter('### 5.12');
+const summary = exampleAfter('### 5.13');
+const run = exampleAfter('### 5.14');
 
 const message = {
   id: 1043,
@@ -32,7 +32,7 @@ const message = {
   createdAt: '2026-12-23T03:16:10.456789Z',
 };
 
-describe('5.11 AgentConversationSummary', () => {
+describe('5.13 AgentConversationSummary', () => {
   it('parses the contract example', () => {
     const parsed = AdminAgentConversation.parse(summary);
     expect(parsed.runCount).toBe(2);
@@ -60,7 +60,7 @@ describe('5.11 AgentConversationSummary', () => {
   });
 });
 
-describe('5.12 AgentRun', () => {
+describe('5.14 AgentRun', () => {
   it('parses the contract example with its steps in order', () => {
     const parsed = AgentRun.parse(run);
     expect(parsed.steps.map((s) => s.kind)).toEqual(['tool', 'model', 'validator', 'repair']);
@@ -68,7 +68,7 @@ describe('5.12 AgentRun', () => {
   });
 
   it('parses a whole conversation with a run whose message was not saved', () => {
-    // 5.12 is the summary of 5.11 without its three counts.
+    // 5.14 is the summary of 5.13 without its three counts.
     const head = Object.fromEntries(
       Object.entries(summary as Record<string, unknown>).filter(
         ([key]) => !['messageCount', 'runCount', 'lastOutcome'].includes(key),

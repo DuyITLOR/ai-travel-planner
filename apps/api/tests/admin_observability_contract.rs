@@ -1,5 +1,5 @@
 //! Contract tests for the agent dashboard and the SLO's alert history, docs/contract/admin.md
-//! sections 2, 3, 5.13 and 5.14 (with docs/contract/agent.md 4.11). Section numbers in the test
+//! sections 2, 3, 5.15 and 5.16 (with docs/contract/agent.md 4.11). Section numbers in the test
 //! names point at admin.md. Profiles and the admin flag live in `InMemoryPostStore`, runs and
 //! alerts in `InMemoryTraceStore`, the clock is fixed; tokens are checked against a fixed
 //! secret. No network, no database, no LLM.
@@ -415,10 +415,10 @@ async fn s3_405_with_allow_header() {
     }
 }
 
-// ---------- 5.13 ----------
+// ---------- 5.15 ----------
 
 #[tokio::test]
-async fn s5_13_hours_bounds() {
+async fn s5_15_hours_bounds() {
     let app = app();
     for bad in ["0", "169", "abc", "1.5", "-1", ""] {
         let res = get(&app, &format!("/admin/agent-metrics?hours={bad}"), ADMIN).await;
@@ -432,10 +432,10 @@ async fn s5_13_hours_bounds() {
 }
 
 #[tokio::test]
-async fn s5_13_has_the_shape_of_the_contract_example() {
+async fn s5_15_has_the_shape_of_the_contract_example() {
     let app = app();
     let body = ok(&app, "/admin/agent-metrics").await;
-    let example = example_after("### 5.13");
+    let example = example_after("### 5.15");
     assert_eq!(keys(&body), keys(&example));
     for member in [
         "planSeconds",
@@ -462,7 +462,7 @@ async fn s5_13_has_the_shape_of_the_contract_example() {
 }
 
 #[tokio::test]
-async fn s5_13_numbers_from_seeded_runs() {
+async fn s5_15_numbers_from_seeded_runs() {
     let app = app();
     let m = ok(&app, "/admin/agent-metrics").await;
     assert_eq!(m["from"], "2026-12-22T12:00:00.000000Z");
@@ -522,7 +522,7 @@ async fn s5_13_numbers_from_seeded_runs() {
 }
 
 #[tokio::test]
-async fn s5_13_a_short_window_leaves_older_runs_out() {
+async fn s5_15_a_short_window_leaves_older_runs_out() {
     let app = app();
     let m = ok(&app, "/admin/agent-metrics?hours=1").await;
     assert_eq!(m["turns"], 2);
@@ -532,7 +532,7 @@ async fn s5_13_a_short_window_leaves_older_runs_out() {
 }
 
 #[tokio::test]
-async fn s5_13_the_slo_is_breached_under_its_target() {
+async fn s5_15_the_slo_is_breached_under_its_target() {
     let mut store = InMemoryTraceStore::default();
     for (minute, ms) in [
         (10, 1_000),
@@ -558,7 +558,7 @@ async fn s5_13_the_slo_is_breached_under_its_target() {
     assert_eq!(m["slo"]["breached"], true);
 }
 
-// ---------- 5.14 ----------
+// ---------- 5.16 ----------
 
 fn alert(fired: DateTime<Utc>, run: Uuid) -> NewAlert {
     NewAlert {
@@ -574,7 +574,7 @@ fn alert(fired: DateTime<Utc>, run: Uuid) -> NewAlert {
 }
 
 #[tokio::test]
-async fn s5_14_lists_alerts_newest_first() {
+async fn s5_16_lists_alerts_newest_first() {
     let store = InMemoryTraceStore::default();
     let first_run = Uuid::from_u128(1);
     let second_run = Uuid::from_u128(2);
@@ -606,7 +606,7 @@ async fn s5_14_lists_alerts_newest_first() {
     assert_eq!(keys(&body), ["alerts"]);
     let alerts = body["alerts"].as_array().unwrap();
     assert_eq!(alerts.len(), 2);
-    let example = example_after("### 5.14");
+    let example = example_after("### 5.16");
     for a in alerts {
         assert_eq!(keys(a), keys(&example));
     }
@@ -624,7 +624,7 @@ async fn s5_14_lists_alerts_newest_first() {
 }
 
 #[tokio::test]
-async fn s5_14_no_alert_is_an_empty_list() {
+async fn s5_16_no_alert_is_an_empty_list() {
     let app = app_with(InMemoryTraceStore::default());
     assert_eq!(ok(&app, "/admin/alerts").await, json!({ "alerts": [] }));
 }

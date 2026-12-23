@@ -1,4 +1,4 @@
-//! The numbers of the agent dashboard (docs/contract/admin.md 5.13), as a pure function over the
+//! The numbers of the agent dashboard (docs/contract/admin.md 5.15), as a pure function over the
 //! runs of the window, so every number is tested without a database.
 
 use std::collections::{BTreeMap, HashMap};
@@ -26,7 +26,7 @@ pub struct Percentiles {
     pub p90: f64,
 }
 
-/// admin.md 5.13 `limitStops`: runs by `limitHit`.
+/// admin.md 5.15 `limitStops`: runs by `limitHit`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LimitStops {
     pub tool_calls: u64,
@@ -36,7 +36,7 @@ pub struct LimitStops {
     pub server_schedule: u64,
 }
 
-/// What admin.md 5.13 answers, before it is written as JSON.
+/// What admin.md 5.15 answers, before it is written as JSON.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Metrics {
     pub from: DateTime<Utc>,
@@ -123,14 +123,14 @@ fn sorted_counts(map: HashMap<String, u64>) -> Vec<(String, u64)> {
     list
 }
 
-/// A plan of admin.md 5.13: its turns in the window, and when its first schedule turn began.
+/// A plan of admin.md 5.15: its turns in the window, and when its first schedule turn began.
 #[derive(Default)]
 struct Plan {
     elapsed_ms: u64,
     first_schedule: Option<DateTime<Utc>>,
 }
 
-/// admin.md 5.13 from the runs of `window` (oldest first, as the store returns them).
+/// admin.md 5.15 from the runs of `window` (oldest first, as the store returns them).
 pub fn compute(runs: &[RunStat], window: Window, ctx: Context<'_>) -> Metrics {
     let mut plans: HashMap<(Uuid, u32), Plan> = HashMap::new();
     let mut tool_calls_total = 0u64;

@@ -63,7 +63,7 @@ const LIMIT_ROWS: ReadonlyArray<[string, (l: LimitStops) => number]> = [
 
 type SearchParams = Promise<{ hours?: string | string[] }>;
 
-/** Chỉ số các lượt Agent, SLO và lịch sử alert (docs/contract/admin.md 5.13, 5.14). */
+/** Chỉ số các lượt Agent, SLO và lịch sử alert (docs/contract/admin.md 5.15, 5.16). */
 export default async function AdminMetricsPage({ searchParams }: { searchParams: SearchParams }) {
   const raw = (await searchParams).hours;
   const hours = parseHours(typeof raw === 'string' ? raw : undefined);

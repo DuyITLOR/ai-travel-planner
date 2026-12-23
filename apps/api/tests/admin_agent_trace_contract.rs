@@ -1,4 +1,4 @@
-//! Contract tests for the admin's agent log, docs/contract/admin.md sections 2, 3, 5.11 and 5.12.
+//! Contract tests for the admin's agent log, docs/contract/admin.md sections 2, 3, 5.13 and 5.14.
 //! Section numbers in the test names point at that file. Profiles and the admin flag live in
 //! `InMemoryPostStore` (read by `InMemoryAdminStore`), conversations and runs in
 //! `InMemoryTraceStore`; tokens are checked against a fixed secret. No network, no database, no LLM.
@@ -142,7 +142,7 @@ fn traces() -> InMemoryTraceStore {
             ),
         )
         .with_conversation(TUAN, NEWER, "Cà phê", None)
-        // Recorded late first: 5.12 orders by `startedAt`, 5.11's `lastOutcome` is the latest.
+        // Recorded late first: 5.14 orders by `startedAt`, 5.13's `lastOutcome` is the latest.
         .with_run(run(RUN_LATE, 16, Turn::Schedule, "complete", Some(2)))
         .with_run(run(RUN_EARLY, 15, Turn::Suggest, "candidates", None))
 }
@@ -358,10 +358,10 @@ async fn s3_405_with_allow_header() {
     }
 }
 
-// ---------- 5.11 ----------
+// ---------- 5.13 ----------
 
 #[tokio::test]
-async fn s5_11_lists_every_users_conversations_newest_first() {
+async fn s5_13_lists_every_users_conversations_newest_first() {
     let app = app();
     let body = ok(&app, "/admin/agent-conversations").await;
     assert_eq!(ids(&body), [NEWER.to_string(), OLDER.to_string()]);
@@ -415,7 +415,7 @@ async fn s5_11_lists_every_users_conversations_newest_first() {
 }
 
 #[tokio::test]
-async fn s5_11_limit_bounds_are_validation_errors() {
+async fn s5_13_limit_bounds_are_validation_errors() {
     let app = app();
     for bad in ["0", "101", "abc", "-1", "1.5", ""] {
         let res = get(
@@ -433,7 +433,7 @@ async fn s5_11_limit_bounds_are_validation_errors() {
 }
 
 #[tokio::test]
-async fn s5_11_id_finds_a_conversation_by_run_id_and_by_its_own_id() {
+async fn s5_13_id_finds_a_conversation_by_run_id_and_by_its_own_id() {
     let app = app();
     let by_own = ok(&app, &format!("/admin/agent-conversations?id={OLDER}")).await;
     assert_eq!(ids(&by_own), [OLDER.to_string()]);
@@ -451,7 +451,7 @@ async fn s5_11_id_finds_a_conversation_by_run_id_and_by_its_own_id() {
 }
 
 #[tokio::test]
-async fn s5_11_bad_id_is_validation() {
+async fn s5_13_bad_id_is_validation() {
     let app = app();
     let simple = OLDER.simple().to_string();
     let braced = format!("%7B{OLDER}%7D");
@@ -466,10 +466,10 @@ async fn s5_11_bad_id_is_validation() {
     assert_eq!(pointers(&res), ["?limit", "?id"]);
 }
 
-// ---------- 5.12 ----------
+// ---------- 5.14 ----------
 
 #[tokio::test]
-async fn s5_12_returns_messages_and_runs_with_steps_in_order() {
+async fn s5_14_returns_messages_and_runs_with_steps_in_order() {
     let app = app();
     let body = ok(&app, &format!("/admin/agent-conversations/{OLDER}")).await;
     let mut keys: Vec<&str> = body
@@ -563,7 +563,7 @@ async fn s5_12_returns_messages_and_runs_with_steps_in_order() {
 }
 
 #[tokio::test]
-async fn s5_12_a_conversation_without_runs_has_an_empty_list() {
+async fn s5_14_a_conversation_without_runs_has_an_empty_list() {
     let app = app();
     let body = ok(&app, &format!("/admin/agent-conversations/{NEWER}")).await;
     assert_eq!(body["runs"], json!([]));
@@ -572,7 +572,7 @@ async fn s5_12_a_conversation_without_runs_has_an_empty_list() {
 }
 
 #[tokio::test]
-async fn s5_12_404_for_unknown_or_malformed_id() {
+async fn s5_14_404_for_unknown_or_malformed_id() {
     let app = app();
     let simple = OLDER.simple().to_string();
     for id in [

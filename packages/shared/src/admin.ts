@@ -70,6 +70,49 @@ export const ReportReviewInput = z
   });
 export type ReportReviewInput = z.infer<typeof ReportReviewInput>;
 
+/** Lỗi của một địa điểm (mục 4.3; cũng là check của `place_reports` trong migration). */
+export const PLACE_REPORT_REASONS = [
+  'closed',
+  'wrong_address',
+  'wrong_description',
+  'wrong_price',
+  'wrong_hours',
+  'wrong_route',
+  'other',
+] as const;
+export type PlaceReportReason = (typeof PLACE_REPORT_REASONS)[number];
+
+/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. */
+export const PlaceReportInput = z
+  .object({
+    placeId: z
+      .string({ invalid_type_error: 'Địa điểm không hợp lệ.' })
+      .regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.'),
+    reason: z.enum(PLACE_REPORT_REASONS, {
+      errorMap: () => ({ message: 'Chọn thông tin bị sai.' }),
+    }),
+    detail: note,
+  })
+  .superRefine((v, ctx) => {
+    if (v.reason === 'other' && v.detail === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['detail'],
+        message: 'Nhập ghi chú để quản trị viên biết sai ở đâu.',
+      });
+    }
+  });
+export type PlaceReportInput = z.infer<typeof PlaceReportInput>;
+
+/** Body của 5.12. */
+export const PlaceReportReviewInput = z.object({
+  decision: z.enum(['resolve', 'dismiss'], {
+    errorMap: () => ({ message: 'Chọn đã xử lý hoặc bỏ qua.' }),
+  }),
+  note,
+});
+export type PlaceReportReviewInput = z.infer<typeof PlaceReportReviewInput>;
+
 /** Body của 4.2. */
 export const BusinessApplicationInput = z.object({
   businessName: z
@@ -192,23 +235,64 @@ export type AdminReport = z.infer<typeof AdminReport>;
 export const AdminReports = z.object({ reports: z.array(AdminReport) }).passthrough();
 export type AdminReports = z.infer<typeof AdminReports>;
 
+/** Mục 4.3: báo cáo trả về cho người báo. `reason`, `status` là chuỗi mở (mục 6). */
+export const PlaceReport = z
+  .object({
+    id: z.string(),
+    placeId: z.string(),
+    reason: z.string(),
+    detail: z.string().nullable(),
+    status: z.string(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .passthrough();
+export type PlaceReport = z.infer<typeof PlaceReport>;
+
+/** Mục 5.0. */
+export const AdminPlaceReport = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    reason: z.string(),
+    detail: z.string().nullable(),
+    place: z.object({ id: z.string(), name: z.string() }).passthrough(),
+    reporter: PostAuthor,
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    resolutionNote: z.string().nullable(),
+    resolvedAt: z.string().nullable(),
+  })
+  .passthrough();
+export type AdminPlaceReport = z.infer<typeof AdminPlaceReport>;
+
+/** `GET /admin/place-reports` (mục 5.11). */
+export const AdminPlaceReports = z.object({ reports: z.array(AdminPlaceReport) }).passthrough();
+export type AdminPlaceReports = z.infer<typeof AdminPlaceReports>;
+
 const count = z.number().int().nonnegative();
 
 /** `GET /admin/overview` (mục 5.1). */
 export const AdminOverview = z
-  .object({ pendingPosts: count, pendingApplications: count, openReports: count })
+  .object({
+    pendingPosts: count,
+    pendingApplications: count,
+    openReports: count,
+    // Api bản trước chưa có trường này.
+    openPlaceReports: count.default(0),
+  })
   .passthrough();
 export type AdminOverview = z.infer<typeof AdminOverview>;
 
-// ---------- Nhật ký Agent (mục 5.11, 5.12; docs/contract/agent.md 4.10) ----------
+// ---------- Nhật ký Agent (mục 5.13, 5.14; docs/contract/agent.md 4.10) ----------
 
-/** Mục 5.11: `limit` 1–100, mặc định 50 (cũng là `LIST_MAX` của apps/api/src/agent/trace_store.rs). */
+/** Mục 5.13: `limit` 1–100, mặc định 50 (cũng là `LIST_MAX` của apps/api/src/agent/trace_store.rs). */
 export const AGENT_CONVERSATIONS_LIMIT_MAX = 100;
 export const AGENT_CONVERSATIONS_LIMIT_DEFAULT = 50;
 
 const nonNegativeInt = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
-/** Mục 5.11 AgentConversationSummary. `lastOutcome` là chuỗi mở. */
+/** Mục 5.13 AgentConversationSummary. `lastOutcome` là chuỗi mở. */
 export const AdminAgentConversation = z
   .object({
     id: z.string(),
@@ -224,14 +308,14 @@ export const AdminAgentConversation = z
   .passthrough();
 export type AdminAgentConversation = z.infer<typeof AdminAgentConversation>;
 
-/** `GET /admin/agent-conversations` (mục 5.11). */
+/** `GET /admin/agent-conversations` (mục 5.13). */
 export const AdminAgentConversations = z
   .object({ conversations: z.array(AdminAgentConversation) })
   .passthrough();
 export type AdminAgentConversations = z.infer<typeof AdminAgentConversations>;
 
 /**
- * Mục 5.12: một tin như agent.md 4.7. Admin chỉ xem, nên `role`, `kind` và `payload` được đọc lỏng: một
+ * Mục 5.14: một tin như agent.md 4.7. Admin chỉ xem, nên `role`, `kind` và `payload` được đọc lỏng: một
  * tin lạ không làm hỏng cả trang.
  */
 export const AdminAgentMessage = z
@@ -277,7 +361,7 @@ export const AgentRunLogLine = z
 export type AgentRunLogLine = z.infer<typeof AgentRunLogLine>;
 
 /**
- * Mục 5.12 AgentRun. `outcome` và `limitHit` là chuỗi mở; `messageId` `null` khi tin không lưu được;
+ * Mục 5.14 AgentRun. `outcome` và `limitHit` là chuỗi mở; `messageId` `null` khi tin không lưu được;
  * `planSeq` `null` với lượt ghi trước khi có kế hoạch. Ví dụ AgentRun của contract không có
  * `planSeq`, `limitHit`, `logs`, nên ba trường này thiếu thì đọc như lượt cũ.
  */
@@ -303,7 +387,7 @@ export const AgentRun = z
   .passthrough();
 export type AgentRun = z.infer<typeof AgentRun>;
 
-/** `GET /admin/agent-conversations/{conversationId}` (mục 5.12). */
+/** `GET /admin/agent-conversations/{conversationId}` (mục 5.14). */
 export const AdminAgentConversationDetail = z
   .object({
     id: z.string(),
@@ -318,9 +402,9 @@ export const AdminAgentConversationDetail = z
   .passthrough();
 export type AdminAgentConversationDetail = z.infer<typeof AdminAgentConversationDetail>;
 
-// ---------- Chỉ số và alert của Agent (mục 5.13, 5.14; docs/contract/agent.md 4.11) ----------
+// ---------- Chỉ số và alert của Agent (mục 5.15, 5.16; docs/contract/agent.md 4.11) ----------
 
-/** Mục 5.13: cửa sổ `hours` 1–168, mặc định 24 (cũng là `HOURS_*` của apps/api/src/routes/admin.rs). */
+/** Mục 5.15: cửa sổ `hours` 1–168, mặc định 24 (cũng là `HOURS_*` của apps/api/src/routes/admin.rs). */
 export const AGENT_METRICS_HOURS_DEFAULT = 24;
 export const AGENT_METRICS_HOURS_MAX = 168;
 
@@ -333,7 +417,7 @@ const Percentiles = z
   .object({ p50: nonNegative.nullable(), p90: nonNegative.nullable() })
   .passthrough();
 
-/** `GET /admin/agent-metrics` (mục 5.13). `outcome` và `rule` là chuỗi mở. */
+/** `GET /admin/agent-metrics` (mục 5.15). `outcome` và `rule` là chuỗi mở. */
 export const AgentMetrics = z
   .object({
     from: z.string(),
@@ -383,7 +467,7 @@ export const AgentMetrics = z
   .passthrough();
 export type AgentMetrics = z.infer<typeof AgentMetrics>;
 
-/** Mục 5.14 Alert. `rule` là chuỗi mở; `resolvedAt` `null` khi alert còn mở. */
+/** Mục 5.16 Alert. `rule` là chuỗi mở; `resolvedAt` `null` khi alert còn mở. */
 export const AgentAlert = z
   .object({
     id: z.string(),
@@ -401,6 +485,6 @@ export const AgentAlert = z
   .passthrough();
 export type AgentAlert = z.infer<typeof AgentAlert>;
 
-/** `GET /admin/alerts` (mục 5.14). */
+/** `GET /admin/alerts` (mục 5.16). */
 export const AgentAlerts = z.object({ alerts: z.array(AgentAlert) }).passthrough();
 export type AgentAlerts = z.infer<typeof AgentAlerts>;

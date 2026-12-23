@@ -11,7 +11,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type SearchParams = Promise<{ id?: string | string[] }>;
 
-/** Nhật ký Agent: cuộc chat Agent của mọi người, tra theo id cuộc hoặc runId (admin.md 5.11). */
+/** Nhật ký Agent: cuộc chat Agent của mọi người, tra theo id cuộc hoặc runId (admin.md 5.13). */
 export default async function AdminAgentPage({ searchParams }: { searchParams: SearchParams }) {
   const raw = (await searchParams).id;
   const query = (typeof raw === 'string' ? raw : '').trim();

@@ -959,7 +959,7 @@ gọi, `turn`, `messageId` của tin đó (`null` khi tin không lưu được),
 model của gateway, tổng `toolCalls`, `modelCalls`, `repairRounds`, `promptTokens`, `completionTokens`, và
 `steps`. Ghi lỗi chỉ được log cảnh báo: lượt và tin không bị ảnh hưởng. Lượt quá `agent_turn_timeout` ghi các
 bước đã có tới lúc đó với `outcome` `timeout`. Chỉ api đọc và ghi bảng này (RLS bật, không policy nào); admin
-đọc qua `docs/contract/admin.md` 5.11, 5.12.
+đọc qua `docs/contract/admin.md` 5.13, 5.14.
 
 `outcome`: như dòng `agent run`: `question`, `candidates` (4.1); `complete`, `draft` (4.2); `agent-unavailable`,
 `agent-failed`, `store-error`, `timeout`.
@@ -1010,7 +1010,7 @@ không bao giờ làm lượt hay tin của nó lỗi; lỗi chỉ được log.
 
 **Chi phí model**: token × giá mỗi 1M token theo micro-USD (số nguyên): `LLM_PRICE_INPUT_MICROUSD_PER_M` (300000 =
 US$0.30), `LLM_PRICE_OUTPUT_MICROUSD_PER_M` (2500000 = US$2.50), so với `LLM_SPEND_CAP_MICROUSD` mỗi tháng (5000000 =
-US$5). Chỉ để hiển thị (admin.md 5.13): cap cứng vẫn là project không gắn billing (README).
+US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project không gắn billing (README).
 
 ## 5. Thay đổi
 
@@ -1061,5 +1061,5 @@ US$5). Chỉ để hiển thị (admin.md 5.13): cap cứng vẫn là project kh
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
 | 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
-| 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.11, 5.12). Response không đổi. |
+| 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.13, 5.14). Response không đổi. |
 | 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |

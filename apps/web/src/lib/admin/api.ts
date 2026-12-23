@@ -4,6 +4,8 @@ import {
   AdminApplication,
   AdminApplications,
   AdminOverview,
+  AdminPlaceReport,
+  AdminPlaceReports,
   AdminPost,
   AdminPosts,
   AdminReport,
@@ -15,6 +17,7 @@ import {
   BusinessFlag,
   Businesses,
   CompanionVisibility,
+  type PlaceReportReviewInput,
   type PostStatus,
   type ReportReviewInput,
   type ReportStatus,
@@ -87,14 +90,14 @@ export function reviewReportApi(reportId: string, input: ReportReviewInput) {
   return call('POST', `/admin/reports/${id(reportId)}/review`, AdminReport, input);
 }
 
-/** Mục 5.11: `agentId` là id một cuộc chat hoặc `runId` của một lượt; không có thì mọi cuộc. */
+/** Mục 5.13: `agentId` là id một cuộc chat hoặc `runId` của một lượt; không có thì mọi cuộc. */
 export function fetchAgentConversations(limit: number, agentId?: string) {
   const q = new URLSearchParams({ limit: String(limit) });
   if (agentId) q.set('id', agentId);
   return call('GET', `/admin/agent-conversations?${q.toString()}`, AdminAgentConversations);
 }
 
-/** Mục 5.12. */
+/** Mục 5.14. */
 export function fetchAgentConversation(conversationId: string) {
   return call(
     'GET',
@@ -103,12 +106,22 @@ export function fetchAgentConversation(conversationId: string) {
   );
 }
 
-/** Mục 5.13: chỉ số của `hours` giờ gần nhất (1–168). */
+/** Mục 5.15: chỉ số của `hours` giờ gần nhất (1–168). */
 export function fetchAgentMetrics(hours: number) {
   return call('GET', `/admin/agent-metrics?hours=${String(hours)}`, AgentMetrics);
 }
 
-/** Mục 5.14. */
+/** Mục 5.16. */
 export function fetchAgentAlerts() {
   return call('GET', '/admin/alerts', AgentAlerts);
+}
+
+/** Mục 5.11. */
+export function fetchAdminPlaceReports(status: ReportStatus) {
+  return call('GET', `/admin/place-reports?status=${status}`, AdminPlaceReports);
+}
+
+/** Mục 5.12. */
+export function reviewPlaceReportApi(reportId: string, input: PlaceReportReviewInput) {
+  return call('POST', `/admin/place-reports/${id(reportId)}/review`, AdminPlaceReport, input);
 }

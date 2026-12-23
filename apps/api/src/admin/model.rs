@@ -1,5 +1,5 @@
 //! JSON shapes of docs/contract/admin.md (sections 4.0 and 5.0) and the rules of its request
-//! bodies and queries (sections 1, 4.2, 5.2–5.10). The Zod mirror is `packages/shared/src/admin.ts`.
+//! bodies and queries (sections 1, 4.2, 4.3, 5.2–5.12). The Zod mirror is `packages/shared/src/admin.ts`.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::{
     companions::model::ReportStatus,
     logging::LogLine,
     observe::metrics::{Metrics, Percentiles},
-    posts::model::{Author, Post, ReviewStatus, field_error, is_place_id},
+    posts::model::{Author, PlaceRef, Post, ReviewStatus, field_error, is_place_id},
 };
 
 /// Section 1: `note` and `detail`.
@@ -92,6 +92,76 @@ pub struct AdminReport {
     pub resolved_at: Option<String>,
 }
 
+/// Section 4.3: what is wrong about a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceReportReason {
+    Closed,
+    WrongAddress,
+    WrongDescription,
+    WrongPrice,
+    WrongHours,
+    WrongRoute,
+    Other,
+}
+
+impl PlaceReportReason {
+    pub const ALL: [Self; 7] = [
+        Self::Closed,
+        Self::WrongAddress,
+        Self::WrongDescription,
+        Self::WrongPrice,
+        Self::WrongHours,
+        Self::WrongRoute,
+        Self::Other,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::WrongAddress => "wrong_address",
+            Self::WrongDescription => "wrong_description",
+            Self::WrongPrice => "wrong_price",
+            Self::WrongHours => "wrong_hours",
+            Self::WrongRoute => "wrong_route",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+}
+
+/// Section 4.3 PlaceReport, as its reporter gets it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceReport {
+    pub id: Uuid,
+    pub place_id: String,
+    pub reason: PlaceReportReason,
+    pub detail: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Section 5.0 AdminPlaceReport.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminPlaceReport {
+    pub id: Uuid,
+    pub status: String,
+    pub reason: PlaceReportReason,
+    pub detail: Option<String>,
+    pub place: PlaceRef,
+    pub reporter: Author,
+    pub created_at: String,
+    pub updated_at: String,
+    pub resolution_note: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
 /// Section 5.1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +169,7 @@ pub struct Overview {
     pub pending_posts: i64,
     pub pending_applications: i64,
     pub open_reports: i64,
+    pub open_place_reports: i64,
 }
 
 /// Section 5.7 response.
@@ -122,7 +193,7 @@ fn timestamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 
-/// Section 5.11 AgentConversationSummary.
+/// Section 5.13 AgentConversationSummary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConversationSummaryView {
@@ -153,7 +224,7 @@ impl AgentConversationSummaryView {
     }
 }
 
-/// Section 5.12: a message, as `docs/contract/agent.md` 4.7 shows it.
+/// Section 5.14: a message, as `docs/contract/agent.md` 4.7 shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMessageView {
@@ -180,7 +251,7 @@ impl AgentMessageView {
     }
 }
 
-/// Section 5.12: one step of an AgentRun (`docs/contract/agent.md` 4.10).
+/// Section 5.14: one step of an AgentRun (`docs/contract/agent.md` 4.10).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepView {
@@ -210,7 +281,7 @@ impl StepView {
     }
 }
 
-/// Section 5.12 AgentRun.
+/// Section 5.14 AgentRun.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunView {
@@ -233,7 +304,7 @@ pub struct AgentRunView {
     pub logs: Vec<LogLineView>,
 }
 
-/// Section 5.12: one log line of a run (agent.md 4.10 `logs`).
+/// Section 5.14: one log line of a run (agent.md 4.10 `logs`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogLineView {
@@ -282,7 +353,7 @@ impl AgentRunView {
     }
 }
 
-/// The `200` of section 5.12.
+/// The `200` of section 5.14.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConversationView {
@@ -311,7 +382,7 @@ impl AgentConversationView {
     }
 }
 
-/// Section 5.13 `planSeconds`, `turnSeconds`.
+/// Section 5.15 `planSeconds`, `turnSeconds`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct PercentilesView {
     pub p50: Option<f64>,
@@ -382,7 +453,7 @@ pub struct TokensView {
     pub completion: u64,
 }
 
-/// Section 5.13 `spend`: integer micro-USD.
+/// Section 5.15 `spend`: integer micro-USD.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendView {
@@ -391,7 +462,7 @@ pub struct SpendView {
     pub cap_micro_usd: i64,
 }
 
-/// Section 5.13 `slo` (agent.md 4.11).
+/// Section 5.15 `slo` (agent.md 4.11).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SloView {
@@ -404,7 +475,7 @@ pub struct SloView {
     pub breached: bool,
 }
 
-/// The `200` of section 5.13.
+/// The `200` of section 5.15.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMetricsView {
@@ -500,7 +571,7 @@ impl AgentMetricsView {
     }
 }
 
-/// Section 5.14 Alert.
+/// Section 5.16 Alert.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertView {
@@ -601,6 +672,20 @@ impl ReportDecision {
 pub struct ReportReview {
     pub decision: ReportDecision,
     pub hide_profile: bool,
+    pub note: Option<String>,
+}
+
+/// A body of 4.3 that passed its rules: `Other` always carries a detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPlaceReport {
+    pub reason: PlaceReportReason,
+    pub detail: Option<String>,
+}
+
+/// A body of 5.12 that passed its rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceReportReview {
+    pub decision: ReportDecision,
     pub note: Option<String>,
 }
 
@@ -740,10 +825,9 @@ pub fn parse_review(obj: &Map<String, Value>) -> Result<Review, Vec<Value>> {
     }
 }
 
-/// Section 5.9.
-pub fn parse_report_review(obj: &Map<String, Value>) -> Result<ReportReview, Vec<Value>> {
-    let mut errors = Vec::new();
-    let decision = match obj.get("decision").and_then(Value::as_str) {
+/// `decision` of 5.9 and 5.12.
+fn report_decision(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<ReportDecision> {
+    match obj.get("decision").and_then(Value::as_str) {
         Some("resolve") => Some(ReportDecision::Resolve),
         Some("dismiss") => Some(ReportDecision::Dismiss),
         _ => {
@@ -753,7 +837,49 @@ pub fn parse_report_review(obj: &Map<String, Value>) -> Result<ReportReview, Vec
             ));
             None
         }
-    };
+    }
+}
+
+/// Section 4.3.
+pub fn parse_place_report(obj: &Map<String, Value>) -> Result<NewPlaceReport, Vec<Value>> {
+    let mut errors = Vec::new();
+    let reason = obj
+        .get("reason")
+        .and_then(Value::as_str)
+        .and_then(PlaceReportReason::parse);
+    if reason.is_none() {
+        let known = PlaceReportReason::ALL.map(PlaceReportReason::as_str);
+        errors.push(field_error(
+            "/reason",
+            &format!("must be one of {}", known.join(", ")),
+        ));
+    }
+    let detail = note(obj, "detail", &mut errors);
+    if reason == Some(PlaceReportReason::Other) && matches!(detail, Ok(None)) {
+        errors.push(field_error("/detail", "is required with \"other\""));
+    }
+    match (reason, detail) {
+        (Some(reason), Ok(detail)) if errors.is_empty() => Ok(NewPlaceReport { reason, detail }),
+        _ => Err(errors),
+    }
+}
+
+/// Section 5.12.
+pub fn parse_place_report_review(
+    obj: &Map<String, Value>,
+) -> Result<PlaceReportReview, Vec<Value>> {
+    let mut errors = Vec::new();
+    let decision = report_decision(obj, &mut errors);
+    match (decision, note(obj, "note", &mut errors)) {
+        (Some(decision), Ok(note)) => Ok(PlaceReportReview { decision, note }),
+        _ => Err(errors),
+    }
+}
+
+/// Section 5.9.
+pub fn parse_report_review(obj: &Map<String, Value>) -> Result<ReportReview, Vec<Value>> {
+    let mut errors = Vec::new();
+    let decision = report_decision(obj, &mut errors);
     let hide_profile = match obj.get("hideProfile") {
         None => Some(false),
         Some(Value::Bool(b)) => Some(*b),

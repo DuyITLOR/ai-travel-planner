@@ -33,7 +33,7 @@ pub const RUN_LOG_LINES_MAX: usize = 200;
 /// Section 4.10 `logs`: each `message` and each value of `fields` is cut to 2 KiB.
 pub const RUN_LOG_VALUE_MAX: usize = 2048;
 
-/// One log line of a run, as `agent_runs.logs` stores it and admin.md 5.12 shows it.
+/// One log line of a run, as `agent_runs.logs` stores it and admin.md 5.14 shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogLine {
     pub time: String,

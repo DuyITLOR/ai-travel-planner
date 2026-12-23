@@ -1,9 +1,9 @@
 //! Where the traces of agent turns live (docs/contract/agent.md section 4.10, table `agent_runs`)
-//! and how admins read them with the conversations they belong to (docs/contract/admin.md 5.11,
-//! 5.12). `PgTraceStore` (`trace_pg.rs`) in production, `InMemoryTraceStore` in tests (injected
+//! and how admins read them with the conversations they belong to (docs/contract/admin.md 5.13,
+//! 5.14). `PgTraceStore` (`trace_pg.rs`) in production, `InMemoryTraceStore` in tests (injected
 //! with `AppState::with_traces`). Every read here is for an admin: the handler has checked
-//! `is_admin` before calling. The same store answers the dashboard (admin.md 5.13) and keeps the
-//! alerts of the SLO (agent.md 4.11, admin.md 5.14).
+//! `is_admin` before calling. The same store answers the dashboard (admin.md 5.15) and keeps the
+//! alerts of the SLO (agent.md 4.11, admin.md 5.16).
 
 use std::{future::Future, pin::Pin, sync::Mutex};
 
@@ -16,16 +16,16 @@ use super::{
     trace::{RunRecord, Step, TracedRun, Turn},
 };
 
-/// admin.md 5.11: `limit` is 1–100, 50 when absent.
+/// admin.md 5.13: `limit` is 1–100, 50 when absent.
 pub const LIST_DEFAULT: u32 = 50;
 pub const LIST_MAX: u32 = 100;
-/// admin.md 5.12: at most this many messages and runs of one conversation.
+/// admin.md 5.14: at most this many messages and runs of one conversation.
 pub const MESSAGES_MAX: usize = 500;
 pub const RUNS_MAX: usize = 200;
-/// admin.md 5.13: at most this many runs of one window are read; a window past it is counted
+/// admin.md 5.15: at most this many runs of one window are read; a window past it is counted
 /// from its oldest runs only, with a warning in the log.
 pub const WINDOW_RUNS_MAX: usize = 50_000;
-/// admin.md 5.14: at most this many alerts, newest first.
+/// admin.md 5.16: at most this many alerts, newest first.
 pub const ALERTS_MAX: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub enum TraceError {
 pub type TraceResult<T> = Result<T, TraceError>;
 pub type TraceFuture<'a, T> = Pin<Box<dyn Future<Output = TraceResult<T>> + Send + 'a>>;
 
-/// One conversation of admin.md 5.11.
+/// One conversation of admin.md 5.13.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TracedConversation {
     pub id: Uuid,
@@ -54,7 +54,7 @@ pub struct TracedConversation {
     pub last_outcome: Option<String>,
 }
 
-/// One conversation of admin.md 5.12 with its messages and runs.
+/// One conversation of admin.md 5.14 with its messages and runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TracedConversationDetail {
     pub id: Uuid,
@@ -69,7 +69,7 @@ pub struct TracedConversationDetail {
     pub runs: Vec<TracedRun>,
 }
 
-/// What the dashboard (admin.md 5.13) reads of one run.
+/// What the dashboard (admin.md 5.15) reads of one run.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RunStat {
     pub conversation_id: Uuid,
@@ -120,7 +120,7 @@ pub struct NewAlert {
     pub run_id: Uuid,
 }
 
-/// One row of `agent_alerts` (admin.md 5.14).
+/// One row of `agent_alerts` (admin.md 5.16).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AlertRecord {
     pub id: Uuid,
@@ -139,12 +139,12 @@ pub struct AlertRecord {
 pub trait TraceStore: Send + Sync {
     /// Saves one run (section 4.10). The caller only logs a failure.
     fn record(&self, run: TracedRun) -> TraceFuture<'_, ()>;
-    /// admin.md 5.11: every user's conversations, latest `updatedAt` first then by id, at most
+    /// admin.md 5.13: every user's conversations, latest `updatedAt` first then by id, at most
     /// `limit`; with `id`, only the conversation with that id or with a run of that id.
     fn list(&self, limit: u32, id: Option<Uuid>) -> TraceFuture<'_, Vec<TracedConversation>>;
-    /// admin.md 5.12.
+    /// admin.md 5.14.
     fn get(&self, id: Uuid) -> TraceFuture<'_, TracedConversationDetail>;
-    /// admin.md 5.13: the runs with `from <= startedAt <= to`, oldest first, at most
+    /// admin.md 5.15: the runs with `from <= startedAt <= to`, oldest first, at most
     /// `WINDOW_RUNS_MAX`.
     fn window(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> TraceFuture<'_, Vec<RunStat>>;
     /// The prompt and completion tokens of the runs with `from <= startedAt <= to`.
@@ -158,7 +158,7 @@ pub trait TraceStore: Send + Sync {
     fn resolve_alert(&self, rule: String, at: DateTime<Utc>) -> TraceFuture<'_, bool>;
     /// The webhook of alert `id` answered 2xx.
     fn mark_notified(&self, id: Uuid) -> TraceFuture<'_, ()>;
-    /// admin.md 5.14: newest `firedAt` first, at most `limit`.
+    /// admin.md 5.16: newest `firedAt` first, at most `limit`.
     fn alerts(&self, limit: usize) -> TraceFuture<'_, Vec<AlertRecord>>;
 }
 

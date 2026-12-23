@@ -1,10 +1,10 @@
 //! The traces of agent turns in Supabase Postgres (`supabase/migrations/*_create_agent_runs.sql`,
 //! `*_agent_runs_logs_and_alerts.sql`), the admin's read of every user's agent conversations
-//! (docs/contract/admin.md 5.11, 5.12), the dashboard's runs (5.13) and the SLO's alerts (5.14).
+//! (docs/contract/admin.md 5.13, 5.14), the dashboard's runs (5.15) and the SLO's alerts (5.16).
 //!
 //! Everything runs as the pool's role, the tables' owner: `agent_runs` has RLS on and no policy,
 //! so nobody else reads or writes it, and an admin's read of other users' conversations is what
-//! 5.11 and 5.12 are for (the handler checked `is_admin` first).
+//! 5.13 and 5.14 are for (the handler checked `is_admin` first).
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::de::DeserializeOwned;

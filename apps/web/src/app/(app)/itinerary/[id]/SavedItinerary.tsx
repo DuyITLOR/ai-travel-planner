@@ -163,11 +163,11 @@ export function SavedItinerary({
                       Ngày {i + 1} · {weekdayName(d.day)} {d.day}
                       <small>Mỗi người {vnd(d.cost.perPersonVnd)}</small>
                     </h3>
-                    <ScheduleTimeline stops={d.stops} />
+                    <ScheduleTimeline stops={d.stops} reportable />
                   </section>
                 ))
               ) : (
-                <ScheduleTimeline stops={itinerary.stops} />
+                <ScheduleTimeline stops={itinerary.stops} reportable />
               )}
             </section>
 

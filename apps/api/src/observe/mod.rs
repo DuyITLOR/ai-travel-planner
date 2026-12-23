@@ -1,5 +1,5 @@
 //! The SLO and its alert (docs/contract/agent.md section 4.11), the model's cost, and the numbers
-//! of the agent dashboard (docs/contract/admin.md 5.13). The numbers come from pure functions
+//! of the agent dashboard (docs/contract/admin.md 5.15). The numbers come from pure functions
 //! (`slo::evaluate`, `metrics::compute`); `check_slo` runs after each recorded turn and only logs
 //! what goes wrong: it never fails a turn or its message.
 

@@ -1,10 +1,11 @@
 'use server';
 
-import { AdminReviewInput, ReportReviewInput } from '@atp/shared';
+import { AdminReviewInput, PlaceReportReviewInput, ReportReviewInput } from '@atp/shared';
 import { revalidatePath } from 'next/cache';
 import {
   ApiProblem,
   reviewApplicationApi,
+  reviewPlaceReportApi,
   reviewPostApi,
   reviewReportApi,
   setBusinessApi,
@@ -178,6 +179,29 @@ export async function reviewReport(
     await reviewReportApi(reportId, input.data);
   } catch (e) {
     return failed('review report', e, 'Không tìm thấy báo cáo này.');
+  }
+  return done(input.data.decision === 'resolve' ? 'Đã đánh dấu đã xử lý.' : 'Đã bỏ qua báo cáo.');
+}
+
+/** Đánh dấu một báo cáo địa điểm đã xử lý hay bỏ qua (mục 5.12); địa điểm không đổi. */
+export async function reviewPlaceReport(
+  _prev: AdminActionState,
+  form: FormData,
+): Promise<AdminActionState> {
+  if (!(await signedIn())) return { error: SIGN_IN_FIRST };
+  const reportId = String(form.get('reportId') ?? '');
+  if (!isUuid(reportId)) return { error: 'Không tìm thấy báo cáo này.' };
+  const input = PlaceReportReviewInput.safeParse({
+    decision: form.get('decision'),
+    note: form.get('note') ?? null,
+  });
+  if (!input.success) {
+    return { error: firstError(input.error.flatten().fieldErrors, ['decision', 'note']) };
+  }
+  try {
+    await reviewPlaceReportApi(reportId, input.data);
+  } catch (e) {
+    return failed('review place report', e, 'Không tìm thấy báo cáo này.');
   }
   return done(input.data.decision === 'resolve' ? 'Đã đánh dấu đã xử lý.' : 'Đã bỏ qua báo cáo.');
 }

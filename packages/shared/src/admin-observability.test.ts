@@ -13,9 +13,9 @@ function exampleAfter(heading: string): Record<string, unknown> {
   return JSON.parse(block ?? '{}') as Record<string, unknown>;
 }
 
-const metrics = exampleAfter('### 5.13');
-const alert = exampleAfter('### 5.14');
-const run = exampleAfter('### 5.12');
+const metrics = exampleAfter('### 5.15');
+const alert = exampleAfter('### 5.16');
+const run = exampleAfter('### 5.14');
 const spend = metrics.spend as Record<string, unknown>;
 const slo = metrics.slo as Record<string, unknown>;
 
@@ -27,7 +27,7 @@ const logLine = {
   fields: { elapsed_ms: 2810, outcome: 'text', prompt_tokens: 6020 },
 };
 
-describe('5.12 AgentRun: plan, limit and logs (agent.md 4.10)', () => {
+describe('5.14 AgentRun: plan, limit and logs (agent.md 4.10)', () => {
   it('reads a run of the contract example without them as a run recorded before', () => {
     const parsed = AgentRun.parse(run);
     expect(parsed.planSeq).toBeNull();
@@ -54,7 +54,7 @@ describe('5.12 AgentRun: plan, limit and logs (agent.md 4.10)', () => {
   });
 });
 
-describe('5.13 AgentMetrics', () => {
+describe('5.15 AgentMetrics', () => {
   it('parses the contract example', () => {
     const parsed = AgentMetrics.parse(metrics);
     expect(parsed.hours).toBe(24);
@@ -100,7 +100,7 @@ describe('5.13 AgentMetrics', () => {
   });
 });
 
-describe('5.14 AgentAlerts', () => {
+describe('5.16 AgentAlerts', () => {
   it('parses the contract example, open and resolved', () => {
     expect(AgentAlert.parse(alert).resolvedAt).toBeNull();
     const resolved = { ...alert, resolvedAt: '2026-12-23T09:00:00.000000Z', notified: false };

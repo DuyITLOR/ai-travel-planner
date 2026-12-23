@@ -17,7 +17,7 @@ const TURN_LABEL: Record<AgentRun['turn'], string> = {
 
 type Params = Promise<{ conversationId: string }>;
 
-/** Một cuộc chat Agent: các tin và trace từng lượt (docs/contract/admin.md 5.12). */
+/** Một cuộc chat Agent: các tin và trace từng lượt (docs/contract/admin.md 5.14). */
 export default async function AdminAgentConversationPage({ params }: { params: Params }) {
   const { conversationId } = await params;
   const data = await load(

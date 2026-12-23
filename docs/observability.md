@@ -4,7 +4,7 @@ How to see what the planning agent did, how fast and how well it does it, and wh
 slow. Everything is in our own admin area (`/admin`); no third-party log service is used.
 
 Specs: `docs/contract/agent.md` 4.10 (traces, run logs, log format) and 4.11 (SLO, alert, model
-cost); `docs/contract/admin.md` 5.11–5.14 (the admin endpoints).
+cost); `docs/contract/admin.md` 5.13–5.16 (the admin endpoints).
 
 ## Where things live
 

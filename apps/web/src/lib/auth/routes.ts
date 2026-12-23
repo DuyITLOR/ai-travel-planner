@@ -25,13 +25,15 @@ export const ADMIN_PATH = '/admin';
 export const ADMIN_POSTS_PATH = `${ADMIN_PATH}/posts`;
 export const ADMIN_BUSINESSES_PATH = `${ADMIN_PATH}/businesses`;
 export const ADMIN_REPORTS_PATH = `${ADMIN_PATH}/reports`;
-/** Nhật ký Agent: cuộc chat Agent của mọi người và trace từng lượt (admin.md 5.11, 5.12). */
+/** Nhật ký Agent: cuộc chat Agent của mọi người và trace từng lượt (admin.md 5.13, 5.14). */
 export const ADMIN_AGENT_PATH = `${ADMIN_PATH}/agent`;
 export function adminAgentConversationPath(conversationId: string): string {
   return `${ADMIN_AGENT_PATH}/${encodeURIComponent(conversationId)}`;
 }
-/** Chỉ số các lượt Agent, SLO và lịch sử alert (admin.md 5.13, 5.14). */
+/** Chỉ số các lượt Agent, SLO và lịch sử alert (admin.md 5.15, 5.16). */
 export const ADMIN_METRICS_PATH = `${ADMIN_PATH}/metrics`;
+/** Báo cáo địa điểm: cùng trang, chọn bằng query. */
+export const ADMIN_PLACE_REPORTS_HREF = `${ADMIN_REPORTS_PATH}?kind=places`;
 /** Khám phá địa điểm, khách xem được. */
 export const EXPLORE_PATH = '/explore';
 

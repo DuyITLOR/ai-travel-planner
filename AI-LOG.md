@@ -1322,7 +1322,7 @@ reviewer subagent that challenged the plan, an implementer subagent for the code
   integer micro-USD from token counts and configured prices; the page `/admin/metrics` and the run logs in the trace;
   `docs/observability.md`.
 - **Changed after the plan review:** two turns finishing together could open two alerts (now `insert … on conflict
-  do nothing` against the unique index, webhook only when a row comes back); the log-capture wiring was unspecified
+do nothing` against the unique index, webhook only when a row comes back); the log-capture wiring was unspecified
   (now one `RunLogs` handle shared by the layer and `AppState`, `LOG_FORMAT` read before `Config`); `limit_hit` keeps
   the first cause, so a later `server-schedule` never hides `tool-calls` or `deadline`; one metrics implementation in
   Rust instead of SQL plus Rust.
@@ -1341,3 +1341,19 @@ reviewer subagent that challenged the plan, an implementer subagent for the code
   in the local `apps/api/.env`, so no plan, tool call or repair round could be shown from a live run yet.
 - **Left open:** that test alert is open in the cloud database; it closes on its own once the SLO holds again over a
   window, or by hand. The gateway key needs replacing before the demo. The api was restarted with the default SLO.
+
+## 2026-12-23 — PA#5: report wrong information of a place (Dâng)
+
+**Tool:** Claude Code (Opus 5.6).
+
+- **Built:** `docs/contract/admin.md` 4.3, 5.11 and 5.12, the migration `20261223090000_create_place_reports.sql`,
+  the api routes, the Zod schemas, the "Báo sai thông tin" dialog on the place page and on each stop of a saved
+  itinerary, and the "Địa điểm" list at `/admin/reports`.
+- **Decided by us:** the app only records reports. An admin fixes the place data in the database by hand, so no
+  endpoint changes `places`, `menu_items` or `travel_times`.
+- **Changed after trying it in the browser:** the chosen reason was cleared when sending failed, because React
+  resets a form after its action. The dialog now submits through `onSubmit`.
+- **Checked:** the Rust, web and shared tests, lint and build; the 8 pgTAP files (165 tests) on PGlite with stubs
+  for the Supabase schemas; the report and review flow in headless Chrome against that database. The itinerary
+  page was checked there with a sample itinerary, not one read from a database.
+- **Pushed to the cloud database (asked first):** this migration only.
