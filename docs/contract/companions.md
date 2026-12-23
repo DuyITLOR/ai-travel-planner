@@ -214,7 +214,10 @@ Xử lý báo cáo là việc của admin (F9); không endpoint nào ở đây �
 đang công khai, không chỉ người được gợi ý; không bao giờ có người gọi, người có lượt chặn với người gọi (ai chặn
 ai cũng vậy), hay người bị admin ẩn.
 
-- So với `displayName`, không phân biệt hoa thường và dấu (`đ` = `d`). `q` tách thành từ theo khoảng trắng; **mọi**
+- Độ dài đếm trên `q` đã bỏ khoảng trắng hai đầu. Sau đó mỗi cụm khoảng trắng Unicode (White_Space, kể cả khoảng
+  trắng không ngắt) bên trong `q` gộp thành một dấu cách; `displayName` khi so cũng bỏ khoảng trắng hai đầu và gộp
+  như vậy.
+- So với `displayName`, không phân biệt hoa thường và dấu (`đ` = `d`). `q` tách thành từ theo dấu cách; **mọi**
   từ phải có trong tên, ở vị trí nào cũng được. `%`, `_` là chữ thường, không phải ký tự đại diện.
 - `q` chỉ gồm dấu (bỏ dấu xong là rỗng) đúng luật nhưng không khớp ai: `items` rỗng.
 - Thứ tự: tên bắt đầu bằng cả cụm `q` trước, rồi theo tên đã bỏ dấu, rồi `userId` nhỏ trước.
