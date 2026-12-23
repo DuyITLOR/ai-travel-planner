@@ -20,6 +20,7 @@ import { ReportDialog } from './ReportDialog';
 import { ScanDialog, type ScanPhase } from './ScanDialog';
 import { SearchForm } from './SearchForm';
 import styles from './companions.module.css';
+import type { CompanionSearch } from './search';
 import { type CompanionsState, currentPublic, visibleState } from './visible-state';
 
 /** Một người được gợi ý hay tìm được, đã định dạng trên server. */
@@ -38,9 +39,6 @@ export type CompanionRow = {
   budget: string | null;
   reasons: string[];
 };
-
-/** `?q=` của trang. `active`: `rows` là kết quả tìm; `q` sai luật thì có `error` và vẫn là gợi ý. */
-export type CompanionSearch = { q: string; active: boolean; error: string | null };
 
 export type BlockedRow = { userId: string; name: string; blockedLabel: string };
 
@@ -167,7 +165,9 @@ export function CompanionsView({
           <span className={styles.emptyIcon} aria-hidden="true">
             <UsersIcon size={32} />
           </span>
-          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Bật công khai để xem gợi ý</h2>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>
+            Bật công khai để xem gợi ý và tìm người
+          </h2>
           <p className={styles.emptyText}>
             Chỉ người cũng bật công khai mới thấy nhau. Bạn tắt lúc nào cũng được, và tắt là biến
             mất khỏi gợi ý và tìm kiếm ngay.
@@ -180,7 +180,8 @@ export function CompanionsView({
           </span>
           <h2 className={`${styles.emptyTitle} ${lora.className}`}>Không tìm thấy ai</h2>
           <p className={styles.emptyText}>
-            Không có người nào đang công khai có tên khớp “{search.q}”. Thử gõ ít chữ hơn.
+            Không tìm thấy ai khớp “{search.q}”. Thử tên khác hoặc gõ ít chữ hơn. Người bạn đã chặn
+            không hiện ở đây.
           </p>
         </div>
       ) : rows.length === 0 ? (

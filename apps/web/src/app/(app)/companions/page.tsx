@@ -1,28 +1,25 @@
-import { type CompanionMatch, CompanionSearchQuery } from '@atp/shared';
 import type { Metadata } from 'next';
-import { ApiProblem, fetchBlocks, fetchSuggestions, searchCompanions } from '@/lib/companions/api';
+import { ApiProblem, fetchBlocks } from '@/lib/companions/api';
 import { lora } from '@/lib/fonts';
-import { avatarUrl } from '@/lib/posts/image';
-import { DAILY_BUDGET_LABEL, PACE_LABEL, interestLabel } from '@/lib/profile/labels';
-import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import companionStyles from './companions.module.css';
-import {
-  CompanionsView,
-  type BlockedRow,
-  type CompanionRow,
-  type CompanionSearch,
-} from './CompanionsView';
+import { CompanionsView, type BlockedRow } from './CompanionsView';
+import { loadPeople } from './load-people';
+import { readSearch } from './search';
+import { SuggestionsLink } from './SuggestionsLink';
 
-export const metadata: Metadata = { title: 'Bạn đồng hành · AI Travel Planner' };
+type SearchParams = Promise<{ q?: string | string[] }>;
 
-/** Mục 3.2 `reasons`; mã web chưa biết (contract mục 6) thì không hiện. */
-const REASON_LABEL: Record<string, string> = {
-  interests: 'Sở thích chung',
-  pace: 'Cùng nhịp đi',
-  budget: 'Cùng mức chi',
-  free_times: 'Trùng giờ rảnh',
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}): Promise<Metadata> {
+  const search = readSearch((await searchParams).q);
+  const page = 'Bạn đồng hành · AI Travel Planner';
+  return { title: search.active ? `Tìm “${search.q}” · ${page}` : page };
+}
 
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -30,64 +27,6 @@ const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   month: '2-digit',
   year: 'numeric',
 });
-
-const PACE_NAME: Record<string, string> = Object.fromEntries(
-  Object.entries(PACE_LABEL).map(([code, { name }]) => [code, name]),
-);
-
-/** Nhãn tiếng Việt của một mã; mã web chưa biết (contract mục 6) thì hiện nguyên mã. */
-function label<T extends string>(labels: Record<T, string>, code: string | null): string | null {
-  if (code === null) return null;
-  return (labels as Record<string, string | undefined>)[code] ?? code;
-}
-
-/** Một thẻ; `score` là `null` ở kết quả tìm (mục 3.6 không có điểm). */
-function toRow(person: CompanionMatch, score: number | null): CompanionRow {
-  return {
-    userId: person.userId,
-    name: person.displayName,
-    initial: person.displayName.trim().charAt(0).toUpperCase() || '?',
-    bio: person.bio,
-    avatarSrc: avatarUrl(SUPABASE_URL, person.avatarPath),
-    score,
-    interests: person.sharedInterests.map(interestLabel),
-    pace: label(PACE_NAME, person.pace),
-    budget: label(DAILY_BUDGET_LABEL, person.dailyBudget),
-    reasons: person.reasons.flatMap((r) => REASON_LABEL[r] ?? []),
-  };
-}
-
-/** Phần trên trang theo `?q=`: đang tìm thì gọi search thay cho gợi ý, nên không gọi model. */
-async function loadPeople(search: CompanionSearch) {
-  if (search.active) {
-    const found = await searchCompanions(search.q);
-    return {
-      state: found.state,
-      isPublic: found.isPublic,
-      scoredBy: null,
-      rows: found.items.map((m) => toRow(m, null)),
-      hasMore: found.hasMore,
-    };
-  }
-  const suggestions = await fetchSuggestions();
-  return {
-    state: suggestions.state,
-    isPublic: suggestions.isPublic,
-    scoredBy: suggestions.scoredBy,
-    rows: suggestions.items.map((s) => toRow(s, s.score)),
-    hasMore: false,
-  };
-}
-
-/** `?q=` của trang; lặp lại thì lấy giá trị cuối, như api (mục 4.6). Trống là không tìm. */
-function readSearch(raw: string | string[] | undefined): CompanionSearch {
-  const q = (Array.isArray(raw) ? raw.at(-1) : raw)?.trim() ?? '';
-  if (!q) return { q, active: false, error: null };
-  const parsed = CompanionSearchQuery.safeParse(q);
-  return parsed.success
-    ? { q: parsed.data, active: true, error: null }
-    : { q, active: false, error: parsed.error.issues[0]?.message ?? 'Tên cần tìm không hợp lệ.' };
-}
 
 function Heading({ searching = false }: { searching?: boolean }) {
   return (
@@ -112,11 +51,7 @@ function loadError(e: unknown, searching: boolean): string {
     : 'Chưa tải được gợi ý. Thử tải lại trang sau ít phút.';
 }
 
-export default async function CompanionsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ q?: string | string[] }>;
-}) {
+export default async function CompanionsPage({ searchParams }: { searchParams: SearchParams }) {
   if (!isSupabaseConfigured) {
     return (
       <main className={styles.main}>
@@ -133,10 +68,16 @@ export default async function CompanionsPage({
   } catch (e) {
     return (
       <main className={styles.main}>
-        <Heading searching={search.active} />
+        <Heading />
         <p className={styles.empty} role="alert">
           {loadError(e, search.active)}
         </p>
+        {search.active && (
+          <SuggestionsLink
+            text="Xem gợi ý"
+            className={`${companionStyles.pillButton} ${companionStyles.wayOut}`}
+          />
+        )}
       </main>
     );
   }
@@ -150,7 +91,7 @@ export default async function CompanionsPage({
 
   return (
     <main className={styles.main}>
-      <Heading searching={search.active} />
+      <Heading searching={search.active && people.state === 'ok'} />
       <CompanionsView
         state={people.state}
         isPublic={people.isPublic}

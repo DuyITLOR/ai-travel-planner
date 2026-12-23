@@ -389,6 +389,12 @@
   max-width: 44ch;
   margin: 0 0 4px;
   color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Lối ra khi tìm kiếm lỗi. */
+.wayOut {
+  align-self: center;
 }
 
 /* ---------- Đã chặn ---------- */
