@@ -931,3 +931,17 @@
     margin-top: 6px;
   }
 }
+
+/* ---------- Log hệ thống (admin.md 5.18): dùng lại cửa sổ log tối của `.logs` ---------- */
+.logLink {
+  display: inline-block;
+  margin-right: 10px;
+  color: var(--console-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.logLink:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}

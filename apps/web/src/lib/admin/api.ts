@@ -3,6 +3,7 @@ import {
   AdminAgentConversations,
   AdminApplication,
   AdminApplications,
+  AdminLogs,
   AdminOverview,
   AdminPlaceReport,
   AdminPlaceReports,
@@ -24,6 +25,7 @@ import {
   type ReportStatus,
 } from '@atp/shared';
 import { ApiProblem, apiCall as call } from '@/lib/api-server';
+import { type LogSearch, adminLogsQuery } from './logs';
 
 // Quản trị đi qua api Rust (docs/contract/admin.md mục 5). Chỉ chạy trên server: `apiCall` gửi kèm
 // access token của phiên Supabase, api kiểm tra người gọi là admin.
@@ -139,4 +141,9 @@ export function fetchPlanSessions(hours: number) {
 /** Mục 5.12. */
 export function reviewPlaceReportApi(reportId: string, input: PlaceReportReviewInput) {
   return call('POST', `/admin/place-reports/${id(reportId)}/review`, AdminPlaceReport, input);
+}
+
+/** Mục 5.18: dòng log của api có `id`, hoặc dòng mới nhất khi không có. */
+export function fetchAdminLogs(search: LogSearch) {
+  return call('GET', `/admin/logs${adminLogsQuery(search)}`, AdminLogs);
 }

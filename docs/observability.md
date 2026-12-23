@@ -11,6 +11,7 @@ cost); `docs/contract/admin.md` 5.13–5.16 (the admin endpoints).
 | What                       | Where                                                                                     |
 | -------------------------- | ----------------------------------------------------------------------------------------- |
 | Every api log line         | stdout of the api container (`docker logs`, or the host's log view), one JSON object each |
+| Every stored log line      | table `api_logs` (INFO and above, 14 days); `/admin/logs?id=<any id>` (admin.md 5.18)     |
 | The log lines of one turn  | `agent_runs.logs`, shown under each turn on `/admin/agent/<conversationId>`               |
 | The trace of one turn      | `agent_runs.steps`, shown as a timeline on the same page                                  |
 | The dashboard              | `/admin/metrics` (`GET /admin/agent-metrics?hours=1..168`)                                |
@@ -76,8 +77,28 @@ the reports against the plan it built.
 3. The same lines are on stdout with that `run_id`, e.g.
    `docker logs travel-api 2>&1 | grep '"run_id":"0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650"'`.
 
-Lines written after the turn's trace is saved (a failed trace save, `slo alert fired`) are only on
-stdout, still with the turn's `run_id`.
+Lines written after the turn's trace is saved (a failed trace save, `slo alert fired`) are not in
+**Log của lượt**; they are on stdout and in **Log hệ thống**, still with the turn's `run_id`.
+
+### Every log line of any id (`/admin/logs`)
+
+Every JSON line at INFO or above, in a turn or not (plan sessions, place reports, alerts, startup,
+warnings), is also queued for the table `api_logs` and kept 14 days, so it survives a restart or a
+recreated container. With each line the api keeps the UUIDs it mentions: the turn's `run_id` and
+`conversation_id` and every UUID in the message or a field value.
+
+1. Open **Log hệ thống** (`/admin/logs`), paste any id (run, conversation, planning session,
+   itinerary, alert, report) and press **Tìm**: every line that mentions it, newest first, with
+   time (Asia/Ho_Chi_Minh), level, message and fields. Without an id it shows the newest 200 lines;
+   **Mức** keeps WARN and ERROR, or ERROR only.
+2. `/admin/sessions` links each session to its lines (**Log của phiên**), and a conversation page to
+   **Mọi log có id này**.
+
+Storing never blocks a request: lines go through a queue of 10 000 to one writer task that inserts
+every second or every 200 lines; a full queue drops the line (stdout still has it) and the writer
+logs how many. The writer's own lines and `sqlx`'s are not stored, so storing never feeds itself.
+Without `DATABASE_URL` nothing is stored. The table has RLS on and no policy: only the api reads it,
+after the admin check.
 
 ## Traces
 

@@ -12,7 +12,7 @@ import {
   modeLabel,
   parseSessionHours,
 } from '@/lib/admin/sessions';
-import { ADMIN_SESSIONS_PATH, adminAgentConversationPath } from '@/lib/auth/routes';
+import { ADMIN_SESSIONS_PATH, adminAgentConversationPath, adminLogsPath } from '@/lib/auth/routes';
 import styles from '../admin.module.css';
 import { LOAD_FAILED, formatTime, load } from '../load';
 
@@ -150,12 +150,14 @@ function Sessions({ data }: { data: PlanSessions }) {
                     {number.format(s.agentViolationsBlocked)} của Agent
                   </td>
                   <td>
-                    {s.conversationId ? (
-                      <Link href={adminAgentConversationPath(s.conversationId)}>
-                        Xem lượt Agent
-                      </Link>
-                    ) : (
-                      '—'
+                    <Link href={adminLogsPath(s.id)}>Log của phiên</Link>
+                    {s.conversationId && (
+                      <>
+                        {' · '}
+                        <Link href={adminAgentConversationPath(s.conversationId)}>
+                          Xem lượt Agent
+                        </Link>
+                      </>
                     )}
                   </td>
                 </tr>

@@ -2,7 +2,7 @@ import type { AdminAgentMessage, AgentRun } from '@atp/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ApiProblem, fetchAgentConversation, fetchConversationPlaceReports } from '@/lib/admin/api';
-import { ADMIN_AGENT_PATH } from '@/lib/auth/routes';
+import { ADMIN_AGENT_PATH, adminLogsPath } from '@/lib/auth/routes';
 import styles from '../../admin.module.css';
 import { LOAD_FAILED, formatTime, load } from '../../load';
 import { PlaceReportItem } from '../../PlaceReportItem';
@@ -53,7 +53,8 @@ export default async function AdminAgentConversationPage({ params }: { params: P
             </dd>
             <dt>Mã cuộc</dt>
             <dd>
-              <code className={styles.code}>{data.id}</code>
+              <code className={styles.code}>{data.id}</code>{' '}
+              <Link href={adminLogsPath(data.id)}>Mọi log có id này</Link>
             </dd>
             <dt>Thời điểm</dt>
             <dd>

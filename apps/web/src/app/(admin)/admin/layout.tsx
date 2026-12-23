@@ -7,6 +7,7 @@ import { DataCredits } from '@/components/DataCredits';
 import { ArrowLeftIcon } from '@/components/icons/ArrowLeftIcon';
 import { BuildingIcon } from '@/components/icons/BuildingIcon';
 import { ClockIcon } from '@/components/icons/ClockIcon';
+import { FilterIcon } from '@/components/icons/FilterIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
@@ -16,6 +17,7 @@ import { LogoMark } from '@/components/LogoMark';
 import {
   ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
+  ADMIN_LOGS_PATH,
   ADMIN_METRICS_PATH,
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
@@ -82,6 +84,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
               ADMIN_AGENT_PATH,
               ADMIN_METRICS_PATH,
               ADMIN_SESSIONS_PATH,
+              ADMIN_LOGS_PATH,
             ]}
             className={appStyles.navLink}
           >
@@ -111,6 +114,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <NavLink href={ADMIN_SESSIONS_PATH} className={appStyles.navLink}>
             <RouteIcon size={22} />
             <span className={appStyles.navLabel}>Phiên lập lịch</span>
+          </NavLink>
+          <NavLink href={ADMIN_LOGS_PATH} className={appStyles.navLink}>
+            <FilterIcon size={22} />
+            <span className={appStyles.navLabel}>Log hệ thống</span>
           </NavLink>
         </nav>
         <Link href={EXPLORE_PATH} className={`${appStyles.navLink} ${styles.backLink}`}>

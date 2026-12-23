@@ -34,6 +34,11 @@ export function adminAgentConversationPath(conversationId: string): string {
 export const ADMIN_METRICS_PATH = `${ADMIN_PATH}/metrics`;
 /** Phiên lập lịch: thời gian từ lúc mở yêu cầu tới lúc lưu, theo cách lập (admin.md 5.17). */
 export const ADMIN_SESSIONS_PATH = `${ADMIN_PATH}/sessions`;
+/** Dòng log của api, tìm theo một id (admin.md 5.18). */
+export const ADMIN_LOGS_PATH = `${ADMIN_PATH}/logs`;
+export function adminLogsPath(id: string): string {
+  return `${ADMIN_LOGS_PATH}?id=${encodeURIComponent(id)}`;
+}
 /** Báo cáo địa điểm: cùng trang, chọn bằng query. */
 export const ADMIN_PLACE_REPORTS_HREF = `${ADMIN_REPORTS_PATH}?kind=places`;
 /** Khám phá địa điểm, khách xem được. */

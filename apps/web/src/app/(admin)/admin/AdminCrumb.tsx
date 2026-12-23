@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 import {
   ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
+  ADMIN_LOGS_PATH,
   ADMIN_METRICS_PATH,
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
@@ -20,6 +21,7 @@ const SECTIONS: readonly (readonly [string, string])[] = [
   [ADMIN_AGENT_PATH, 'Nhật ký Agent'],
   [ADMIN_METRICS_PATH, 'Chỉ số'],
   [ADMIN_SESSIONS_PATH, 'Phiên lập lịch'],
+  [ADMIN_LOGS_PATH, 'Log hệ thống'],
 ];
 
 export function sectionOf(pathname: string): string {
