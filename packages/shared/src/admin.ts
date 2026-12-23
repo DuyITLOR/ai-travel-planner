@@ -78,16 +78,23 @@ export const PLACE_REPORT_REASONS = [
   'wrong_price',
   'wrong_hours',
   'wrong_route',
+  'too_far',
+  'not_a_good_fit',
   'other',
 ] as const;
 export type PlaceReportReason = (typeof PLACE_REPORT_REASONS)[number];
 
-/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. */
+/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. `itineraryId`: lịch đang
+ * xem khi báo ("Báo từ một lịch"); rỗng, `null` hay thiếu là báo từ trang địa điểm (`undefined`). */
 export const PlaceReportInput = z
   .object({
     placeId: z
       .string({ invalid_type_error: 'Địa điểm không hợp lệ.' })
       .regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.'),
+    itineraryId: z
+      .union([z.literal(''), z.string().uuid('Lịch trình không hợp lệ.'), z.null()])
+      .optional()
+      .transform((v) => v || undefined),
     reason: z.enum(PLACE_REPORT_REASONS, {
       errorMap: () => ({ message: 'Chọn thông tin bị sai.' }),
     }),
@@ -258,6 +265,9 @@ export const AdminPlaceReport = z
     detail: z.string().nullable(),
     place: z.object({ id: z.string(), name: z.string() }).passthrough(),
     reporter: PostAuthor,
+    /** Mục 4.3 "Báo từ một lịch": lịch đã báo từ đó và cuộc chat Agent của nó (5.14). */
+    itineraryId: z.string().uuid().nullable().optional(),
+    conversationId: z.string().uuid().nullable().optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
     resolutionNote: z.string().nullable(),
@@ -488,3 +498,45 @@ export type AgentAlert = z.infer<typeof AgentAlert>;
 /** `GET /admin/alerts` (mục 5.16). */
 export const AgentAlerts = z.object({ alerts: z.array(AgentAlert) }).passthrough();
 export type AgentAlerts = z.infer<typeof AgentAlerts>;
+
+// ---------- Phiên lập lịch (mục 5.17; docs/contract/itineraries.md 4.8) ----------
+
+/** Mục 5.17: tối đa bấy nhiêu phiên (cũng là `PLAN_SESSIONS_MAX` của apps/api/src/routes/admin.rs). */
+export const PLAN_SESSIONS_MAX = 500;
+
+/** Một phiên của mục 5.17. `mode` là chuỗi mở; `null` ở các trường của lúc lưu khi chưa lưu. */
+export const PlanSession = z
+  .object({
+    id: z.string().uuid(),
+    userId: z.string().uuid(),
+    userName: z.string().nullable(),
+    mode: z.string().nullable(),
+    openedAt: z.string(),
+    savedAt: z.string().nullable(),
+    elapsedMs: nonNegativeInt.nullable(),
+    edits: nonNegativeInt.nullable(),
+    checksWithViolations: nonNegativeInt,
+    violationsSeen: nonNegativeInt,
+    rejectedSaves: nonNegativeInt,
+    violationsBlocked: nonNegativeInt,
+    agentViolationsBlocked: nonNegativeInt,
+    itineraryId: z.string().uuid().nullable(),
+    conversationId: z.string().uuid().nullable(),
+  })
+  .passthrough();
+export type PlanSession = z.infer<typeof PlanSession>;
+
+/** `GET /admin/plan-sessions` (mục 5.17). */
+export const PlanSessions = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    sessions: z.array(PlanSession).max(PLAN_SESSIONS_MAX),
+    medianSeconds: z
+      .object({ agent: nonNegative.nullable(), manual: nonNegative.nullable() })
+      .passthrough(),
+    agentToManual: nonNegative.nullable(),
+  })
+  .passthrough();
+export type PlanSessions = z.infer<typeof PlanSessions>;
