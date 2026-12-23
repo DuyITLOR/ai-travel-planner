@@ -59,7 +59,9 @@ as $$
   join public.profiles p on p.id = t.user_id
   -- offset 0 giữ truy vấn con này nguyên: không có nó, planner chép fold_name() vào từng chỗ dùng n.folded và
   -- chạy lại cho mỗi từ của p_query, nên một cái tên rất dài làm cả lượt tìm mất nhiều giây.
-  cross join lateral (select private.fold_name(p.display_name) as folded offset 0) n
+  -- btrim trước fold_name: check của profiles chỉ giới hạn 40 ký tự sau btrim, nên tên lưu có thể kèm hàng MB
+  -- dấu cách ở hai đầu.
+  cross join lateral (select private.fold_name(btrim(p.display_name)) as folded offset 0) n
   where q.folded <> ''
     and t.is_public
     and not p.hidden_from_companions
