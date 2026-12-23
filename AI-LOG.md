@@ -1304,3 +1304,40 @@ code, and a fresh reviewer subagent that challenged the plan before any code.
   `structureOk` read from `{"error"}` in a tool's answer (a day without forecast is not a malformed call).
 - **Not done yet (criterion 3):** JSON log lines (a `tracing-subscriber` feature, a dependency change), the
   dashboard, the SLO and its alert, model spend.
+
+## 2026-12-23 — PA#5: logs, dashboard, SLO and alert (Đạt)
+
+**Tool:** Claude Code (Opus 5.5): gap check against the rubric, plan and contract in the main session, a fresh
+reviewer subagent that challenged the plan, an implementer subagent for the code, then a real run of both services.
+
+- **Asked for:** "is observability enough for PA#5?" It was not: the trace existed, but criterion 3 also asks for
+  structured logs findable by one id, a dashboard (plans per hour, time per plan p50/p90, share of well-formed tool
+  calls, repair rounds, violations blocked, model spend against the cap) and an SLO with an alert that has fired.
+- **Built:** contract `agent.md` 4.10 additions and 4.11, `admin.md` 5.13, 5.14 (committed alone, `4c5381e`); the
+  migration `20261223145154_agent_runs_logs_and_alerts.sql` (`plan_seq`, `limit_hit`, `logs` on `agent_runs`; table
+  `agent_alerts` with one open alert per rule enforced by a unique partial index); JSON log lines on stdout written by
+  our own `tracing` layer (no new crate; `LOG_FORMAT=text` for local reading); each turn's log lines kept with its run
+  (`RunLogLayer`, at most 200 lines of 2 KiB); `limitHit` and `planSeq` per turn; metrics and the SLO computed by pure
+  functions in `observe/`; the alert fired after a turn is recorded, with an optional Discord webhook; spend in
+  integer micro-USD from token counts and configured prices; the page `/admin/metrics` and the run logs in the trace;
+  `docs/observability.md`.
+- **Changed after the plan review:** two turns finishing together could open two alerts (now `insert … on conflict
+  do nothing` against the unique index, webhook only when a row comes back); the log-capture wiring was unspecified
+  (now one `RunLogs` handle shared by the layer and `AppState`, `LOG_FORMAT` read before `Config`); `limit_hit` keeps
+  the first cause, so a later `server-schedule` never hides `tool-calls` or `deadline`; one metrics implementation in
+  Rust instead of SQL plus Rust.
+- **Decided:** `ownerName` stays in the admin JSON. The rubric's rule is about a name inside a logged prompt; the
+  admin page is not a log, and removing it meant editing an existing test. The log lines and the trace carry no
+  name, email or typed text, and a test scans for the email.
+- **Checked:** the four CI commands (shared 191, web 389, api all green incl. `admin_observability_contract`,
+  `slo_alert`, `agent_run_logs`). Migration run in the Supabase SQL editor (CLI 3.5.0 still fails on `[inbucket]`),
+  inside one transaction with its `schema_migrations` row; verified: the three columns exist, `agent_alerts` has RLS
+  on, 0 policies, `authenticated` cannot select.
+- **Real run (both services on localhost, api started with `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`):** one suggest turn
+  from `/itinerary`. stdout showed JSON lines with the same `run_id` and `conversation_id`; `/admin/agent/{id}` showed
+  the run, its model step and its 3 log lines; `/admin/metrics` showed 1 turn, 2.8 s p50/p90, SLO 0% "Vi phạm"; the
+  alert `turn-latency` fired (`WARN slo alert fired`, row in `agent_alerts`, listed under "Lịch sử alert", webhook not
+  sent because none is configured). The turn itself failed: the LLM gateway answered **401 Unauthorized** with the key
+  in the local `apps/api/.env`, so no plan, tool call or repair round could be shown from a live run yet.
+- **Left open:** that test alert is open in the cloud database; it closes on its own once the SLO holds again over a
+  window, or by hand. The gateway key needs replacing before the demo. The api was restarted with the default SLO.
