@@ -199,3 +199,99 @@ export const AdminOverview = z
   .object({ pendingPosts: count, pendingApplications: count, openReports: count })
   .passthrough();
 export type AdminOverview = z.infer<typeof AdminOverview>;
+
+// ---------- Nhật ký Agent (mục 5.11, 5.12; docs/contract/agent.md 4.10) ----------
+
+/** Mục 5.11: `limit` 1–100, mặc định 50 (cũng là `LIST_MAX` của apps/api/src/agent/trace_store.rs). */
+export const AGENT_CONVERSATIONS_LIMIT_MAX = 100;
+export const AGENT_CONVERSATIONS_LIMIT_DEFAULT = 50;
+
+const nonNegativeInt = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** Mục 5.11 AgentConversationSummary. `lastOutcome` là chuỗi mở. */
+export const AdminAgentConversation = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    userId: z.string(),
+    ownerName: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    messageCount: nonNegativeInt,
+    runCount: nonNegativeInt,
+    lastOutcome: z.string().nullable(),
+  })
+  .passthrough();
+export type AdminAgentConversation = z.infer<typeof AdminAgentConversation>;
+
+/** `GET /admin/agent-conversations` (mục 5.11). */
+export const AdminAgentConversations = z
+  .object({ conversations: z.array(AdminAgentConversation) })
+  .passthrough();
+export type AdminAgentConversations = z.infer<typeof AdminAgentConversations>;
+
+/**
+ * Mục 5.12: một tin như agent.md 4.7. Admin chỉ xem, nên `role`, `kind` và `payload` được đọc lỏng: một
+ * tin lạ không làm hỏng cả trang.
+ */
+export const AdminAgentMessage = z
+  .object({
+    id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    role: z.string(),
+    kind: z.string(),
+    text: z.string(),
+    payload: z.unknown(),
+    contextTokens: nonNegativeInt.nullable(),
+    createdAt: z.string(),
+  })
+  .passthrough();
+export type AdminAgentMessage = z.infer<typeof AdminAgentMessage>;
+
+/** Một bước của trace (agent.md 4.10). `kind` là chuỗi mở: web bỏ qua `kind` lạ. */
+export const AgentRunStep = z
+  .object({
+    seq: nonNegativeInt,
+    kind: z.string(),
+    name: z.string(),
+    startMs: nonNegativeInt,
+    durationMs: nonNegativeInt,
+    ok: z.boolean(),
+    detail: z.record(z.unknown()),
+  })
+  .passthrough();
+export type AgentRunStep = z.infer<typeof AgentRunStep>;
+
+/** Mục 5.12 AgentRun. `outcome` là chuỗi mở; `messageId` `null` khi tin không lưu được. */
+export const AgentRun = z
+  .object({
+    runId: z.string(),
+    turn: z.enum(['suggest', 'schedule']),
+    messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+    startedAt: z.string(),
+    elapsedMs: nonNegativeInt,
+    outcome: z.string(),
+    model: z.string().nullable(),
+    toolCalls: nonNegativeInt,
+    modelCalls: nonNegativeInt,
+    repairRounds: nonNegativeInt,
+    promptTokens: nonNegativeInt,
+    completionTokens: nonNegativeInt,
+    steps: z.array(AgentRunStep),
+  })
+  .passthrough();
+export type AgentRun = z.infer<typeof AgentRun>;
+
+/** `GET /admin/agent-conversations/{conversationId}` (mục 5.12). */
+export const AdminAgentConversationDetail = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    userId: z.string(),
+    ownerName: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    messages: z.array(AdminAgentMessage),
+    runs: z.array(AgentRun),
+  })
+  .passthrough();
+export type AdminAgentConversationDetail = z.infer<typeof AdminAgentConversationDetail>;
