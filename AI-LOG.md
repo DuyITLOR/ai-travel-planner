@@ -15,6 +15,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                          |
 | Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                      |
 | Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                           |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): the admin area's own layout, the agent run trace and the admin agent log (criterion 3); its plan review, fixes and checks              |
 
 ## Data that leaves our system
 
@@ -1265,3 +1266,41 @@ red-team report against the target's code at its `pa3` tag.
   api and the held-out run still use `gemini-3.5-flash-lite` (README, "Model và spending cap").
 - **Rejected:** keeping the promo feed readable to everyone while pending (brief scope 9 says approved by an
   admin), and hiding a profile by turning `is_public` off (the user could turn it back on).
+
+## 2026-12-23 — PA#5: agent run trace and the admin agent log (Đạt)
+
+**Tool:** Claude Code (Opus 5.5): plan, contract and review in the main session, an implementer subagent for the
+code, and a fresh reviewer subagent that challenged the plan before any code.
+
+- **Asked for:** a place in `/admin` to read every agent conversation and, per turn, a trace with ids, so that the
+  rubric's criterion 3 ("find every log line for that run by one id; open its trace … each tool call, each model
+  call, each repair round, and the final validator run") can be shown on a page we built. Also: the admin area as
+  its own screen with its own sidebar, not the member sidebar.
+- **Built:** the `(admin)` route group with its own layout and dark sidebar; `docs/contract/agent.md` 4.10 and
+  `admin.md` 5.11, 5.12 (committed alone, `4cc1b48`); the migration `20261223084124_create_agent_runs.sql` (one row
+  per turn, steps in `jsonb`, RLS on with no policy); a `run_id` per turn carried by every log line of the turn
+  (`agent_turn` span), the trace recorder in `agent/run.rs`, the trace store, `GET /admin/agent-conversations` and
+  `/{id}`; the Zod schemas; the pages `/admin/agent` (search by conversation id or run id) and its detail with the
+  step timeline.
+- **Changed after the plan review** (the reviewer read the code, not our reasoning): `run.rs`'s own tests call
+  `schedule` directly, so the signatures were kept and the trace rides in `Stats` (no existing test edited);
+  `save_quietly` threw away the saved message id the trace needs; routes are registered in `routes/mod.rs`, not
+  `lib.rs`; the model name comes from config instead of a new `ChatModel` method; one table instead of two.
+- **Changed after the implementation** (what the assistant got wrong, caught by reading its report against the
+  contract): a schedule tool call was marked "correct structure" whenever its arguments were a JSON object, so
+  `get_menu {"placeId":5}` counted as correct and the share of well-formed calls would have read 100% whatever the
+  model sent. It now uses each tool's own argument check (`ScheduleContext::check_args`); a missing forecast is
+  still a correct call. And the planner's searches each got an equal share of the batch's time, a made-up number;
+  each search is now timed (`aae3018`). New test `s4_10_a_schedule_tool_with_bad_arguments_is_structure_not_ok`
+  fails on the old code.
+- **Checked:** the four CI commands (api tests incl. `admin_agent_trace_contract` 10 and `agent_trace` 7, shared 181,
+  web 389); `s4_10_trace_and_admin_json_carry_no_email` scans the trace and the admin JSON for the caller's email;
+  the log-capture test checks `run_id` on the turn's lines.
+- **Pushed to the cloud database (asked first):** `supabase db push` failed on CLI 3.5.0 (`[inbucket]` in
+  `config.toml` is no longer supported), so the migration ran in the Supabase SQL editor inside one transaction
+  with its row in `supabase_migrations.schema_migrations`; checked afterwards: table present, RLS on, 0 policies,
+  `authenticated` cannot select.
+- **Rejected:** storing the trace inside the chat message `payload` (members could read it through RLS);
+  `structureOk` read from `{"error"}` in a tool's answer (a day without forecast is not a malformed call).
+- **Not done yet (criterion 3):** JSON log lines (a `tracing-subscriber` feature, a dependency change), the
+  dashboard, the SLO and its alert, model spend.
