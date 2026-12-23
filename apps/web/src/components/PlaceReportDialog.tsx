@@ -50,7 +50,16 @@ export function PlaceReportDialog({ placeId, placeName }: { placeId: string; pla
         </p>
       )}
       <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId}>
-        <form action={action} className={styles.dialogForm}>
+        {/* onSubmit, không phải `action`: React xoá trắng form sau mỗi action, nên gửi hỏng sẽ mất
+            lỗi đã chọn. */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            startTransition(() => action(form));
+          }}
+          className={styles.dialogForm}
+        >
           <input type="hidden" name="placeId" value={placeId} />
           <div className={styles.dialogHead}>
             <h2 id={titleId} className={`${styles.dialogTitle} ${lora.className}`}>
