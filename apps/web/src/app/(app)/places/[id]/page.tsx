@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
+import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { fetchNotebook } from '@/lib/notebook/api';
 import { dateLabel } from '@/lib/notebook/view';
 import { fullVnd } from '@/lib/places/filter';
@@ -12,6 +13,7 @@ import { CATEGORY_LABEL, DAYS, PRICE_LEVEL_LABEL, type MenuItem } from '@/lib/pl
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
 import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
+import { PlaceReportDialog } from '@/components/PlaceReportDialog';
 import { PlacesMap } from '@/components/PlacesMap';
 import styles from '../../app.module.css';
 import { CategoryIcon } from '../../CategoryIcon';
@@ -142,6 +144,16 @@ export default async function PlacePage({ params }: { params: Params }) {
                 Khoảng {place.typical_duration_min} phút
               </span>
             </div>
+            {user ? (
+              <PlaceReportDialog placeId={place.id} placeName={place.name} />
+            ) : (
+              <Link
+                href={`${SIGN_IN_PATH}?next=${encodeURIComponent(`/places/${place.id}`)}`}
+                className={styles.small}
+              >
+                Đăng nhập để báo sai thông tin
+              </Link>
+            )}
           </div>
 
           <section className={styles.section}>

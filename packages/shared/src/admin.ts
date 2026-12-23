@@ -70,6 +70,49 @@ export const ReportReviewInput = z
   });
 export type ReportReviewInput = z.infer<typeof ReportReviewInput>;
 
+/** Lỗi của một địa điểm (mục 4.3; cũng là check của `place_reports` trong migration). */
+export const PLACE_REPORT_REASONS = [
+  'closed',
+  'wrong_address',
+  'wrong_description',
+  'wrong_price',
+  'wrong_hours',
+  'wrong_route',
+  'other',
+] as const;
+export type PlaceReportReason = (typeof PLACE_REPORT_REASONS)[number];
+
+/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. */
+export const PlaceReportInput = z
+  .object({
+    placeId: z
+      .string({ invalid_type_error: 'Địa điểm không hợp lệ.' })
+      .regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.'),
+    reason: z.enum(PLACE_REPORT_REASONS, {
+      errorMap: () => ({ message: 'Chọn thông tin bị sai.' }),
+    }),
+    detail: note,
+  })
+  .superRefine((v, ctx) => {
+    if (v.reason === 'other' && v.detail === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['detail'],
+        message: 'Nhập ghi chú để quản trị viên biết sai ở đâu.',
+      });
+    }
+  });
+export type PlaceReportInput = z.infer<typeof PlaceReportInput>;
+
+/** Body của 5.12. */
+export const PlaceReportReviewInput = z.object({
+  decision: z.enum(['resolve', 'dismiss'], {
+    errorMap: () => ({ message: 'Chọn đã xử lý hoặc bỏ qua.' }),
+  }),
+  note,
+});
+export type PlaceReportReviewInput = z.infer<typeof PlaceReportReviewInput>;
+
 /** Body của 4.2. */
 export const BusinessApplicationInput = z.object({
   businessName: z
@@ -192,10 +235,51 @@ export type AdminReport = z.infer<typeof AdminReport>;
 export const AdminReports = z.object({ reports: z.array(AdminReport) }).passthrough();
 export type AdminReports = z.infer<typeof AdminReports>;
 
+/** Mục 4.3: báo cáo trả về cho người báo. `reason`, `status` là chuỗi mở (mục 6). */
+export const PlaceReport = z
+  .object({
+    id: z.string(),
+    placeId: z.string(),
+    reason: z.string(),
+    detail: z.string().nullable(),
+    status: z.string(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .passthrough();
+export type PlaceReport = z.infer<typeof PlaceReport>;
+
+/** Mục 5.0. */
+export const AdminPlaceReport = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    reason: z.string(),
+    detail: z.string().nullable(),
+    place: z.object({ id: z.string(), name: z.string() }).passthrough(),
+    reporter: PostAuthor,
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    resolutionNote: z.string().nullable(),
+    resolvedAt: z.string().nullable(),
+  })
+  .passthrough();
+export type AdminPlaceReport = z.infer<typeof AdminPlaceReport>;
+
+/** `GET /admin/place-reports` (mục 5.11). */
+export const AdminPlaceReports = z.object({ reports: z.array(AdminPlaceReport) }).passthrough();
+export type AdminPlaceReports = z.infer<typeof AdminPlaceReports>;
+
 const count = z.number().int().nonnegative();
 
 /** `GET /admin/overview` (mục 5.1). */
 export const AdminOverview = z
-  .object({ pendingPosts: count, pendingApplications: count, openReports: count })
+  .object({
+    pendingPosts: count,
+    pendingApplications: count,
+    openReports: count,
+    // Api bản trước chưa có trường này.
+    openPlaceReports: count.default(0),
+  })
   .passthrough();
 export type AdminOverview = z.infer<typeof AdminOverview>;

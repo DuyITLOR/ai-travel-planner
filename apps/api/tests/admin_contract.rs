@@ -10,8 +10,9 @@ use atp_api::{
     AppState,
     admin::{
         model::{
-            AdminApplication, AdminPost, AdminReport, Application, Business, BusinessFlag,
-            CompanionVisibility, NewApplication, Overview, ReportReview, Review,
+            AdminApplication, AdminPlaceReport, AdminPost, AdminReport, Application, Business,
+            BusinessFlag, CompanionVisibility, NewApplication, NewPlaceReport, Overview,
+            PlaceReport, PlaceReportReview, ReportReview, Review,
         },
         store::{AdminStore, InMemoryAdminStore, PostQuery, StoreError, StoreFuture},
     },
@@ -161,6 +162,20 @@ impl AdminStore for Broken {
     fn review_report(&self, _: Uuid, _: Uuid, _: ReportReview) -> StoreFuture<'_, AdminReport> {
         boom()
     }
+    fn report_place(&self, _: Uuid, _: String, _: NewPlaceReport) -> StoreFuture<'_, PlaceReport> {
+        boom()
+    }
+    fn place_reports(&self, _: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        boom()
+    }
+    fn review_place_report(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: PlaceReportReview,
+    ) -> StoreFuture<'_, AdminPlaceReport> {
+        boom()
+    }
 }
 
 // ---------- request helper ----------
@@ -273,6 +288,17 @@ fn every_endpoint() -> Vec<(Method, String, Option<Value>)> {
         (
             Method::POST,
             format!("/admin/reports/{id}/review"),
+            Some(json!({ "decision": "resolve" })),
+        ),
+        (
+            Method::POST,
+            "/places/p001/reports".into(),
+            Some(json!({ "reason": "closed" })),
+        ),
+        (Method::GET, "/admin/place-reports".into(), None),
+        (
+            Method::POST,
+            format!("/admin/place-reports/{id}/review"),
             Some(json!({ "decision": "resolve" })),
         ),
     ]
@@ -437,6 +463,7 @@ async fn s2_403_comes_before_the_body_the_query_and_the_path_id() {
         (Method::PUT, "/admin/users/nope/business"),
         (Method::PUT, "/admin/users/nope/companion-visibility"),
         (Method::POST, "/admin/reports/nope/review"),
+        (Method::POST, "/admin/place-reports/nope/review"),
     ] {
         let req = Request::builder()
             .method(method)
@@ -450,6 +477,7 @@ async fn s2_403_comes_before_the_body_the_query_and_the_path_id() {
         "/admin/posts?status=nope&limit=0",
         "/admin/business-applications?status=nope",
         "/admin/reports?status=nope",
+        "/admin/place-reports?status=nope",
     ] {
         assert_problem(&get(&app, path, LINH).await, ProblemType::NotAdmin);
     }
@@ -487,6 +515,13 @@ async fn s2_405_names_the_allowed_methods() {
         ),
         (Method::PUT, "/admin/reports".into(), "GET, HEAD"),
         (Method::GET, format!("/admin/reports/{id}/review"), "POST"),
+        (Method::GET, "/places/p001/reports".into(), "POST"),
+        (Method::PUT, "/admin/place-reports".into(), "GET, HEAD"),
+        (
+            Method::GET,
+            format!("/admin/place-reports/{id}/review"),
+            "POST",
+        ),
     ] {
         let res = send(&app, method, &path, ADMIN, None).await;
         assert_problem(&res, ProblemType::MethodNotAllowed);
@@ -544,6 +579,18 @@ async fn s2_a_malformed_or_unknown_id_is_the_404_of_its_resource() {
                 json!({ "decision": "resolve" }),
                 ProblemType::ReportNotFound,
             ),
+            (
+                Method::POST,
+                format!("/admin/place-reports/{id}/review"),
+                json!({ "decision": "resolve" }),
+                ProblemType::ReportNotFound,
+            ),
+            (
+                Method::POST,
+                format!("/places/{id}/reports"),
+                json!({ "reason": "closed" }),
+                ProblemType::PlaceNotFound,
+            ),
         ] {
             let res = send(&app, method, &path, ADMIN, Some(body)).await;
             assert_problem(&res, kind);
@@ -565,6 +612,8 @@ async fn s2_body_checks_run_in_order_content_type_size_json_fields_then_id() {
         (Method::PUT, "/admin/users/nope/business", ADMIN),
         (Method::PUT, "/admin/users/nope/companion-visibility", ADMIN),
         (Method::POST, "/admin/reports/nope/review", ADMIN),
+        (Method::POST, "/places/nope/reports", LINH),
+        (Method::POST, "/admin/place-reports/nope/review", ADMIN),
     ];
     for (method, path, user) in cases {
         let req = |content_type: Option<&str>, body: String| {
@@ -1486,6 +1535,165 @@ async fn s5_10_unknown_user_is_404_profile_not_found() {
         let res = set_hidden(&app, user, json!({ "hidden": false })).await;
         assert_problem(&res, ProblemType::ProfileNotFound);
     }
+}
+
+// ---------- place reports (4.3, 5.11, 5.12) ----------
+
+async fn report_place(app: &Router, user: Uuid, body: Value) -> Value {
+    let res = send(app, Method::POST, "/places/p001/reports", user, Some(body)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json);
+    res.json
+}
+
+async fn place_reports(app: &Router, status: &str) -> Vec<Value> {
+    let path = format!("/admin/place-reports?status={status}");
+    ok(app, Method::GET, &path, ADMIN, None).await["reports"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn s4_3_a_place_report_reaches_the_admin() {
+    let app = app();
+    let sent = report_place(
+        &app,
+        LINH,
+        json!({ "reason": "wrong_price", "detail": "  Vé giờ là 80.000đ " }),
+    )
+    .await;
+    assert_eq!(sent["placeId"], "p001");
+    assert_eq!(sent["detail"], "Vé giờ là 80.000đ");
+    assert_eq!(sent["status"], "open");
+
+    let open = place_reports(&app, "open").await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], sent["id"]);
+    assert_eq!(open[0]["reason"], "wrong_price");
+    assert_eq!(
+        open[0]["place"],
+        json!({ "id": "p001", "name": "Chợ Bến Thành" })
+    );
+    assert_eq!(open[0]["reporter"]["displayName"], "Linh");
+    assert_eq!(open[0]["resolvedAt"], Value::Null);
+
+    // Counted on its own, not as a report of a user.
+    let overview = ok(&app, Method::GET, "/admin/overview", ADMIN, None).await;
+    assert_eq!(overview["openPlaceReports"], 1);
+    assert_eq!(overview["openReports"], 0);
+    assert!(ok(&app, Method::GET, "/admin/reports", ADMIN, None).await["reports"] == json!([]));
+}
+
+#[tokio::test]
+async fn s4_3_reporting_again_updates_the_open_report() {
+    let app = app();
+    let first = report_place(
+        &app,
+        LINH,
+        json!({ "reason": "closed", "detail": "Đã dẹp" }),
+    )
+    .await;
+    // No new note: the old one stays.
+    let again = report_place(&app, LINH, json!({ "reason": "closed" })).await;
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(again["createdAt"], first["createdAt"]);
+    assert_ne!(again["updatedAt"], first["updatedAt"]);
+    assert_eq!(again["detail"], "Đã dẹp");
+    let noted = report_place(
+        &app,
+        LINH,
+        json!({ "reason": "closed", "detail": "Treo bảng" }),
+    )
+    .await;
+    assert_eq!(noted["detail"], "Treo bảng");
+    assert_eq!(place_reports(&app, "open").await.len(), 1);
+
+    // Another reason or another person is another report, newest first.
+    report_place(&app, LINH, json!({ "reason": "wrong_hours" })).await;
+    report_place(&app, KHOA, json!({ "reason": "closed" })).await;
+    let open = place_reports(&app, "open").await;
+    assert_eq!(open.len(), 3);
+    assert_eq!(open[0]["reporter"]["displayName"], "Khoa");
+    assert_eq!(open[2]["id"], first["id"]);
+}
+
+#[tokio::test]
+async fn s4_3_field_rules_place_and_profile() {
+    let app = app();
+    for (body, expected) in [
+        (json!({}), vec!["/reason"]),
+        (json!({ "reason": "spam" }), vec!["/reason"]),
+        (json!({ "reason": "other" }), vec!["/detail"]),
+        (
+            json!({ "reason": "other", "detail": "  " }),
+            vec!["/detail"],
+        ),
+        (
+            json!({ "reason": 1, "detail": "x".repeat(501) }),
+            vec!["/reason", "/detail"],
+        ),
+    ] {
+        let res = send(&app, Method::POST, "/places/p001/reports", LINH, Some(body)).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), expected);
+    }
+    let body = Some(json!({ "reason": "closed" }));
+    let res = send(
+        &app,
+        Method::POST,
+        "/places/p777/reports",
+        LINH,
+        body.clone(),
+    )
+    .await;
+    assert_problem(&res, ProblemType::PlaceNotFound);
+    let res = send(&app, Method::POST, "/places/p001/reports", NOBODY, body).await;
+    assert_problem(&res, ProblemType::ProfileNotFound);
+    assert!(place_reports(&app, "open").await.is_empty());
+}
+
+#[tokio::test]
+async fn s4_3_every_reason_of_the_contract_is_accepted() {
+    let app = app();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/contract/admin.md");
+    let doc = std::fs::read_to_string(path).unwrap();
+    let section = doc.split("### 4.3").nth(1).unwrap();
+    let table = section.split("| `reason`            |").nth(1).unwrap();
+    let reasons: Vec<&str> = table
+        .lines()
+        .skip(2)
+        .take_while(|l| l.starts_with('|'))
+        .map(|l| l.split('`').nth(1).unwrap())
+        .collect();
+    assert_eq!(reasons.len(), 7);
+    for reason in reasons {
+        report_place(&app, LINH, json!({ "reason": reason, "detail": "x" })).await;
+    }
+}
+
+#[tokio::test]
+async fn s5_12_a_review_closes_the_report_once() {
+    let app = app();
+    for (decision, status) in [("resolve", "resolved"), ("dismiss", "dismissed")] {
+        let sent = report_place(&app, LINH, json!({ "reason": "closed" })).await;
+        let path = format!(
+            "/admin/place-reports/{}/review",
+            sent["id"].as_str().unwrap()
+        );
+        let body = Some(json!({ "decision": decision, "note": "Đã xem" }));
+        let done = ok(&app, Method::POST, &path, ADMIN, body.clone()).await;
+        assert_eq!(done["status"], status);
+        assert_eq!(done["resolutionNote"], "Đã xem");
+        assert!(done["resolvedAt"].is_string());
+        assert!(place_reports(&app, "open").await.is_empty());
+        assert_eq!(place_reports(&app, status).await[0]["id"], sent["id"]);
+        let res = send(&app, Method::POST, &path, ADMIN, body).await;
+        assert_problem(&res, ProblemType::AlreadyReviewed);
+        // The next loop reports the same thing again: a closed report does not block it.
+    }
+    let res = get(&app, "/admin/place-reports?status=nope", ADMIN).await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["?status"]);
 }
 
 // ---------- 503 / 500 ----------

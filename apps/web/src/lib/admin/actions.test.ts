@@ -23,13 +23,20 @@ const api = {
   reviewPostApi: vi.fn(),
   reviewApplicationApi: vi.fn(),
   reviewReportApi: vi.fn(),
+  reviewPlaceReportApi: vi.fn(),
   setBusinessApi: vi.fn(),
   setCompanionVisibilityApi: vi.fn(),
 };
 vi.mock('@/lib/admin/api', () => ({ ApiProblem, ...api }));
 
-const { reviewPost, reviewApplication, reviewReport, revokeBusiness, unhideFromCompanions } =
-  await import('./actions');
+const {
+  reviewPost,
+  reviewApplication,
+  reviewPlaceReport,
+  reviewReport,
+  revokeBusiness,
+  unhideFromCompanions,
+} = await import('./actions');
 const business = { applyBusinessApi: vi.fn() };
 vi.mock('@/lib/business/api', () => ({ ApiProblem, ...business }));
 const { applyBusiness } = await import('@/lib/business/actions');
@@ -144,6 +151,35 @@ describe('reviewReport', () => {
     api.reviewReportApi.mockRejectedValue(new ApiProblem(404, 'report-not-found'));
     const r = await reviewReport({}, form({ reportId: USER, decision: 'dismiss' }));
     expect(r.error).toBe('Không tìm thấy báo cáo này.');
+  });
+});
+
+describe('reviewPlaceReport', () => {
+  it('đã xử lý: gửi ghi chú, tải lại /admin', async () => {
+    const r = await reviewPlaceReport(
+      {},
+      form({ reportId: USER, decision: 'resolve', note: ' Đã sửa giá ' }),
+    );
+    expect(r).toMatchObject({ ok: true, notice: 'Đã đánh dấu đã xử lý.' });
+    expect(api.reviewPlaceReportApi).toHaveBeenCalledWith(USER, {
+      decision: 'resolve',
+      note: 'Đã sửa giá',
+    });
+    expect(revalidatePath).toHaveBeenCalledWith('/admin', 'layout');
+  });
+
+  it('id hoặc quyết định sai: không gọi api; đã xử lý trước đó thì tải lại', async () => {
+    expect((await reviewPlaceReport({}, form({ reportId: '../x' }))).error).toBe(
+      'Không tìm thấy báo cáo này.',
+    );
+    expect((await reviewPlaceReport({}, form({ reportId: USER, decision: 'delete' }))).error).toBe(
+      'Chọn đã xử lý hoặc bỏ qua.',
+    );
+    expect(api.reviewPlaceReportApi).not.toHaveBeenCalled();
+    api.reviewPlaceReportApi.mockRejectedValue(new ApiProblem(409, 'already-reviewed'));
+    const r = await reviewPlaceReport({}, form({ reportId: USER, decision: 'dismiss' }));
+    expect(r.error).toMatch(/đã được xử lý/);
+    expect(revalidatePath).toHaveBeenCalledWith('/admin', 'layout');
   });
 });
 

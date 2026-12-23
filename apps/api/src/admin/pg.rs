@@ -4,7 +4,8 @@
 //! grants of `supabase/migrations/*_create_admin.sql` still decide what a user may file. The admin
 //! calls run as the api's own role: the handler has checked `profiles.is_admin` first, and no user
 //! grant covers the review columns (docs/contract/admin.md, introduction). Each call is one
-//! transaction.
+//! transaction. `POST /places/{placeId}/reports` also runs as the api's role: users have no grant on
+//! `place_reports`, and the reporter is always the signed-in caller.
 
 use serde::de::DeserializeOwned;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -12,9 +13,10 @@ use uuid::Uuid;
 
 use super::{
     model::{
-        AdminApplication, AdminPost, AdminReport, Application, BUSINESSES_MAX, Business,
-        BusinessFlag, CompanionVisibility, Decision, LIST_MAX, NewApplication, Overview,
-        ReportDecision, ReportReview, Review,
+        AdminApplication, AdminPlaceReport, AdminPost, AdminReport, Application, BUSINESSES_MAX,
+        Business, BusinessFlag, CompanionVisibility, Decision, LIST_MAX, NewApplication,
+        NewPlaceReport, Overview, PlaceReport, PlaceReportReview, ReportDecision, ReportReview,
+        Review,
     },
     store::{AdminStore, PostQuery, StoreError, StoreFuture, StoreResult},
 };
@@ -183,7 +185,8 @@ const APPLY_SQL: &str = concat!(
 const OVERVIEW_SQL: &str = "select
        (select count(*) from public.posts where kind = 'promo' and status = 'pending'),
        (select count(*) from public.business_applications where status = 'pending'),
-       (select count(*) from public.user_reports where status = 'open')";
+       (select count(*) from public.user_reports where status = 'open'),
+       (select count(*) from public.place_reports where status = 'open')";
 
 /// `$1` admin, `$2` status, `$3` before, `$4` limit.
 const ADMIN_POSTS_SQL: &str = concat!(
@@ -279,6 +282,71 @@ const ONE_REPORT_SQL: &str = concat!(
      from public.user_reports r
      join public.profiles rp on rp.id = r.reporter_id
      join public.profiles rd on rd.id = r.reported_id
+     where r.id = $1::uuid"
+);
+
+/// `$1` place id, `$2` reporter, `$3` reason, `$4` detail. The conflict target is
+/// `place_reports_one_open_idx`: the caller's open report is updated, keeping its note when the
+/// new one has none (4.3).
+const REPORT_PLACE_SQL: &str = concat!(
+    "with r as (
+       insert into public.place_reports as pr (place_id, reporter_id, reason, detail)
+       values ($1, $2::uuid, $3, $4)
+       on conflict (reporter_id, place_id, reason) where status = 'open'
+       do update set detail = coalesce(excluded.detail, pr.detail), updated_at = now()
+       returning *)
+     select json_build_object(
+              'id', r.id, 'placeId', r.place_id, 'reason', r.reason, 'detail', r.detail,
+              'status', r.status, 'createdAt', ",
+    time!("r.created_at"),
+    ", 'updatedAt', ",
+    time!("r.updated_at"),
+    ")::text from r"
+);
+
+/// A place report `r` with its place `pl` and reporter `rp` (section 5.0 AdminPlaceReport).
+macro_rules! place_report_json {
+    () => {
+        concat!(
+            "json_build_object(
+               'id', r.id, 'status', r.status, 'reason', r.reason, 'detail', r.detail,
+               'place', json_build_object('id', pl.id, 'name', pl.name),
+               'reporter', ",
+            author_json!("rp"),
+            ", 'createdAt', ",
+            time!("r.created_at"),
+            ", 'updatedAt', ",
+            time!("r.updated_at"),
+            ", 'resolutionNote', r.resolution_note, 'resolvedAt', ",
+            time!("r.resolved_at"),
+            ")"
+        )
+    };
+}
+
+/// `$1` status, `$2` limit.
+const PLACE_REPORTS_SQL: &str = concat!(
+    "with page as (
+       select * from public.place_reports r
+       where r.status = $1
+       order by r.updated_at desc, r.id
+       limit $2)
+     select coalesce(json_agg(",
+    place_report_json!(),
+    " order by r.updated_at desc, r.id), '[]'::json)::text
+     from page r
+     join public.places pl on pl.id = r.place_id
+     join public.profiles rp on rp.id = r.reporter_id"
+);
+
+/// `$1` report id.
+const ONE_PLACE_REPORT_SQL: &str = concat!(
+    "select (",
+    place_report_json!(),
+    ")::text
+     from public.place_reports r
+     join public.places pl on pl.id = r.place_id
+     join public.profiles rp on rp.id = r.reporter_id
      where r.id = $1::uuid"
 );
 
@@ -387,15 +455,20 @@ impl AdminStore for PgAdminStore {
 
     fn overview(&self) -> StoreFuture<'_, Overview> {
         Box::pin(async move {
-            let (pending_posts, pending_applications, open_reports): (i64, i64, i64) =
-                sqlx::query_as(OVERVIEW_SQL)
-                    .fetch_one(self.pool()?)
-                    .await
-                    .map_err(db_error)?;
+            let (pending_posts, pending_applications, open_reports, open_place_reports): (
+                i64,
+                i64,
+                i64,
+                i64,
+            ) = sqlx::query_as(OVERVIEW_SQL)
+                .fetch_one(self.pool()?)
+                .await
+                .map_err(db_error)?;
             Ok(Overview {
                 pending_posts,
                 pending_applications,
                 open_reports,
+                open_place_reports,
             })
         })
     }
@@ -625,6 +698,87 @@ impl AdminStore for PgAdminStore {
                 .map_err(db_error)?;
             }
             let text: String = sqlx::query_scalar(ONE_REPORT_SQL)
+                .bind(report_id.to_string())
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
+            parse(&text)
+        })
+    }
+
+    fn report_place(
+        &self,
+        user: Uuid,
+        place_id: String,
+        new: NewPlaceReport,
+    ) -> StoreFuture<'_, PlaceReport> {
+        Box::pin(async move {
+            let text: String = sqlx::query_scalar(REPORT_PLACE_SQL)
+                .bind(&place_id)
+                .bind(user.to_string())
+                .bind(new.reason.as_str())
+                .bind(&new.detail)
+                .fetch_one(self.pool()?)
+                .await
+                .map_err(|e| {
+                    let db = e.as_database_error();
+                    let code = db.and_then(|d| d.code()).map(|c| c.into_owned());
+                    let constraint = db.and_then(|d| d.constraint()).unwrap_or_default();
+                    match code.as_deref() {
+                        Some("23503") if constraint.contains("place_id") => {
+                            StoreError::PlaceNotFound
+                        }
+                        Some("23503") => StoreError::ProfileNotFound,
+                        _ => db_error(e),
+                    }
+                })?;
+            parse(&text)
+        })
+    }
+
+    fn place_reports(&self, status: ReportStatus) -> StoreFuture<'_, Vec<AdminPlaceReport>> {
+        Box::pin(async move {
+            let text: String = sqlx::query_scalar(PLACE_REPORTS_SQL)
+                .bind(status.as_str())
+                .bind(i64::from(LIST_MAX))
+                .fetch_one(self.pool()?)
+                .await
+                .map_err(db_error)?;
+            parse(&text)
+        })
+    }
+
+    fn review_place_report(
+        &self,
+        admin: Uuid,
+        report_id: Uuid,
+        review: PlaceReportReview,
+    ) -> StoreFuture<'_, AdminPlaceReport> {
+        Box::pin(async move {
+            let mut tx = self.begin().await?;
+            let status: Option<String> = sqlx::query_scalar(
+                "select status from public.place_reports where id = $1::uuid for update",
+            )
+            .bind(report_id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            waiting(status, "open", StoreError::ReportNotFound)?;
+            sqlx::query(
+                "update public.place_reports
+                 set status = $2, resolution_note = $3, resolved_by = $4::uuid,
+                     resolved_at = now()
+                 where id = $1::uuid",
+            )
+            .bind(report_id.to_string())
+            .bind(review.decision.status().as_str())
+            .bind(&review.note)
+            .bind(admin.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            let text: String = sqlx::query_scalar(ONE_PLACE_REPORT_SQL)
                 .bind(report_id.to_string())
                 .fetch_one(&mut *tx)
                 .await
