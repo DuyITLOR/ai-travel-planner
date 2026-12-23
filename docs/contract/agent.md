@@ -274,7 +274,7 @@ Một điều người dùng cần biết mà bộ luật **không kiểm tra đ
 
 | Trường    | Luật                                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------------------- |
-| `rule`    | mã cảnh báo. Hiện có: `rain-unchecked` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5)   |
+| `rule`    | mã cảnh báo. Hiện có: `rain-unchecked`, `public-holiday` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5) |
 | `message` | một câu tiếng Việt cho người dùng                                                                      |
 | `placeId` | có khi cảnh báo gắn với một điểm, không có (không phải `null`) khi không gắn                           |
 
@@ -736,7 +736,14 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
 `travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
-`pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch.
+`pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch, rồi `public-holiday` (bên dưới).
+
+**Ngày lễ.** `request.day` là ngày lễ toàn quốc của Việt Nam (Nager.Date, như `holiday` của
+`docs/contract/weather.md`, với mọi ngày trong năm, không chỉ 14 ngày dự báo) thì lịch có một cảnh báo
+`public-holiday` (RuleWarning, mục 3), không có `placeId`, cuối `ruleWarnings`: "Ngày dd/mm là ngày lễ (<tên>): nhiều
+nơi đông hơn, giờ mở có thể khác." Không phải vi phạm: không đổi `complete`, không gửi lại cho Agent sửa. Prompt hệ
+thống của 4.1 và 4.2 dặn Agent: `get_weather` có `holiday` thì nói điều đó trong `text` và ưu tiên điểm mà giờ mở cửa
+không đáng ngờ. Lịch đã lưu có cùng cảnh báo (`docs/contract/itineraries.md` mục 3.2 "Ngày lễ").
 
 **Món ở mỗi điểm.** Một điểm dừng của lịch Agent (câu trả lời cuối, `validate_plan`, lịch server tự xếp) mà model
 không chọn món nào thì server thêm **một món rẻ nhất** của điểm đó trong `menu_items` (giá bằng nhau thì món
@@ -1063,3 +1070,4 @@ US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project kh
 | 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
 | 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.13, 5.14). Response không đổi. |
 | 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |
+| 23 Dec 2026 | Thêm mã cảnh báo `public-holiday` (4.5 "Ngày lễ"): ngày đi là ngày lễ thì `ruleWarnings` có một cảnh báo không chặn; prompt của 4.1, 4.2 dặn Agent nói về ngày lễ. Không breaking: mã cảnh báo mới, client đã phải chấp nhận mã lạ. |

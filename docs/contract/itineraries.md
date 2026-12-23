@@ -10,8 +10,8 @@ server tính lại từ dữ liệu địa điểm bằng đúng bộ luật c�
 tiền nào. **Lịch còn vi phạm thì không được lưu** (`422 plan-rejected`).
 
 Lịch là **riêng tư**: mỗi người chỉ đọc và ghi lịch của chính mình, trừ khi **lưu vào một nhóm**
-(`tripId`, nhóm của `docs/contract/trips.md`): khi đó mọi thành viên của nhóm đọc được lịch, còn sửa và xoá
-vẫn chỉ người đã lưu. Lịch chỉ tới được nhóm qua bước lưu này, tức là sau khi qua bộ luật với mức tiền của
+(`tripId`, nhóm của `docs/contract/trips.md`): khi đó mọi thành viên của nhóm đọc và sửa được lịch (4.5, mỗi
+lần sửa tăng `version` để hai người sửa cùng lúc không ghi đè nhau mà không biết), còn xoá vẫn chỉ người đã lưu. Lịch chỉ tới được nhóm qua bước lưu này, tức là sau khi qua bộ luật với mức tiền của
 nhóm (mục 3.2 "Lưu vào nhóm"). api chạy mọi truy vấn dưới quyền của người gọi, nên RLS trong
 `supabase/migrations/*_create_itineraries.sql` và `*_itineraries_in_trips.sql` vẫn là lớp chặn cuối.
 **Chỉ api ghi được lịch.** Thêm, sửa hay xoá một lịch hoặc điểm dừng của nó mà không qua api (ví dụ gọi
@@ -48,6 +48,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `method-not-allowed`     | 405    | Method not allowed             | method không có ở mục 4 cho đường dẫn đó. Kèm header `Allow`                                   |                                                                                                |
 | `body-too-large`         | 413    | Request body too large         | body lớn hơn 16 KiB                                                                            |                                                                                                |
 | `unsupported-media-type` | 415    | Unsupported media type         | `Content-Type` thiếu hoặc không phải `application/json`                                        |                                                                                                |
+| `itinerary-conflict`     | 409    | Itinerary changed              | chỉ `PUT /itineraries/{id}`: body có `version` khác phiên bản đang lưu, tức là đã có người lưu bản khác sau khi người gọi đọc lịch (mục 4.5). Không có gì được lưu | `current`: Itinerary đang lưu (mục 3.1), đúng như người gọi đọc được ở 4.4 |
 | `plan-rejected`          | 422    | Plan rejected by the validator | `POST /itineraries` hoặc `PUT`: lịch còn vi phạm luật. Không có gì được lưu                    | `violations`: mảng Violation của `docs/contract/agent.md` mục 3                                |
 | `idempotency-key-reused` | 422 | Idempotency-Key reused | chỉ `POST /itineraries`: người gọi đã dùng key này để lưu một body khác. Không có gì được lưu | |
 | `internal`               | 500    | Internal error                 | mọi lỗi khác. `detail` là một câu cố định. Không có gì được lưu                                |                                                                                                |
@@ -65,6 +66,9 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
   "conversationId": null,
   "tripId": null,
   "mine": true,
+  "canEdit": true,
+  "version": 1,
+  "updatedBy": { "userId": "6f1c2a9e-1b0d-4c8e-9f3a-2d7b5e4c1a00", "displayName": "Đạt" },
   "origin": "227 Nguyễn Văn Cừ, Quận 5",
   "request": {
     "day": "2026-12-12",
@@ -150,7 +154,10 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `source`         | `agent` hoặc `manual`: lịch đến từ đâu. Tập mở: bản sau có thể thêm mã                                                                                  |
 | `conversationId` | cuộc chat của Agent đã dựng lịch này (`docs/contract/agent.md` 4.7), hoặc `null`                                                                        |
 | `tripId`         | nhóm mà lịch được lưu vào (mục 3.2 "Lưu vào nhóm"), hoặc `null`                                                                                        |
-| `mine`           | `true` khi người gọi là người đã lưu lịch: chỉ người đó sửa (4.5) và xoá (4.6) được                                                                     |
+| `mine`           | `true` khi người gọi là người đã lưu lịch: chỉ người đó xoá (4.6) và chuyển lịch sang nhóm khác (4.5) được                                              |
+| `canEdit`        | `true` khi người gọi sửa được lịch (4.5): người đã lưu, hoặc thành viên của nhóm mà lịch được lưu vào                                                   |
+| `version`        | phiên bản của lịch, số nguyên ≥ 1: `1` lúc tạo, cộng 1 mỗi lần `PUT` thành công. Gửi lại trong body của `PUT` để không ghi đè bản người khác vừa lưu (mục 4.5). Lịch lưu trước 23 Dec 2026 có `1` |
+| `updatedBy`      | người lưu lần gần nhất (tạo hoặc sửa): `{ "userId", "displayName" }`, `displayName` là tên hiện tại hoặc `null`; `null` với lịch chưa sửa lần nào từ trước 23 Dec 2026. Client đọc dữ liệu cũ không có `version`, `updatedBy`, `canEdit` là `1`, `null`, `mine` |
 | `origin`         | điểm xuất phát người dùng gõ, tối đa 120 ký tự, hoặc `null`. Chỉ để hiển thị, không vào luật                                                            |
 | `request`        | TripRequest của `docs/contract/agent.md` mục 3. Lịch đã lưu chỉ giữ một mức tiền: `budgetPerPersonVnd` là mức đã gộp lúc lưu (mục 3.2), không có `groupBudgetVnd` hay `memberCapsVnd`. Lịch của nhóm thì khác: `people`, `groupBudgetVnd` và `memberCapsVnd` là của nhóm **lúc đọc** |
 | `dayCount`       | số ngày của chuyến, 1 tới 7. Ngày thứ `i` (từ 0) là `request.day` cộng `i` ngày                                                                        |
@@ -159,7 +166,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `stops[].note`   | ghi chú của người dùng cho điểm này, tối đa 200 ký tự, hoặc `null`                                                                                      |
 | `cost`           | như `cost` của lịch Agent (`docs/contract/agent.md` mục 3) cho **cả chuyến**: `perPersonVnd` là tổng các ngày, tính lại mỗi lần đọc                      |
 | `violations`     | vi phạm **tính lại lúc đọc** với dữ liệu địa điểm hiện tại, của mọi ngày và của cả chuyến. Rỗng ngay sau khi lưu; có thể khác rỗng về sau khi giờ mở cửa hay giá của địa điểm đổi, hoặc khi nhóm của lịch đổi (mục 3.2 "Lưu vào nhóm") |
-| `warnings`       | cảnh báo **không chặn lưu**, tính lại lúc đọc như `violations`, của mọi ngày, theo thứ tự ngày rồi thứ tự điểm. Mỗi phần tử là RuleWarning của `docs/contract/agent.md` mục 3 (`rule`, `message`, `placeId`), kèm `day` như vi phạm của chuyến nhiều ngày (bên dưới). Mã hiện có: `rain-unchecked` (mục 3.2 "Luật mưa"). Luôn có mặt, có thể rỗng |
+| `warnings`       | cảnh báo **không chặn lưu**, tính lại lúc đọc như `violations`, của mọi ngày, theo thứ tự ngày rồi thứ tự điểm. Mỗi phần tử là RuleWarning của `docs/contract/agent.md` mục 3 (`rule`, `message`, `placeId`), kèm `day` như vi phạm của chuyến nhiều ngày (bên dưới). Mã hiện có: `rain-unchecked` (mục 3.2 "Luật mưa"), `public-holiday` (mục 3.2 "Ngày lễ"). Luôn có mặt, có thể rỗng |
 | `complete`       | `true` đúng khi `violations` rỗng; `warnings` không tính                                                                                                |
 | `createdAt`      | lúc tạo                                                                                                                                                 |
 | `updatedAt`      | lần lưu gần nhất                                                                                                                                        |
@@ -204,7 +211,9 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
       "items": [{ "itemId": "p001-ticket", "quantity": 1 }],
       "note": null
     }
-  ]
+  ],
+  "version": 3,
+  "session": { "id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", "edits": 4 }
 }
 ```
 
@@ -224,8 +233,18 @@ Phần tử của `warnings` ở cấp lịch theo cùng luật: có `day` khi `
 | `stops[].end`     | `HH:MM`, sau `start`                                                                                                  | `/stops/<i>/end`                               |
 | `stops[].items`   | thiếu hoặc mảng tối đa 20 phần tử `{ "itemId": chuỗi 1–80 ký tự, "quantity": số nguyên 1–20 }`. `itemId` lặp được gộp. Lúc lưu, thiếu hay rỗng là vi phạm `no-item` ("Món ở mỗi điểm" bên dưới), không phải `validation` | `/stops/<i>/items`, `/stops/<i>/items/<j>/...` |
 | `stops[].note`    | thiếu, `null`, hoặc chuỗi tối đa 200 ký tự; rỗng sau khi cắt khoảng trắng là `null`                                   | `/stops/<i>/note`                              |
+| `version`         | chỉ `PUT` (`POST` bỏ qua): thiếu, `null`, hoặc số nguyên 1 tới 2⁵³−1, là `version` của lịch lúc người gọi đọc (mục 3.1). Khác phiên bản đang lưu thì `409 itinerary-conflict` (mục 4.5). Thiếu hay `null` thì không so: lưu đè như trước | `/version` |
+| `session`         | thiếu, `null`, hoặc `{ "id": UUID 36 ký tự, "edits": số nguyên 0 tới 10000 }`: phiên lập lịch (mục 4.8) mà lần lưu này đóng, và số lần người dùng đã sửa bản nháp trước khi bấm Lưu (web đếm). Không vào lịch, không vào so sánh `Idempotency-Key` (mục 4.2) | `/session`, `/session/id`, `/session/edits` |
 
 Mọi chỗ sai được báo cùng lúc. Thứ tự các điểm trong `stops` không quan trọng: server xếp theo `start`.
+
+**Phiên lập lịch** (`session`, mục 4.8). Một lần lưu thành công (`201` của 4.2 không phải lần trả lại theo key, hoặc
+`200` của 4.5) với `session.id` là một phiên **đang mở của người gọi** đóng phiên đó: server ghi lúc lưu, `mode` là
+`source` của lịch, id lịch, `conversationId` của lịch, `edits`, và số mili giây từ lúc mở tới lúc lưu. Id không phải
+của người gọi, không có, hay phiên đã đóng thì bị bỏ qua: **lần lưu không bao giờ hỏng vì `session`**. `422
+plan-rejected` với một phiên đang mở của người gọi được đếm vào phiên (số lần và số vi phạm bị chặn), như
+`POST /itineraries/check` (4.1) trả vi phạm. Phiên chỉ lưu id, số đếm và thời điểm: không tên, email hay chữ người
+dùng gõ.
 
 **Chuyến nhiều ngày.** Ngày thứ `d` của `days` là `request.day` cộng `d` ngày; mọi ngày dùng chung khung giờ
 `request.start`–`request.end`, số người và sở thích. Bộ luật chạy **riêng từng ngày** (giờ mở cửa, đường đi, luật
@@ -250,8 +269,9 @@ không bao giờ tới nhóm mà chưa qua bộ luật.
 
 **Thay đổi nhóm là thay đổi lịch** (`docs/contract/trips.md` mục 3): mỗi lần đọc lịch của nhóm (4.4), bộ luật
 chạy lại với số thành viên, `budgetVnd` và các cap **hiện tại** của nhóm. Có người vào nhóm, tổng ngân sách hay
-một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false`; người đã lưu sửa
-lại và lưu (4.5) để lịch qua luật lần nữa. `PUT` không gửi `tripId` thì lịch rời nhóm.
+một cap giảm thì lịch có thể có `over-budget` / `over-group-budget` và `complete` = `false`; một thành viên sửa
+lại và lưu (4.5) để lịch qua luật lần nữa. Người đã lưu gửi `PUT` không có `tripId` thì lịch rời nhóm; thành viên
+khác phải gửi đúng `tripId` đang lưu (mục 4.5).
 
 **Ra khỏi nhóm, xoá nhóm** (`docs/contract/trips.md` mục 3, 4.8, 4.10): người đã lưu rời nhóm hay bị mời ra thì
 lịch của họ trong nhóm bị xoá; xoá nhóm thì mọi lịch của nhóm bị xoá. Sau đó `GET /itineraries/{id}` của các
@@ -285,6 +305,12 @@ dựng không có điểm nào như vậy (`docs/contract/agent.md` 4.5 "Món �
 thiếu hay `null`, ví dụ lịch người dùng tự lập, `source` `manual`) theo định nghĩa không có điểm ghim, và được lưu
 nếu qua bộ luật. Bỏ `conversationId` của một lịch Agent dựng không làm lịch đó lọt qua luật nào khác: mọi luật của
 mục 4 bước 8 vẫn chạy trên đúng các điểm dừng được gửi.
+
+**Ngày lễ.** Ngày nào của chuyến là ngày lễ toàn quốc của Việt Nam (Nager.Date, như `holiday` của
+`docs/contract/weather.md`, với **mọi** ngày trong năm, không chỉ 14 ngày dự báo) thì ngày đó có một cảnh báo
+`public-holiday` trong `warnings`, không có `placeId`, đứng sau các cảnh báo của các điểm trong ngày: "Ngày dd/mm là
+ngày lễ (<tên>): nhiều nơi đông hơn, giờ mở có thể khác." Không chặn lưu, không đổi `complete`. Chạy ở `check`, lúc
+lưu và lúc đọc; không lấy được danh sách ngày lễ của năm đó thì không có cảnh báo này.
 
 **Luật mưa.** `rain-outdoor` (`docs/contract/agent.md` 4.5) chạy ở `check`, lúc lưu và lúc đọc như các luật
 khác. Ngày ngoài 7 ngày dự báo, hoặc khi server không có dự báo (nguồn thời tiết lỗi), luật không chạy được cho
@@ -349,17 +375,22 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 6. Các trường → `400 validation`; chỉ 4.2, sau đó: body có `tripId` (khác `null`) mà không có header
    `Idempotency-Key` → `400 idempotency-key-missing`. Bước này chỉ xem request, chưa đụng tới nhóm hay
    lịch đã lưu.
-7. Lịch tồn tại và là của người gọi → `404 itinerary-not-found`; `tripId` là nhóm của người gọi →
-   `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
+7. Lịch tồn tại và người gọi đọc được nó (4.4) → `404 itinerary-not-found`; chỉ 4.5, sau đó: người gọi không phải
+   người đã lưu mà `tripId` của body khác `tripId` đang lưu → `400 validation` (`pointer` `/tripId`); `tripId` là
+   nhóm của người gọi → `404 trip-not-found`. Chỉ 4.2, sau đó: key đã dùng thì trả lại lịch đã lưu, hoặc
    `422 idempotency-key-reused` (mục 4.2). Kiểm tra nhóm đi **trước**: người đã rời nhóm không nhận lại
    được lịch lưu vào nhóm đó.
 8. Bộ luật (`docs/contract/agent.md` 4.5); chỉ 4.2 và 4.5: cả điểm không có món (`no-item`, mục 3.2 "Món ở mỗi
    điểm") và điểm đã ghim của cuộc chat (mục 3.2 "Điểm đã ghim") → `422 plan-rejected`
+   8a. Chỉ 4.5: body có `version` khác phiên bản đang lưu → `409 itinerary-conflict`. Phép so nằm **trong cùng lệnh
+   ghi** của bước 9, nên hai lần lưu cùng một `version` không bao giờ cùng thành công
 9. Ghi; tài khoản có hồ sơ người dùng → `404 profile-not-found`
 
 ### 4.1 `POST /itineraries/check` — kiểm tra một bản nháp, không lưu
 
-Body: `{ "request", "days" }` hoặc `{ "request", "stops" }` theo mục 3.2 (mỗi `stops` được rỗng); các trường khác bị bỏ qua.
+Body: `{ "request", "days" }` hoặc `{ "request", "stops" }` theo mục 3.2 (mỗi `stops` được rỗng), và `session` tuỳ chọn
+(`{ "id" }` như mục 3.2; `edits` bị bỏ qua); các trường khác bị bỏ qua. Kết quả có vi phạm và `session.id` là phiên đang
+mở của người gọi thì phiên đếm thêm một lần kiểm tra có vi phạm và số vi phạm đó (mục 3.2 "Phiên lập lịch").
 `200`: ItineraryCheck. Vi phạm nằm trong `violations` (cảnh báo trong `warnings`) của response `200`, không phải lỗi: màn xếp lịch thủ
 công gọi endpoint này sau mỗi lần sửa để hiện tên, giá, thời gian đi lại và luật đang vướng.
 
@@ -373,7 +404,7 @@ sau khi bỏ khoảng trắng hai đầu, do client chọn, **một key cho mỗ
 cũ, sửa lịch thì key mới. Key thuộc về người gọi: hai người dùng cùng một key không ảnh hưởng nhau.
 
 - Key chưa dùng: lưu như thường, key được giữ cùng lịch.
-- Key đã dùng với **cùng body** (so JSON, không kể thứ tự trường): không lưu thêm. Trả `201` với lịch đã lưu lần
+- Key đã dùng với **cùng body** (so JSON, không kể thứ tự trường, không kể `session`): không lưu thêm, không đóng phiên nào. Trả `201` với lịch đã lưu lần
   trước (cùng `id`, `Location`; vi phạm tính lại với nhóm hiện tại như mọi lần đọc) và header `Idempotent-Replayed: true`.
 - Key đã dùng với **body khác** → `422 idempotency-key-reused`, không có gì được lưu.
 - Lịch đã xoá thì key của nó được dùng lại như key mới.
@@ -393,21 +424,53 @@ một nhóm mà người gọi là thành viên (`mine` = `false`). Mọi lịch
 
 ### 4.5 `PUT /itineraries/{id}` — thay toàn bộ một lịch
 
-Body: ItineraryInput (đủ như lúc tạo). `200`: Itinerary sau khi lưu. Lịch còn vi phạm → `422 plan-rejected`,
-bản đã lưu giữ nguyên. Gửi lại cùng body cho cùng kết quả (chỉ `updatedAt` mới hơn). Chỉ người đã lưu: thành
-viên khác của nhóm nhận `404 itinerary-not-found`, như người ngoài.
+Body: ItineraryInput (đủ như lúc tạo), nên gửi kèm `version` đã đọc. `200`: Itinerary sau khi lưu, `version` tăng 1,
+`updatedBy` là người gọi. Lịch còn vi phạm → `422 plan-rejected`, bản đã lưu giữ nguyên. Gửi lại cùng body không có
+`version` cho cùng kết quả (chỉ `updatedAt`, `version` mới hơn).
+
+**Ai sửa được.** Người đã lưu, và mọi thành viên của nhóm mà lịch được lưu vào (`canEdit`, mục 3.1). Người ngoài
+nhận `404 itinerary-not-found`, như khi đọc. Thành viên không phải người đã lưu:
+
+- phải gửi đúng `tripId` đang lưu, không thì `400 validation` (`pointer` `/tripId`): chỉ người đã lưu chuyển lịch
+  sang nhóm khác hay ra khỏi nhóm;
+- không đổi người đã lưu (`mine`) hay cuộc chat của lịch: `conversationId` của body bị bỏ qua, lịch giữ
+  `conversationId` đang lưu, và điểm đã ghim (mục 3.2 "Điểm đã ghim") là của cuộc chat đó, đọc như người đã lưu đọc.
+
+**Sửa cùng lúc.** Mỗi lần `PUT` thành công tăng `version`. Body có `version` mà khác phiên bản đang lưu (một thành
+viên khác vừa lưu) → `409 itinerary-conflict` kèm `current` là lịch đang lưu, không có gì được ghi: client giữ bản
+người dùng đang sửa, cho biết ai đã lưu (`current.updatedBy`) và để người dùng chọn xem bản mới hay lưu lại với
+`version` của `current` (ghi đè có biết). Không gửi `version` thì không so (client cũ).
 
 ### 4.6 `DELETE /itineraries/{id}` — xoá một lịch
 
-`204`, không có body. Xoá rồi thì `id` đó trả `404 itinerary-not-found`. Chỉ người đã lưu, như 4.5.
+`204`, không có body. Xoá rồi thì `id` đó trả `404 itinerary-not-found`. Chỉ người đã lưu: thành viên khác của nhóm
+nhận `404 itinerary-not-found`, như người ngoài.
 
 ### 4.7 `GET /trips/{tripId}/itineraries` — các lịch đã lưu vào một nhóm
 
 `200`: `{ "itineraries": ItinerarySummary[] }`, mọi lịch mà thành viên đã lưu vào nhóm, sửa gần nhất trước,
 tối đa 50. Người gọi không phải thành viên, nhóm không có, hoặc `{tripId}` sai dạng → `404 trip-not-found`.
 
+### 4.8 `POST /plan-sessions` — mở một phiên lập lịch
+
+Một phiên đo một lần lập lịch từ lúc người dùng mở màn tạo lịch tới lúc bấm Lưu (mục 3.2 "Phiên lập lịch"): web gọi
+endpoint này một lần khi mở trang `/itinerary` để tạo lịch mới, rồi gửi `session` khi kiểm tra (4.1) và khi lưu
+(4.2, 4.5). Admin đọc các phiên ở `docs/contract/admin.md` 5.17.
+
+Body: `{ "mode": "agent" | "manual" | null }` (`mode` thiếu là `null`: chưa chọn cách lập; lúc đóng, `mode` là `source`
+của lịch đã lưu), `pointer` `/mode` khi sai. Các bước 1, 3–6 và 9 của mục 4. `201`:
+
+```json
+{ "id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", "openedAt": "2026-12-23T09:00:00.123Z" }
+```
+
+`openedAt` là giờ server. Server ghi một dòng log JSON cho mỗi việc của phiên, chỉ id và số: `plan session opened`
+(`session_id`), `plan session check` (`session_id`, `violations`), `plan session rejected` (`session_id`, `violations`),
+`plan session saved` (`session_id`, `mode`, `elapsed_ms`, `edits`, `violations_blocked`, `itinerary_id`,
+`conversation_id`).
+
 `Allow` của `405`: `/itineraries/check` → `POST`; `/itineraries` → `GET, HEAD, POST`;
-`/itineraries/{id}` → `GET, HEAD, PUT, DELETE`; `/trips/{tripId}/itineraries` → `GET, HEAD`.
+`/itineraries/{id}` → `GET, HEAD, PUT, DELETE`; `/trips/{tripId}/itineraries` → `GET, HEAD`; `/plan-sessions` → `POST`.
 
 ## 5. Thay đổi
 
@@ -427,3 +490,4 @@ lỗi. Client bỏ qua trường lạ, hiện được mã lạ, và xử lý `t
 | 15 Dec 2026 | Thêm `days[].conversationId` (tuỳ chọn, không lưu): lưu chuyến nhiều ngày kiểm tra điểm ghim của cuộc chat của **mọi** ngày, không chỉ ngày đầu. Lịch không có cuộc chat nào không có điểm ghim (mục 3.2 "Lịch không có cuộc chat"). Không breaking: trường tuỳ chọn mới. |
 | 15 Dec 2026 | Lưu (`POST`, `PUT`) từ chối điểm dừng không có món: `items` thiếu hay rỗng là vi phạm `no-item` và `422 plan-rejected` (mục 3.2 "Món ở mỗi điểm"), như bộ chấm `eval/eval.mjs` đếm `NO_ITEM`. Trước đây điểm đó được lưu với tiền 0. Siết luật, làm tại chỗ trước khi phát hành (chỉ web của repo này là client); `check` và lúc đọc không đổi. |
 | 16 Dec 2026 | Rời nhóm, bị mời ra hay xoá nhóm (`docs/contract/trips.md` 4.8, 4.10) xoá lịch trong nhóm: của người ra, hoặc của cả nhóm. Trước đây xoá nhóm chỉ làm lịch rời nhóm (`tripId` = `null`). |
+| 23 Dec 2026 | Sửa cùng nhau: mọi thành viên của nhóm `PUT` được lịch của nhóm (trước đây chỉ người đã lưu, thành viên nhận `404`); thành viên không đổi `tripId`, người đã lưu hay cuộc chat. Thêm `version`, `updatedBy`, `canEdit` trong Itinerary, `version` trong body của `PUT` và lỗi `409 itinerary-conflict` (problem type mới) kèm `current`. Thêm cảnh báo `public-holiday` (mục 3.2 "Ngày lễ"), `session` trong body (mục 3.2 "Phiên lập lịch") và `POST /plan-sessions` (4.8). Không breaking cho client cũ: trường mới, `version` tuỳ chọn. `DELETE` không đổi. |
