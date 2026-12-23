@@ -1,4 +1,6 @@
 import {
+  AdminAgentConversationDetail,
+  AdminAgentConversations,
   AdminApplication,
   AdminApplications,
   AdminOverview,
@@ -81,4 +83,20 @@ export function fetchAdminReports(status: ReportStatus) {
 /** Mục 5.9. */
 export function reviewReportApi(reportId: string, input: ReportReviewInput) {
   return call('POST', `/admin/reports/${id(reportId)}/review`, AdminReport, input);
+}
+
+/** Mục 5.11: `agentId` là id một cuộc chat hoặc `runId` của một lượt; không có thì mọi cuộc. */
+export function fetchAgentConversations(limit: number, agentId?: string) {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (agentId) q.set('id', agentId);
+  return call('GET', `/admin/agent-conversations?${q.toString()}`, AdminAgentConversations);
+}
+
+/** Mục 5.12. */
+export function fetchAgentConversation(conversationId: string) {
+  return call(
+    'GET',
+    `/admin/agent-conversations/${id(conversationId)}`,
+    AdminAgentConversationDetail,
+  );
 }

@@ -9,8 +9,10 @@ import { BuildingIcon } from '@/components/icons/BuildingIcon';
 import { FlagIcon } from '@/components/icons/FlagIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
+import { SparkleIcon } from '@/components/icons/SparkleIcon';
 import { LogoMark } from '@/components/LogoMark';
 import {
+  ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
   ADMIN_PATH,
   ADMIN_POSTS_PATH,
@@ -71,7 +73,12 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <nav aria-label="Mục quản trị" className={appStyles.nav}>
           <NavLink
             href={ADMIN_PATH}
-            exclude={[ADMIN_POSTS_PATH, ADMIN_BUSINESSES_PATH, ADMIN_REPORTS_PATH]}
+            exclude={[
+              ADMIN_POSTS_PATH,
+              ADMIN_BUSINESSES_PATH,
+              ADMIN_REPORTS_PATH,
+              ADMIN_AGENT_PATH,
+            ]}
             className={appStyles.navLink}
           >
             <GridIcon size={22} />
@@ -88,6 +95,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <NavLink href={ADMIN_REPORTS_PATH} className={appStyles.navLink}>
             <FlagIcon size={22} />
             <span className={appStyles.navLabel}>Báo cáo</span>
+          </NavLink>
+          <NavLink href={ADMIN_AGENT_PATH} className={appStyles.navLink}>
+            <SparkleIcon size={22} />
+            <span className={appStyles.navLabel}>Nhật ký Agent</span>
           </NavLink>
         </nav>
         <Link href={EXPLORE_PATH} className={`${appStyles.navLink} ${styles.backLink}`}>

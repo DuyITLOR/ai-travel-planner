@@ -386,6 +386,130 @@
   align-self: center;
 }
 
+/* ---------- Nhật ký Agent (admin.md 5.11, 5.12) ---------- */
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+}
+
+.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+}
+
+.subTitle {
+  margin: 12px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--brand-dark);
+}
+
+/* Liên kết `#run-<id>` từ trang danh sách không bị thanh trên che. */
+.anchor {
+  scroll-margin-top: 96px;
+}
+
+.anchor:target > .item {
+  border-color: var(--brand);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line-soft);
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  font-size: 14px;
+}
+
+.stepHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.stepSeq {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.stepKind {
+  font-weight: 700;
+}
+
+.stepName {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.stepMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.stepTrack {
+  display: flex;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* Bước ngắn hơn 1 px vẫn thấy được vị trí. */
+.stepBar {
+  min-width: 2px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+}
+
+.step[data-ok='false'] .stepBar {
+  background: var(--danger);
+}
+
+.payload summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.payload pre {
+  margin: 0;
+  max-height: 360px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .title {
     font-size: 34px;
