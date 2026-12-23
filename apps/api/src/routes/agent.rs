@@ -455,7 +455,10 @@ async fn record_run(
         None => "agent-failed",
     };
     if timed_out {
+        // The run id as a field too: this line is written by the route after the run was dropped,
+        // and must be found by the run's id even where the span context is lost.
         tracing::info!(
+            run_id = %meta.run_id,
             endpoint = meta.turn.as_str(),
             tool_calls = summary.tool_calls,
             repair_rounds = summary.repair_rounds,
