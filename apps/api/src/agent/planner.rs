@@ -24,6 +24,7 @@ use std::collections::HashMap;
 
 use chrono::{Datelike, Days, NaiveDate, Weekday};
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 
 use super::{
     llm::{Message, ToolCall},
@@ -757,21 +758,25 @@ impl Progress {
     /// Runs the planned searches one after the other (each is a few ms of Postgres), widening
     /// a search that finds too few places once, and never more than `max_calls` searches in
     /// all (each counts toward the plan's tool calls, section 4.4). Returns the arguments used
-    /// and the results, in plan order.
+    /// and the results, in plan order, and when each search (a widened one counts twice) began
+    /// and ended, for the trace of section 4.10.
     pub async fn run_plan(
         &mut self,
         store: &dyn PlaceStore,
         searches: &[Value],
         max_calls: usize,
-    ) -> Result<Vec<(Value, Value)>, StoreError> {
+    ) -> Result<(Vec<(Value, Value)>, Vec<(Instant, Instant)>), StoreError> {
         let mut out = Vec::new();
+        let mut times = Vec::new();
         let mut calls = 0;
         for planned in searches {
             if calls >= max_calls {
                 break;
             }
             calls += 1;
+            let began = Instant::now();
             let (mut result, mut dropped) = self.search(store, planned).await?;
+            times.push((began, Instant::now()));
             let mut args = planned.clone();
             let first_found = places_of(&result);
             let mut status = StepStatus::Done;
@@ -781,7 +786,9 @@ impl Progress {
             {
                 calls += 1;
                 self.remember("search_places", planned, &result, first_found + dropped);
+                let began = Instant::now();
                 (result, dropped) = self.search(store, &wide).await?;
+                times.push((began, Instant::now()));
                 args = wide;
                 status = StepStatus::Widened { first_found };
             }
@@ -806,7 +813,7 @@ impl Progress {
             });
             out.push((args, result));
         }
-        Ok(out)
+        Ok((out, times))
     }
 
     /// The day of the trip, `YYYY-MM-DD`.

@@ -737,8 +737,7 @@ async fn plan_step(
                 tighten_to_trip(&mut request, trip);
             }
             let mut progress = Progress::new(&request);
-            let searched_from = Instant::now();
-            let ran =
+            let (ran, search_times) =
                 tokio::time::timeout_at(deadline, progress.run_plan(store, &searches, max_calls))
                     .await
                     .map_err(|_| AgentError::Failed("deadline reached during a tool".into()))??;
@@ -752,7 +751,7 @@ async fn plan_step(
                     _ => 1,
                 })
                 .sum::<usize>();
-            trace_plan_searches(&stats.trace, searched_from, stats.plan_searches);
+            trace_plan_searches(&stats.trace, &search_times);
             stats.tool_calls += stats.plan_searches;
             stats.plan = "searched";
             PlanStep::Seed(seed_messages(&request, &ran), progress, request)
@@ -762,19 +761,10 @@ async fn plan_step(
     Ok(step)
 }
 
-/// Section 4.10: one `search_places` step per search the planner ran. `run_plan` times none of
-/// them, and they run one after another, so each gets an equal share of the batch's time.
-fn trace_plan_searches(trace: &Trace, from: Instant, searches: usize) {
-    let Ok(n) = u32::try_from(searches) else {
-        return;
-    };
-    if n == 0 {
-        return;
-    }
-    let share = Instant::now().saturating_duration_since(from) / n;
-    for i in 0..n {
-        let start = from + share * i;
-        trace.tool_call_until("search_places", start, start + share, ToolStep::seeded());
+/// Section 4.10: one `search_places` step per search the planner ran, with its own times.
+fn trace_plan_searches(trace: &Trace, times: &[(Instant, Instant)]) {
+    for &(start, end) in times {
+        trace.tool_call_until("search_places", start, end, ToolStep::seeded());
     }
 }
 
@@ -1655,14 +1645,16 @@ async fn schedule_inner(
                     continue;
                 }
                 stats.tool_calls += 1;
-                // Section 4.10: a schedule tool checks its own arguments as it runs, so the
-                // structure the trace can tell apart is the JSON object.
                 let result = match tool_args(&call.arguments) {
                     Some(args) => {
                         let outcome = ctx.run(&call.name, &args);
-                        stats
-                            .trace
-                            .tool_call(&call.name, called, ToolStep::default());
+                        // Section 4.10: correct structure is the tool's argument check, not
+                        // whether the data had an answer.
+                        let step = match ctx.check_args(&call.name, &args) {
+                            Ok(()) => ToolStep::default(),
+                            Err(e) => ToolStep::bad_arguments(error_text(&e)),
+                        };
+                        stats.trace.tool_call(&call.name, called, step);
                         if let Some(draft) = outcome.draft {
                             keep_best(&mut best, draft, Source::Probe);
                         }

@@ -1016,6 +1016,38 @@ impl ScheduleContext<'_> {
         checked
     }
 
+    /// Section 4.10 "correct structure": the argument check of a schedule tool alone. An answer
+    /// about missing data (no forecast for the day, no travel time between two places) is not an
+    /// argument error, so the trace cannot read structure off `{"error"}` in the result.
+    pub fn check_args(&self, name: &str, args: &Value) -> ArgResult<()> {
+        match name {
+            "get_weather" => match weather_day(args)? {
+                Some(day) if parse_day(day).is_none() => Err(error("day phải là YYYY-MM-DD")),
+                _ => Ok(()),
+            },
+            "get_menu" => match menu_args(args)? {
+                MenuArgs::One(id) => self.all_chosen(std::slice::from_ref(&id)).map(|_| ()),
+                MenuArgs::Many(ids) => self.all_chosen(&ids).map(|_| ()),
+            },
+            "get_travel_time" => match travel_args(args)? {
+                TravelArgs::Many(ids) => self.all_chosen(&ids).map(|_| ()),
+                TravelArgs::Pair(from, to) => self.all_chosen(&[from, to]).map(|_| ()),
+            },
+            // Every error `compute_cost` answers is about its arguments (shape, a place not
+            // chosen, an item not of that place), so its answer is its check.
+            "compute_cost" => {
+                let answer = self.compute_cost(args);
+                match answer.get("error") {
+                    Some(_) => Err(answer),
+                    None => Ok(()),
+                }
+            }
+            "validate_plan" => check_stops(args, true)
+                .and_then(|()| parse_draft(args).map(|_| ()).map_err(|e| error(&e))),
+            _ => Err(error("không có tool này")),
+        }
+    }
+
     pub fn run(&self, name: &str, args: &Value) -> ToolOutcome {
         match name {
             // `get_profile` belongs to `/agent/suggest` only (section 4.4).

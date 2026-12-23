@@ -487,6 +487,42 @@ async fn s4_10_a_call_with_bad_arguments_is_structure_not_ok() {
 }
 
 #[tokio::test]
+async fn s4_10_a_schedule_tool_with_bad_arguments_is_structure_not_ok() {
+    let model = Scripted::new(vec![
+        calls(
+            &[
+                // A JSON object, but `placeId` is not a string.
+                ("get_menu", r#"{"placeId":5}"#),
+                // A place that is not among the chosen ones.
+                ("get_menu", r#"{"placeId":"p002"}"#),
+                // Right arguments; the turn has no forecast, so the tool answers `{"error"}`
+                // about the data, which is still a correct structure.
+                ("get_weather", r#"{"day":"2026-12-05"}"#),
+            ],
+            None,
+        ),
+        says(clean_draft(), None),
+    ]);
+    let traces = Arc::new(InMemoryTraceStore::default());
+    let app = build_app(&config(), state(&model, traces.clone()));
+    let reply = schedule_turn(&app).await;
+    assert_eq!(reply["kind"], "schedule", "{reply}");
+    let run = recorded(&traces).await;
+
+    let own: Vec<_> = run
+        .steps
+        .iter()
+        .filter(|s| s.kind == "tool" && s.detail.get("seeded").is_none())
+        .collect();
+    assert_eq!(own.len(), 3, "{:?}", run.steps);
+    assert!(!own[0].ok, "{:?}", own[0]);
+    assert!(own[0].detail["error"].is_string());
+    assert!(!own[1].ok, "{:?}", own[1]);
+    assert!(own[2].ok, "{:?}", own[2]);
+    assert_eq!(own[2].detail, json!({}));
+}
+
+#[tokio::test]
 async fn s4_10_a_turn_past_the_timeout_still_saves_its_steps_with_outcome_timeout() {
     let (logs, _guard) = capture_logs();
     let model = Scripted::new(vec![Step::Hang]);
