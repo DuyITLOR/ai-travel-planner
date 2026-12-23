@@ -60,12 +60,17 @@ a public holiday (1 Jan), so part 5 of the scope is exercised too.
 - **Repeating a request later (graders):** the form refuses a past day and the forecast covers 16 days, so
   move a date that has passed to the next day of the same weekday (r08: any public holiday still ahead, or
   drop the holiday); keep hours, start, budget and group. Both runs are recorded the same way: they appear on
-  `/admin/sessions` (admin account in `ACCESS.md`) with their own session ids, opened and saved times and
-  `elapsedMs`, and their `plan session …` lines carry those ids.
-- **After the 20 runs:** `node scripts/manual-vs-agent.mjs --from <start> --to <end>` reads the sessions of that
-  window (admin token from the environment, never committed) and writes the results section below: both times
-  per request, violations blocked, edits, the raw `plan session …` lines, the median of agent ÷ manual and the
-  verdict against 0.5.
+  `/admin/sessions` (observer or admin account in `ACCESS.md`) with their own session ids, opened and saved
+  times and `elapsedMs`; pasting a session id into **Log hệ thống** (`/admin/logs`) shows its `plan session …`
+  lines, kept 14 days.
+- **After the 20 runs:** write down, for every request where the agent was slower than half the manual time or
+  needed more edits, why (what the agent asked, what it got wrong, what was edited), in a JSON file
+  `{"r04": "…"}`. Then `node scripts/manual-vs-agent.mjs --from <start> --to <end> --runner <name> --seen no
+  --why why.json` reads the sessions of that window (token from the environment, never committed) and their
+  `plan session …` lines from `/admin/logs`, and writes the two sections below: both times per request,
+  violations blocked, edits, the raw lines, the median of agent ÷ manual, the verdict against 0.5, and where
+  the agent lost. It stops when a reason is missing; when the agent lost nowhere, it asks for the reason of
+  the closest request.
 
 ## Results
 
@@ -73,4 +78,5 @@ _Not run yet._
 
 ## Where the agent lost
 
-_Filled after the runs: at least one request where the agent was slower or needed more edits, and why._
+_Written by the script after the runs: every request where the agent was slower than the target or needed more
+edits, with its numbers and the reason given in `--why`._
