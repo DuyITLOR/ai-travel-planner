@@ -124,6 +124,11 @@ export function ManualBuilder({
   /** Có người lưu bản mới trong lúc sửa và người dùng chọn xem bản đó. */
   onConflictView?: (current: Itinerary) => void;
 }) {
+  const withoutGroupFields = ({
+    groupBudgetVnd: _total,
+    memberCapsVnd: _caps,
+    ...solo
+  }: TripRequest): TripRequest => solo;
   const ids = useId();
   const f = (name: string) => `${ids}-${name}`;
   const [title, setTitle] = useState(initial.title);
@@ -167,18 +172,28 @@ export function ManualBuilder({
   useEffect(() => {
     draftChanged.current?.({ title, origin: initial.origin, request, days, activeDay: active });
   }, [title, initial.origin, request, days, active]);
-  // Mỗi lần người dùng đổi bản nháp là một lần sửa của phiên; bản nháp lúc mở thì không.
-  const opened = useRef(true);
+  // Một lần sửa của phiên là một lần đổi lịch (thêm, bớt, dời điểm, đổi giờ hay món:
+  // docs/manual-vs-agent.md "Edits"), không phải mỗi phím gõ ở tên hay ô yêu cầu. So với bản trước
+  // thay vì cờ "lần đầu": StrictMode chạy effect hai lần lúc mở, lần thứ hai không được tính.
+  const lastDays = useRef(days);
   useEffect(() => {
-    if (opened.current) opened.current = false;
-    else sessionRef.current?.edit();
-  }, [title, request, days, target]);
+    if (lastDays.current === days) return;
+    lastDays.current = days;
+    sessionRef.current?.edit();
+  }, [days]);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   const group = groups.find((g) => g.id === target) ?? null;
   // Lập cho một nhóm: số người và tiền là của nhóm, như server sẽ dùng lúc lưu. Ô nhập vẫn giữ
   // giá trị tự nhập, để bỏ chọn nhóm thì quay lại đúng như cũ.
-  const effective = group ? groupRequest(request, group) : request;
+  // Mở cho một nhóm rồi chuyển sang tự nhập: tổng và cap trong request là của nhóm (bước trước ghép
+  // vào), ô tự nhập chỉ có số người và trần mỗi người, nên bỏ chúng. Không thì lịch riêng bị lưu với
+  // cap thấp nhất của nhóm làm trần.
+  const effective = group
+    ? groupRequest(request, group)
+    : tripId
+      ? withoutGroupFields(request)
+      : request;
   const reqErrors = requestErrors(effective);
   const requestValid = Object.keys(reqErrors).length === 0;
   const inputs = useMemo(() => toDayInputs(days), [days]);
