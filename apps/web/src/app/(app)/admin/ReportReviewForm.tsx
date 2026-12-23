@@ -32,7 +32,7 @@ export function ReportReviewForm({
       {!alreadyHidden && (
         <label className={styles.check}>
           <input type="checkbox" name="hideProfile" />
-          Ẩn người này khỏi gợi ý bạn đồng hành
+          Ẩn người này khỏi gợi ý và tìm kiếm bạn đồng hành
         </label>
       )}
       <label htmlFor={noteId} className={styles.field}>

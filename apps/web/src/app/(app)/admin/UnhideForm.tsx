@@ -15,7 +15,7 @@ export function UnhideForm({ userId }: { userId: string }) {
     <form action={dispatch} className={styles.actions}>
       <input type="hidden" name="userId" value={userId} />
       <button type="submit" className={styles.button} disabled={pending}>
-        {pending ? 'Đang bỏ ẩn…' : 'Bỏ ẩn khỏi gợi ý'}
+        {pending ? 'Đang bỏ ẩn…' : 'Bỏ ẩn khỏi gợi ý và tìm kiếm'}
       </button>
       {state.error && (
         <p role="alert" className={styles.error}>
