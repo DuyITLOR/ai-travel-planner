@@ -18,6 +18,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code (Opus 5.5) | PA#5 (Đạt): the admin area's own layout, the agent run trace and the admin agent log (criterion 3); its plan review, fixes and checks                        |
 | Claude Code (Opus 5.5) | PA#5 (Đạt): logs, dashboard, SLO and alert, the remaining scope, stored logs and `/admin/logs`, the observer account, the post-mortem, the comparison script |
 | Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
+| Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                            |
 
 ## Data that leaves our system
 
@@ -1359,6 +1360,30 @@ do nothing` against the unique index, webhook only when a row comes back); the l
   for the Supabase schemas; the report and review flow in headless Chrome against that database. The itinerary
   page was checked there with a sample itinerary, not one read from a database.
 - **Pushed to the cloud database (asked first):** this migration only.
+
+## 2026-12-23 — PA#5: search public companions by name (Duy)
+
+**Tool:** Claude Code (Opus 5.6): a plan checked by a fresh subagent, an implementer subagent, then two rounds of
+review by subagents that had not written the code.
+
+- **Built:** `docs/contract/companions.md` 4.6, the migration `20261224130000_search_companions.sql`,
+  `GET /companions/search`, the Zod schemas, and the search box on `/companions`.
+- **Decided by us:** search covers everyone who is public, not only the 20 suggestions. It leaves out blocks in
+  either direction and people an admin hid. Results carry no score, so a search never calls the model.
+- **Changed after the reviews:**
+  - A query of accents only would have matched everyone; it now matches nobody (found in the plan).
+  - Postgres folded each name again for every query word, so one name padded with 5 MB of spaces made a search
+    take 3.5 s. Each name is now trimmed and folded once: about 0.05 s.
+  - `\s` in Postgres depends on the locale, so a no-break space in the query could miss people. The whitespace
+    characters are now listed.
+  - A one-letter query reloaded the page, and could wait 15 s for the model, before showing its error. The form now
+    checks first.
+  - The empty result said nobody public had that name right after the caller blocked that person. It now says only
+    that nobody was found.
+- **Checked:** the four CI commands and the build; all 9 pgTAP files on a local Supabase (Postgres 17); the api and
+  the page against a copy of that database with mock people; the page states in headless Chrome at 390 px and
+  1280 px against a fake api.
+- **Not checked:** the suggestions scored by the model beside the search, and the page in a browser other than Chrome.
 
 ## 2026-12-23 — PA#5: admin console style (Đạt)
 

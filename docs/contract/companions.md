@@ -1,13 +1,16 @@
-# Tìm bạn đồng hành (`/me/companion`, `/companions/suggestions`, `/me/blocks`, `/me/reports`) — contract, version 1
+# Tìm bạn đồng hành (`/me/companion`, `/companions/suggestions`, `/companions/search`, `/me/blocks`, `/me/reports`) — contract, version 1
 
 Tìm bạn đồng hành (F8): người dùng **bật hồ sơ công khai**, xem danh sách người cũng bật công khai xếp theo
-**điểm hợp nhau** 0–100 (AI chấm, có lý do), **chặn** và **báo cáo** một người. Nhắn tin 1-1 và mời vào nhóm
-từ thẻ gợi ý: `docs/contract/messages.md`.
+**điểm hợp nhau** 0–100 (AI chấm, có lý do), **tìm theo tên** trong mọi người đang công khai, **chặn** và
+**báo cáo** một người. Nhắn tin 1-1 và mời vào nhóm từ thẻ gợi ý hay thẻ kết quả tìm:
+`docs/contract/messages.md`.
 
-Mặc định **không** công khai. Chỉ người bật công khai mới xuất hiện trong gợi ý, và chỉ người bật công khai
-mới xem được gợi ý (có qua có lại). Hồ sơ du lịch (`docs/contract/travel-profile.md`) vẫn riêng tư: api đọc
-hồ sơ của người khác **chỉ** qua hàm `private.companion_candidates()` của
-`supabase/migrations/*_create_companions.sql`, hàm này tự kiểm người gọi đã công khai và lọc người đã chặn.
+Mặc định **không** công khai. Chỉ người bật công khai mới xuất hiện trong gợi ý và tìm kiếm, và chỉ người bật
+công khai mới xem được gợi ý và tìm được người khác (có qua có lại). Hồ sơ du lịch
+(`docs/contract/travel-profile.md`) vẫn riêng tư: api đọc hồ sơ của người khác **chỉ** qua hai hàm
+`private.companion_candidates()` (4.2) và `private.search_companions()` (4.6) trong `supabase/migrations/`. Cả hai
+tự kiểm người gọi đã công khai, và bỏ người chưa công khai, người đã chặn nhau và người bị admin ẩn
+(`docs/contract/admin.md` 5.9, 5.10).
 api chạy mọi truy vấn dưới quyền của người gọi (vai trò `authenticated` của Postgres, kèm `sub` của token).
 Test: `apps/api/tests/companions_contract.rs` đọc bảng lỗi ở mục 2 của file này.
 
@@ -20,7 +23,7 @@ Test: `apps/api/tests/companions_contract.rs` đọc bảng lỗi ở mục 2 c�
   (16384 byte), là một object. Trường lạ bị bỏ qua.
 - Người gọi luôn là `sub` của token. `{userId}` trên đường dẫn chỉ nói chặn hay báo cáo **ai**; nó không bao
   giờ cho thêm quyền. `{userId}` là UUID dạng có gạch, 36 ký tự.
-- Chặn ẩn hai người khỏi **gợi ý bạn đồng hành** của nhau, và ẩn **cuộc trò chuyện 1-1** của hai người với cả
+- Chặn ẩn hai người khỏi **gợi ý bạn đồng hành** và **kết quả tìm** của nhau, và ẩn **cuộc trò chuyện 1-1** của hai người với cả
   hai: không ai gửi được tin cho người kia nữa (`docs/contract/messages.md` mục 1). Người bị chặn không được
   báo, nhưng thẻ gợi ý và cuộc trò chuyện đang có biến mất, nên họ có thể đoán mình bị chặn. Tên, giới thiệu
   và ảnh đại diện vẫn hiện ở bài đăng cộng đồng và review (`profiles` đọc công khai, `docs/contract/posts.md`).
@@ -34,7 +37,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | Slug                     | Status | Title                   | When                                                                                                                                      | Extra member                                                                                   |
 | ------------------------ | ------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `invalid-json`           | 400    | Malformed JSON          | body không phải JSON hợp lệ (kể cả body rỗng)                                                                                             |                                                                                                |
-| `validation`             | 400    | Invalid request         | body sai luật ở mục 4; `{userId}` không phải UUID dạng có gạch, hoặc là chính người gọi                                                   | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body |
+| `validation`             | 400    | Invalid request         | body hoặc query sai luật ở mục 4; `{userId}` không phải UUID dạng có gạch, hoặc là chính người gọi                                                   | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer, `""` = cả body, `?q` = tham số `q` |
 | `unauthenticated`        | 401    | Authentication required | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`                                            |                                                                                                |
 | `profile-not-found`      | 404    | Profile not found       | 4.1: người gọi chưa lưu hồ sơ du lịch. 4.4, 4.5: không có tài khoản `{userId}` (dòng `profiles`), hoặc người gọi chưa có dòng `profiles` |                                                                                                |
 | `method-not-allowed`     | 405    | Method not allowed      | method không có ở mục 4 cho đường dẫn đó. Kèm header `Allow`                                                                              |                                                                                                |
@@ -109,6 +112,38 @@ Model lỗi, hết giờ hay chưa cấu hình **không** là lỗi: gợi ý d�
 `reason`: `spam`, `harassment`, `fake_profile`, `inappropriate`, `other`. `detail`: ghi chú 1–500 ký tự, hoặc
 `null`. `updatedAt`: lần báo cáo (hoặc báo cáo lại) gần nhất.
 
+### 3.6 CompanionMatch
+
+Một người tìm được. Như Suggestion (3.2) nhưng **không có `score`**: tìm kiếm không chấm điểm.
+
+```json
+{
+  "userId": "0b7e1d2c-1111-4222-8333-944455556666",
+  "displayName": "Minh",
+  "bio": "Mê cà phê và chụp ảnh phố cũ",
+  "avatarPath": null,
+  "sharedInterests": ["culture", "cafe"],
+  "pace": "moderate",
+  "dailyBudget": "300k_500k",
+  "reasons": ["interests", "pace", "free_times"]
+}
+```
+
+Các trường theo đúng luật của mục 3.2; `sharedInterests` và `reasons` do code tính (mục 5).
+
+### 3.7 SearchResult
+
+```json
+{ "state": "ok", "isPublic": true, "items": [CompanionMatch], "hasMore": false }
+```
+
+| Trường     | Luật                                                                                |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `state`    | như 3.3                                                                             |
+| `isPublic` | như 3.3                                                                             |
+| `items`    | tối đa 20 CompanionMatch, thứ tự ở 4.6. Luôn rỗng khi `state` khác `ok`             |
+| `hasMore`  | `true` khi còn người khớp ngoài `items`. Không có trang sau: người dùng gõ rõ hơn   |
+
 ## 4. Endpoint
 
 Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
@@ -119,13 +154,14 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 4. `Content-Type` → `415 unsupported-media-type`
 5. Kích thước → `413 body-too-large`
 6. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
-7. Các trường → `400 validation`
+7. Các trường của body, hoặc `q` của query → `400 validation`
 8. Ghi → `404 profile-not-found` (mục 2)
 
 | Đường dẫn                 | Việc                                  | `Allow` của `405` |
 | ------------------------- | ------------------------------------- | ----------------- |
 | `/me/companion`           | bật/tắt công khai (4.1)               | `PUT`             |
 | `/companions/suggestions` | gợi ý (4.2)                           | `GET, HEAD`       |
+| `/companions/search`      | tìm theo tên (4.6)                    | `GET, HEAD`       |
 | `/me/blocks`              | danh sách đã chặn (4.3)               | `GET, HEAD`       |
 | `/me/blocks/{userId}`     | chặn, bỏ chặn (4.4)                   | `PUT, DELETE`     |
 | `/me/reports/{userId}`    | báo cáo (4.5)                         | `PUT`             |
@@ -136,8 +172,8 @@ Thứ tự kiểm tra chung, mỗi endpoint chỉ dùng các bước nó có:
 | ---------- | --------------------------------- | ----------------- |
 | `isPublic` | bắt buộc; `true` hoặc `false` JSON | `/isPublic`       |
 
-`200`: CompanionSettings vừa lưu. Gửi lại cùng giá trị không đổi gì. Tắt thì người gọi biến mất khỏi gợi ý của
-mọi người ngay ở lần đọc sau. Chưa lưu hồ sơ du lịch → `404 profile-not-found`, không có gì được lưu.
+`200`: CompanionSettings vừa lưu. Gửi lại cùng giá trị không đổi gì. Tắt thì người gọi biến mất khỏi gợi ý và
+kết quả tìm của mọi người ngay ở lần đọc sau. Chưa lưu hồ sơ du lịch → `404 profile-not-found`, không có gì được lưu.
 
 ### 4.2 `GET /companions/suggestions` — gợi ý bạn đồng hành
 
@@ -165,6 +201,27 @@ Không có body. `PUT`: `200` Block. Chặn người đã chặn giữ `blockedA
 Mọi chỗ sai được báo cùng lúc. `200`: Report. Mỗi người báo cáo một người **một lần**: báo cáo lại thay
 `reason` và `detail`, `updatedAt` mới hơn. Báo cáo không chặn: web gọi thêm 4.4 nếu người dùng muốn chặn luôn.
 Xử lý báo cáo là việc của admin (F9); không endpoint nào ở đây đọc báo cáo của người khác.
+
+### 4.6 `GET /companions/search?q=` — tìm người theo tên
+
+| Tham số | Luật                                                                                                         | `pointer` khi sai |
+| ------- | ------------------------------------------------------------------------------------------------------------ | ----------------- |
+| `q`     | bắt buộc; sau khi bỏ khoảng trắng hai đầu dài 2–40 ký tự (code point), không chứa ký tự điều khiển (Unicode Cc) | `?q`              |
+
+`q` lặp lại thì lấy giá trị cuối; tham số lạ bị bỏ qua. Kiểm theo thứ tự: đăng nhập → `q` → đọc.
+
+`200`: SearchResult. Không bao giờ `404`: thiếu hồ sơ hay chưa công khai là một `state`. Tìm trong **mọi** người
+đang công khai, không chỉ người được gợi ý; không bao giờ có người gọi, người có lượt chặn với người gọi (ai chặn
+ai cũng vậy), hay người bị admin ẩn.
+
+- Độ dài đếm trên `q` đã bỏ khoảng trắng hai đầu. Sau đó mỗi cụm khoảng trắng Unicode (White_Space, kể cả khoảng
+  trắng không ngắt) bên trong `q` gộp thành một dấu cách; `displayName` khi so cũng bỏ khoảng trắng hai đầu và gộp
+  như vậy.
+- So với `displayName`, không phân biệt hoa thường và dấu (`đ` = `d`). `q` tách thành từ theo dấu cách; **mọi**
+  từ phải có trong tên, ở vị trí nào cũng được. `%`, `_` là chữ thường, không phải ký tự đại diện.
+- `q` chỉ gồm dấu (bỏ dấu xong là rỗng) đúng luật nhưng không khớp ai: `items` rỗng.
+- Thứ tự: tên bắt đầu bằng cả cụm `q` trước, rồi theo tên đã bỏ dấu, rồi `userId` nhỏ trước.
+- Không gọi model, không có điểm. api không ghi `q` vào log ở mức log mặc định.
 
 ## 5. Chấm điểm
 
@@ -205,3 +262,4 @@ lạ, hiện được mã lạ, và xử lý `type` lạ theo `status`.
 | 18 Dec 2026 | Bản đầu. |
 | 18 Dec 2026 | Mục 5 bước 5: điểm model được dùng lại tối đa 10 phút; `HEAD` không gọi model. |
 | 19 Dec 2026 | Có nhắn tin 1-1 (`docs/contract/messages.md`). Mục 1: chặn cũng ẩn cuộc trò chuyện của hai người và dừng nhắn tin. |
+| 23 Dec 2026 | Thêm tìm người theo tên: 3.6, 3.7, 4.6 (`GET /companions/search`). Chặn và tắt công khai cũng ẩn khỏi kết quả tìm. |

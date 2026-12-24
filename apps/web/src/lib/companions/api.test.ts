@@ -9,7 +9,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 
 const { ApiProblem } = await import('@/lib/api-server');
-const { fetchBlocks, fetchSuggestions, reportApi, setBlockedApi, setPublicApi } =
+const { fetchBlocks, fetchSuggestions, reportApi, searchCompanions, setBlockedApi, setPublicApi } =
   await import('./api');
 
 const fetchMock = vi.fn();
@@ -58,6 +58,28 @@ describe('companions api client', () => {
       json({ state: 'ok', isPublic: true, items: [{ ...suggestion, score: 101 }], scoredBy: null }),
     );
     await expect(fetchSuggestions()).rejects.toThrow();
+  });
+
+  it('tìm theo tên: q được mã hoá trong URL, kết quả không cần điểm', async () => {
+    const match = {
+      userId: USER,
+      displayName: 'Tuấn & Kiệt',
+      bio: null,
+      avatarPath: null,
+      sharedInterests: [],
+      pace: null,
+      dailyBudget: null,
+      reasons: [],
+    };
+    const body = { state: 'ok', isPublic: true, items: [match], hasMore: false };
+    fetchMock.mockResolvedValue(json(body));
+    await expect(searchCompanions('Tuấn & 100%#?q=x')).resolves.toEqual(body);
+    const { url, init } = lastCall();
+    expect(init.method).toBe('GET');
+    expect(url.startsWith(`${API_URL}/companions/search?q=`)).toBe(true);
+    const sent = new URL(url);
+    expect([...sent.searchParams]).toEqual([['q', 'Tuấn & 100%#?q=x']]);
+    expect(sent.hash).toBe('');
   });
 
   it('bật công khai: PUT /me/companion với isPublic', async () => {

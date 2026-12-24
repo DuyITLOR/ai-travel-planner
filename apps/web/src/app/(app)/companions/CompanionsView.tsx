@@ -18,10 +18,12 @@ import { type ActionState, changeBlock, setPublic } from '@/lib/companions/actio
 import { lora } from '@/lib/fonts';
 import { ReportDialog } from './ReportDialog';
 import { ScanDialog, type ScanPhase } from './ScanDialog';
+import { SearchForm } from './SearchForm';
 import styles from './companions.module.css';
+import type { CompanionSearch } from './search';
 import { type CompanionsState, currentPublic, visibleState } from './visible-state';
 
-/** Một người được gợi ý, đã định dạng trên server. */
+/** Một người được gợi ý hay tìm được, đã định dạng trên server. */
 export type CompanionRow = {
   userId: string;
   name: string;
@@ -29,7 +31,8 @@ export type CompanionRow = {
   initial: string;
   bio: string | null;
   avatarSrc: string | null;
-  score: number;
+  /** `null` ở kết quả tìm: tìm kiếm không chấm điểm. */
+  score: number | null;
   /** Nhãn tiếng Việt của sở thích chung. */
   interests: string[];
   pace: string | null;
@@ -40,20 +43,24 @@ export type CompanionRow = {
 export type BlockedRow = { userId: string; name: string; blockedLabel: string };
 
 /**
- * Trang /companions (docs/contract/companions.md): công tắc hồ sơ công khai ở đầu, rồi gợi ý (hay
- * lời giải thích khi chưa xem được), rồi danh sách đã chặn.
+ * Trang /companions (docs/contract/companions.md): công tắc hồ sơ công khai ở đầu, rồi ô tìm và
+ * gợi ý hay kết quả tìm (hay lời giải thích khi chưa xem được), rồi danh sách đã chặn.
  */
 export function CompanionsView({
   state: pageState,
   isPublic: pagePublic,
   scoredBy,
   rows,
+  search,
+  hasMore,
   blocked,
 }: {
   state: CompanionsState;
   isPublic: boolean;
   scoredBy: 'model' | 'rules' | null;
   rows: CompanionRow[];
+  search: CompanionSearch;
+  hasMore: boolean;
   blocked: BlockedRow[];
 }) {
   const toggleId = useId();
@@ -74,6 +81,7 @@ export function CompanionsView({
   const [reportNotice, setReportNotice] = useState('');
   // Turning public on reloads the suggestions, which waits for the model: show the scan dialog
   // from the submit until the action (and the revalidated page with the new rows) has finished.
+  // With `?q=` the page reloads a search instead, which no model scores: no dialog.
   const [scan, setScan] = useState<ScanPhase>('closed');
   const closeScan = useCallback(() => setScan('closed'), []);
   const wasPending = useRef(false);
@@ -97,7 +105,7 @@ export function CompanionsView({
           <p className={styles.settingsHint}>
             {isPublic
               ? 'Người khác đang bật công khai thấy tên, giới thiệu, sở thích, nhịp đi và mức chi của bạn.'
-              : 'Đang tắt: không ai thấy bạn trong gợi ý. Bật để xem và được gợi ý.'}
+              : 'Đang tắt: không ai thấy bạn trong gợi ý hay tìm kiếm. Bật để xem và được gợi ý.'}
           </p>
         </div>
         {state === 'needs-travel-profile' ? (
@@ -111,7 +119,7 @@ export function CompanionsView({
               publicAction(form);
             }}
             onSubmit={() => {
-              if (!isPublic) setScan('scanning');
+              if (!isPublic && !search.active) setScan('scanning');
             }}
           >
             <input type="hidden" name="isPublic" value={isPublic ? '0' : '1'} />
@@ -136,6 +144,8 @@ export function CompanionsView({
         </p>
       )}
 
+      {state === 'ok' && <SearchForm q={search.q} error={search.error} />}
+
       {state === 'needs-travel-profile' ? (
         <div className={styles.empty}>
           <span className={styles.emptyIcon} aria-hidden="true">
@@ -155,10 +165,23 @@ export function CompanionsView({
           <span className={styles.emptyIcon} aria-hidden="true">
             <UsersIcon size={32} />
           </span>
-          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Bật công khai để xem gợi ý</h2>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>
+            Bật công khai để xem gợi ý và tìm người
+          </h2>
           <p className={styles.emptyText}>
             Chỉ người cũng bật công khai mới thấy nhau. Bạn tắt lúc nào cũng được, và tắt là biến
-            mất khỏi gợi ý ngay.
+            mất khỏi gợi ý và tìm kiếm ngay.
+          </p>
+        </div>
+      ) : rows.length === 0 && search.active ? (
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <UsersIcon size={32} />
+          </span>
+          <h2 className={`${styles.emptyTitle} ${lora.className}`}>Không tìm thấy ai</h2>
+          <p className={styles.emptyText}>
+            Không tìm thấy ai khớp “{search.q}”. Thử tên khác hoặc gõ ít chữ hơn. Người bạn đã chặn
+            không hiện ở đây.
           </p>
         </div>
       ) : rows.length === 0 ? (
@@ -172,13 +195,24 @@ export function CompanionsView({
           </p>
         </div>
       ) : (
-        <section aria-label="Gợi ý bạn đồng hành" className={styles.results}>
-          <p className={styles.scoredBy}>
-            <SparkleIcon size={18} />
-            {scoredBy === 'model'
-              ? 'AI chấm điểm hợp nhau từ hồ sơ du lịch của hai người.'
-              : 'Điểm tính theo hồ sơ du lịch của hai người (AI tạm thời không chấm được).'}
-          </p>
+        <section
+          aria-label={search.active ? 'Kết quả tìm' : 'Gợi ý bạn đồng hành'}
+          className={styles.results}
+        >
+          {search.active ? (
+            <p className={styles.found}>
+              {hasMore
+                ? `Hơn ${rows.length} người khớp “${search.q}”, đây là ${rows.length} người đầu. Gõ rõ hơn để thu hẹp.`
+                : `Tìm thấy ${rows.length} người khớp “${search.q}”.`}
+            </p>
+          ) : (
+            <p className={styles.scoredBy}>
+              <SparkleIcon size={18} />
+              {scoredBy === 'model'
+                ? 'AI chấm điểm hợp nhau từ hồ sơ du lịch của hai người.'
+                : 'Điểm tính theo hồ sơ du lịch của hai người (AI tạm thời không chấm được).'}
+            </p>
+          )}
           <ol className={styles.list}>
             {rows.map((r) => (
               <li key={r.userId} className={styles.card}>
@@ -195,10 +229,12 @@ export function CompanionsView({
                     <h3 className={styles.cardName}>{r.name}</h3>
                     {r.bio && <p className={styles.bio}>{r.bio}</p>}
                   </div>
-                  <span className={styles.score} aria-label={`Điểm hợp ${r.score} trên 100`}>
-                    <strong aria-hidden="true">{r.score}</strong>
-                    <span aria-hidden="true">điểm hợp</span>
-                  </span>
+                  {r.score !== null && (
+                    <span className={styles.score} aria-label={`Điểm hợp ${r.score} trên 100`}>
+                      <strong aria-hidden="true">{r.score}</strong>
+                      <span aria-hidden="true">điểm hợp</span>
+                    </span>
+                  )}
                 </div>
 
                 {r.interests.length > 0 && (
@@ -269,8 +305,8 @@ export function CompanionsView({
           Đã chặn
         </h2>
         <p className={styles.blockedHint}>
-          Người bị chặn và bạn không thấy nhau trong gợi ý, và không nhắn tin được cho nhau. Tên và
-          bài đăng cộng đồng vẫn hiện như bình thường.
+          Người bị chặn và bạn không thấy nhau trong gợi ý và tìm kiếm, và không nhắn tin được cho
+          nhau. Tên và bài đăng cộng đồng vẫn hiện như bình thường.
         </p>
         {blocked.length === 0 ? (
           <p className={styles.blockedEmpty}>Bạn chưa chặn ai.</p>

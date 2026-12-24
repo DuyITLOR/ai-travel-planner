@@ -2,8 +2,9 @@
 //!
 //! Every call runs in one transaction acting as the caller (`db::begin_as`), so the RLS policies
 //! of `supabase/migrations/*_create_companions.sql` still decide what a user may read and write.
-//! Other users' travel profiles are read only through `private.companion_candidates()`, which
-//! returns nothing unless the caller is public and leaves out blocks in either direction.
+//! Other users' travel profiles are read only through `private.companion_candidates()` and
+//! `private.search_companions()`, which return nothing unless the caller is public and leave out
+//! blocks in either direction and accounts an admin hid.
 
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
@@ -91,6 +92,11 @@ const CANDIDATES_SQL: &str = "select candidate_id::text, display_name, bio, avat
             interests, pace, daily_budget, free_times
      from private.companion_candidates()";
 
+/// `$1` the search text.
+const SEARCH_SQL: &str = "select candidate_id::text, display_name, bio, avatar_path,
+            interests, pace, daily_budget, free_times
+     from private.search_companions($1)";
+
 /// The columns of one block `b` with the blocked account `p`.
 macro_rules! block_columns {
     () => {
@@ -170,6 +176,40 @@ fn candidate_from_row(
     })
 }
 
+/// The caller's own side, read in the transaction of the request.
+async fn own_standing(
+    tx: &mut Transaction<'static, Postgres>,
+    user: Uuid,
+) -> StoreResult<Standing> {
+    let own: Option<OwnRow> = sqlx::query_as(OWN_PROFILE_SQL)
+        .bind(user.to_string())
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    Ok(match own {
+        None => Standing::NoTravelProfile,
+        Some((.., false)) => Standing::NotPublic,
+        Some((interests, pace, daily_budget, free_times, true)) => {
+            Standing::Public(Traits::from_codes(
+                &interests,
+                pace.as_deref(),
+                daily_budget.as_deref(),
+                &free_times,
+            ))
+        }
+    })
+}
+
+fn lookup_from_rows(standing: Standing, rows: Vec<CandidateRow>) -> StoreResult<Lookup> {
+    Ok(Lookup {
+        standing,
+        candidates: rows
+            .into_iter()
+            .map(candidate_from_row)
+            .collect::<StoreResult<_>>()?,
+    })
+}
+
 type BlockRow = (String, String, String);
 
 fn block_from_row((id, display_name, at): BlockRow) -> StoreResult<Block> {
@@ -201,23 +241,7 @@ impl CompanionStore for PgCompanionStore {
     fn lookup(&self, user: Uuid) -> StoreFuture<'_, Lookup> {
         Box::pin(async move {
             let mut tx = self.begin(user).await?;
-            let own: Option<OwnRow> = sqlx::query_as(OWN_PROFILE_SQL)
-                .bind(user.to_string())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(db_error)?;
-            let standing = match own {
-                None => Standing::NoTravelProfile,
-                Some((.., false)) => Standing::NotPublic,
-                Some((interests, pace, daily_budget, free_times, true)) => {
-                    Standing::Public(Traits::from_codes(
-                        &interests,
-                        pace.as_deref(),
-                        daily_budget.as_deref(),
-                        &free_times,
-                    ))
-                }
-            };
+            let standing = own_standing(&mut tx, user).await?;
             let rows: Vec<CandidateRow> = if matches!(standing, Standing::Public(_)) {
                 sqlx::query_as(CANDIDATES_SQL)
                     .fetch_all(&mut *tx)
@@ -227,13 +251,25 @@ impl CompanionStore for PgCompanionStore {
                 Vec::new()
             };
             tx.commit().await.map_err(db_error)?;
-            Ok(Lookup {
-                standing,
-                candidates: rows
-                    .into_iter()
-                    .map(candidate_from_row)
-                    .collect::<StoreResult<_>>()?,
-            })
+            lookup_from_rows(standing, rows)
+        })
+    }
+
+    fn search(&self, user: Uuid, q: String) -> StoreFuture<'_, Lookup> {
+        Box::pin(async move {
+            let mut tx = self.begin(user).await?;
+            let standing = own_standing(&mut tx, user).await?;
+            let rows: Vec<CandidateRow> = if matches!(standing, Standing::Public(_)) {
+                sqlx::query_as(SEARCH_SQL)
+                    .bind(q)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(db_error)?
+            } else {
+                Vec::new()
+            };
+            tx.commit().await.map_err(db_error)?;
+            lookup_from_rows(standing, rows)
         })
     }
 

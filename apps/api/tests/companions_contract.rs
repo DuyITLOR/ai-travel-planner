@@ -210,6 +210,9 @@ impl CompanionStore for Broken {
     fn lookup(&self, _: Uuid) -> StoreFuture<'_, Lookup> {
         Box::pin(async { Err(StoreError::Internal("boom".into())) })
     }
+    fn search(&self, _: Uuid, _: String) -> StoreFuture<'_, Lookup> {
+        Box::pin(async { Err(StoreError::Internal("boom".into())) })
+    }
     fn blocks(&self, _: Uuid) -> StoreFuture<'_, Vec<Block>> {
         Box::pin(async { Err(StoreError::Internal("boom".into())) })
     }
@@ -390,6 +393,7 @@ async fn s2_every_endpoint_needs_a_valid_token() {
     let calls = [
         (Method::PUT, "/me/companion"),
         (Method::GET, "/companions/suggestions"),
+        (Method::GET, "/companions/search?q=an"),
         (Method::GET, "/me/blocks"),
         (Method::PUT, minh.as_str()),
         (Method::DELETE, minh.as_str()),
@@ -437,6 +441,7 @@ async fn s2_405_names_the_allowed_methods() {
     for (method, path, allow) in [
         (Method::GET, "/me/companion", "PUT"),
         (Method::POST, "/companions/suggestions", "GET, HEAD"),
+        (Method::POST, "/companions/search?q=an", "GET, HEAD"),
         (Method::POST, "/me/blocks", "GET, HEAD"),
         (Method::GET, minh.as_str(), "PUT, DELETE"),
         (Method::DELETE, report.as_str(), "PUT"),
@@ -528,6 +533,8 @@ async fn s2_503_when_no_database_is_configured() {
     let state = AppState::new(Db::disabled()).with_auth(JwtVerifier::new(Some(SECRET)));
     let app = build_app(&config(), state);
     let res = send(&app, Method::GET, "/companions/suggestions", LINH, None).await;
+    assert_problem(&res, ProblemType::DatabaseUnavailable);
+    let res = send(&app, Method::GET, "/companions/search?q=an", LINH, None).await;
     assert_problem(&res, ProblemType::DatabaseUnavailable);
     let res = send(&app, Method::GET, "/me/blocks", LINH, None).await;
     assert_problem(&res, ProblemType::DatabaseUnavailable);
@@ -1028,4 +1035,229 @@ async fn s4_5_fields_come_before_the_account_lookup() {
     )
     .await;
     assert_problem(&res, ProblemType::ProfileNotFound);
+}
+
+// ---------- section 4.6: search ----------
+
+async fn search(app: &Router, user: Uuid, query: &str) -> Res {
+    let path = format!("/companions/search{query}");
+    send(app, Method::GET, &path, user, None).await
+}
+
+/// The names found for `q` (already percent-encoded), in the answer's order.
+async fn found(app: &Router, user: Uuid, q: &str) -> Vec<String> {
+    let res = search(app, user, &format!("?q={q}")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["state"], "ok");
+    res.json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["displayName"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// `store()` plus these public people, with Linh public too.
+async fn app_with_names(names: &[&str]) -> (Router, Arc<InMemoryCompanionStore>) {
+    let store = store();
+    let app = app_with(store.clone());
+    go_public(&app, LINH, true).await;
+    for (i, name) in names.iter().enumerate() {
+        let id = person(i);
+        store.insert_account(id, name, None);
+        store.insert_travel_profile(id, &["cafe"], None, None, &[]);
+        go_public(&app, id, true).await;
+    }
+    (app, store)
+}
+
+fn person(i: usize) -> Uuid {
+    Uuid::from_u128(0x7000 + i as u128)
+}
+
+#[tokio::test]
+async fn s4_6_401_comes_before_a_bad_query() {
+    let req = Request::get("/companions/search")
+        .body(Body::empty())
+        .unwrap();
+    assert_problem(&send_raw(&app(), req).await, ProblemType::Unauthenticated);
+}
+
+#[tokio::test]
+async fn s4_6_a_bad_q_is_validation_before_anything_is_read() {
+    // The store fails every call, so a 400 proves `q` was refused first.
+    let app = app_with(Arc::new(Broken));
+    let long = format!("?q={}", "a".repeat(41));
+    for query in [
+        "",
+        "?q=",
+        "?q=a",
+        "?q=%20%20a%20",
+        "?name=tuan",
+        long.as_str(),
+        "?q=a%00b",
+        "?q=a%0Ab",
+        // The last value counts.
+        "?q=tuan&q=a",
+    ] {
+        let res = search(&app, LINH, query).await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), ["?q"], "{query}");
+    }
+    let res = search(&app, LINH, "?q=a&q=tuan").await;
+    assert_problem(&res, ProblemType::Internal);
+    assert!(!res.json.to_string().contains("boom"));
+}
+
+#[tokio::test]
+async fn s4_6_q_is_counted_in_code_points() {
+    let (app, _) = app_with_names(&["Ấn"]).await;
+    assert_eq!(found(&app, LINH, "%E1%BA%A5n").await, ["Ấn"]);
+    // 40 letters of three bytes each are still 40 characters.
+    let q = "%E1%BA%A5".repeat(40);
+    assert!(found(&app, LINH, &q).await.is_empty());
+}
+
+#[tokio::test]
+async fn s4_6_states_before_going_public() {
+    let app = app();
+    go_public(&app, TUAN, true).await;
+    for (user, state) in [(KHOA, "needs-travel-profile"), (LINH, "not-public")] {
+        let res = search(&app, user, "?q=tuan").await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(
+            res.json,
+            json!({ "state": state, "isPublic": false, "items": [], "hasMore": false })
+        );
+    }
+}
+
+#[tokio::test]
+async fn s4_6_a_match_has_what_is_shared_but_no_score_and_no_model_call() {
+    let model = Recording::new(vec![]);
+    let app = build_app(&config(), state_with(store()).with_model(model.clone()));
+    for user in [LINH, TUAN] {
+        go_public(&app, user, true).await;
+    }
+    let res = search(&app, LINH, "?q=tuan").await;
+    assert_eq!(
+        res.json,
+        json!({
+            "state": "ok",
+            "isPublic": true,
+            "items": [{
+                "userId": TUAN,
+                "displayName": "Tuấn",
+                "bio": "Mê cà phê phố cũ",
+                "avatarPath": null,
+                "sharedInterests": ["culture", "cafe"],
+                "pace": "moderate",
+                "dailyBudget": "300k_500k",
+                "reasons": ["interests", "pace", "budget", "free_times"]
+            }],
+            "hasMore": false
+        })
+    );
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn s4_6_names_match_without_marks_or_case_and_need_every_word() {
+    let (app, _) = app_with_names(&["Đặng Tuấn Kiệt", "Tuấn Anh", "100% Vui"]).await;
+    // "tuấn kiệt", "KIET tuan", "dang", "đặng"
+    for q in [
+        "tu%E1%BA%A5n+ki%E1%BB%87t",
+        "KIET++tuan",
+        "dang",
+        "%C4%91%E1%BA%B7ng",
+    ] {
+        assert_eq!(found(&app, LINH, q).await, ["Đặng Tuấn Kiệt"], "{q}");
+    }
+    assert!(found(&app, LINH, "tuan+minh").await.is_empty());
+    // `%` and `_` stand for themselves.
+    assert_eq!(found(&app, LINH, "0%25").await, ["100% Vui"]);
+    assert!(found(&app, LINH, "%25%25").await.is_empty());
+    assert!(found(&app, LINH, "tu_n").await.is_empty());
+    // Only combining marks: valid, and matches no one.
+    assert!(found(&app, LINH, "%CC%80%CC%81").await.is_empty());
+}
+
+#[tokio::test]
+async fn s4_6_whitespace_is_collapsed_in_q_and_in_names() {
+    let (app, _) = app_with_names(&["An Minh Tú", " Minh \u{a0} Tú"]).await;
+    // One space, two spaces, a no-break space, an ideographic space.
+    for q in [
+        "minh+tu",
+        "minh++tu",
+        "minh%C2%A0tu",
+        "%C2%A0minh%E3%80%80tu",
+    ] {
+        assert_eq!(
+            found(&app, LINH, q).await,
+            [" Minh \u{a0} Tú", "An Minh Tú"],
+            "{q}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn s4_6_a_name_starting_with_q_comes_first() {
+    let (app, _) = app_with_names(&["Bảo Minh", "Minh Tú", "Minh Anh", "Minh Anh"]).await;
+    let res = search(&app, LINH, "?q=minh").await;
+    assert_eq!(
+        suggested_ids(&res.json),
+        [person(2), person(3), person(1), person(0)].map(|id| id.to_string())
+    );
+}
+
+#[tokio::test]
+async fn s4_6_private_hidden_blocked_and_own_accounts_are_not_found() {
+    let (app, store) = app_with_names(&["Minh Một", "Minh Hai", "Minh Ba", "Minh Bốn"]).await;
+    store.insert_account(LINH, "Minh Linh", None);
+    assert_eq!(found(&app, LINH, "minh").await.len(), 4);
+
+    go_public(&app, person(0), false).await;
+    store.set_hidden_from_companions(person(1), true);
+    for (blocker, blocked) in [(LINH, person(2)), (person(3), LINH)] {
+        let path = format!("/me/blocks/{blocked}");
+        let res = send(&app, Method::PUT, &path, blocker, None).await;
+        assert_eq!(res.status, StatusCode::OK);
+    }
+    assert!(found(&app, LINH, "minh").await.is_empty());
+    // Neither side of a block finds the other; a hidden user still searches.
+    for user in [person(2), person(3)] {
+        let names = found(&app, user, "minh+linh").await;
+        assert!(names.is_empty(), "{user} found {names:?}");
+    }
+    assert_eq!(found(&app, person(1), "minh+linh").await, ["Minh Linh"]);
+}
+
+#[tokio::test]
+async fn s4_6_finds_someone_outside_the_suggestions() {
+    let names: Vec<String> = (0..25).map(|i| format!("Bạn {i:02}")).collect();
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.push("Zung");
+    let (app, store) = app_with_names(&names).await;
+    let zung = person(25);
+    // Nothing in common with Linh, unlike the other 25.
+    store.insert_travel_profile(zung, &["nightlife"], None, None, &[]);
+    go_public(&app, zung, true).await;
+
+    assert!(!suggested_ids(&suggestions(&app, LINH).await).contains(&zung.to_string()));
+    assert_eq!(found(&app, LINH, "zung").await, ["Zung"]);
+}
+
+#[tokio::test]
+async fn s4_6_at_most_20_people_and_has_more_tells_the_rest() {
+    let names: Vec<String> = (0..21).map(|i| format!("Bạn {i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (app, _) = app_with_names(&names).await;
+    let res = search(&app, LINH, "?q=ban").await;
+    assert_eq!(suggested_ids(&res.json).len(), 20);
+    assert_eq!(res.json["hasMore"], true);
+
+    go_public(&app, person(0), false).await;
+    let res = search(&app, LINH, "?q=ban").await;
+    assert_eq!(suggested_ids(&res.json).len(), 20);
+    assert_eq!(res.json["hasMore"], false);
 }

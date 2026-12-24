@@ -1,22 +1,25 @@
 import type { Metadata } from 'next';
-import { ApiProblem, fetchBlocks, fetchSuggestions } from '@/lib/companions/api';
+import { ApiProblem, fetchBlocks } from '@/lib/companions/api';
 import { lora } from '@/lib/fonts';
-import { avatarUrl } from '@/lib/posts/image';
-import { DAILY_BUDGET_LABEL, PACE_LABEL, interestLabel } from '@/lib/profile/labels';
-import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 import styles from '../app.module.css';
 import companionStyles from './companions.module.css';
-import { CompanionsView, type BlockedRow, type CompanionRow } from './CompanionsView';
+import { CompanionsView, type BlockedRow } from './CompanionsView';
+import { loadPeople } from './load-people';
+import { readSearch } from './search';
+import { SuggestionsLink } from './SuggestionsLink';
 
-export const metadata: Metadata = { title: 'Bạn đồng hành · AI Travel Planner' };
+type SearchParams = Promise<{ q?: string | string[] }>;
 
-/** Mục 3.2 `reasons`; mã web chưa biết (contract mục 6) thì không hiện. */
-const REASON_LABEL: Record<string, string> = {
-  interests: 'Sở thích chung',
-  pace: 'Cùng nhịp đi',
-  budget: 'Cùng mức chi',
-  free_times: 'Trùng giờ rảnh',
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}): Promise<Metadata> {
+  const search = readSearch((await searchParams).q);
+  const page = 'Bạn đồng hành · AI Travel Planner';
+  return { title: search.active ? `Tìm “${search.q}” · ${page}` : page };
+}
 
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -25,36 +28,30 @@ const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   year: 'numeric',
 });
 
-const PACE_NAME: Record<string, string> = Object.fromEntries(
-  Object.entries(PACE_LABEL).map(([code, { name }]) => [code, name]),
-);
-
-/** Nhãn tiếng Việt của một mã; mã web chưa biết (contract mục 6) thì hiện nguyên mã. */
-function label<T extends string>(labels: Record<T, string>, code: string | null): string | null {
-  if (code === null) return null;
-  return (labels as Record<string, string | undefined>)[code] ?? code;
-}
-
-function Heading() {
+function Heading({ searching = false }: { searching?: boolean }) {
   return (
     <header className={companionStyles.head}>
       <h1 className={`${companionStyles.title} ${lora.className}`}>Bạn đồng hành</h1>
       <p className={companionStyles.lede}>
-        Tìm người hợp gu đi chơi cùng: AI chấm điểm theo sở thích, nhịp đi, mức chi và giờ rảnh.
+        {searching
+          ? 'Tìm theo tên trong mọi người đang bật công khai.'
+          : 'Tìm người hợp gu đi chơi cùng: AI chấm điểm theo sở thích, nhịp đi, mức chi và giờ rảnh.'}
       </p>
     </header>
   );
 }
 
 /** Câu báo khi không tải được trang, theo `type` của lỗi (docs/contract/companions.md mục 2). */
-function loadError(e: unknown): string {
+function loadError(e: unknown, searching: boolean): string {
   if (e instanceof ApiProblem && e.slug === 'unauthenticated') {
     return 'Phiên đăng nhập đã hết. Đăng nhập lại để tìm bạn đồng hành.';
   }
-  return 'Chưa tải được gợi ý. Thử tải lại trang sau ít phút.';
+  return searching
+    ? 'Chưa tìm được. Thử tải lại trang sau ít phút.'
+    : 'Chưa tải được gợi ý. Thử tải lại trang sau ít phút.';
 }
 
-export default async function CompanionsPage() {
+export default async function CompanionsPage({ searchParams }: { searchParams: SearchParams }) {
   if (!isSupabaseConfigured) {
     return (
       <main className={styles.main}>
@@ -64,33 +61,28 @@ export default async function CompanionsPage() {
     );
   }
 
+  const search = readSearch((await searchParams).q);
   let loaded;
   try {
-    loaded = await Promise.all([fetchSuggestions(), fetchBlocks()]);
+    loaded = await Promise.all([loadPeople(search), fetchBlocks()]);
   } catch (e) {
     return (
       <main className={styles.main}>
         <Heading />
         <p className={styles.empty} role="alert">
-          {loadError(e)}
+          {loadError(e, search.active)}
         </p>
+        {search.active && (
+          <SuggestionsLink
+            text="Xem gợi ý"
+            className={`${companionStyles.pillButton} ${companionStyles.wayOut}`}
+          />
+        )}
       </main>
     );
   }
-  const [suggestions, blocks] = loaded;
+  const [people, blocks] = loaded;
 
-  const rows: CompanionRow[] = suggestions.items.map((s) => ({
-    userId: s.userId,
-    name: s.displayName,
-    initial: s.displayName.trim().charAt(0).toUpperCase() || '?',
-    bio: s.bio,
-    avatarSrc: avatarUrl(SUPABASE_URL, s.avatarPath),
-    score: s.score,
-    interests: s.sharedInterests.map(interestLabel),
-    pace: label(PACE_NAME, s.pace),
-    budget: label(DAILY_BUDGET_LABEL, s.dailyBudget),
-    reasons: s.reasons.flatMap((r) => REASON_LABEL[r] ?? []),
-  }));
   const blocked: BlockedRow[] = blocks.items.map((b) => ({
     userId: b.userId,
     name: b.displayName,
@@ -99,12 +91,14 @@ export default async function CompanionsPage() {
 
   return (
     <main className={styles.main}>
-      <Heading />
+      <Heading searching={search.active && people.state === 'ok'} />
       <CompanionsView
-        state={suggestions.state}
-        isPublic={suggestions.isPublic}
-        scoredBy={suggestions.scoredBy}
-        rows={rows}
+        state={people.state}
+        isPublic={people.isPublic}
+        scoredBy={people.scoredBy}
+        rows={people.rows}
+        search={search}
+        hasMore={people.hasMore}
         blocked={blocked}
       />
     </main>

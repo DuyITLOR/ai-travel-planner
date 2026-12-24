@@ -4,6 +4,7 @@ import {
   CompanionSettings,
   Report,
   type ReportReason,
+  SearchResult,
   Suggestions,
 } from '@atp/shared';
 import { ApiProblem, apiCall as call } from '@/lib/api-server';
@@ -23,6 +24,11 @@ export function setPublicApi(isPublic: boolean) {
 /** Mục 4.2. */
 export function fetchSuggestions() {
   return call('GET', '/companions/suggestions', Suggestions);
+}
+
+/** Mục 4.6; `q` đã qua `CompanionSearchQuery`. */
+export function searchCompanions(q: string) {
+  return call('GET', `/companions/search?${new URLSearchParams({ q })}`, SearchResult);
 }
 
 /** Mục 4.3. */

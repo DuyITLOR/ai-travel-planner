@@ -271,6 +271,10 @@ pub fn router() -> Router<AppState> {
             get(companions::suggestions).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
         .route(
+            "/companions/search",
+            get(companions::search).fallback(|| posts::method_not_allowed("GET, HEAD")),
+        )
+        .route(
             "/me/blocks",
             get(companions::blocks).fallback(|| posts::method_not_allowed("GET, HEAD")),
         )
