@@ -70,7 +70,7 @@ pub struct Profile {
     pub is_verified_business: bool,
     /// Set only by SQL (docs/contract/admin.md).
     pub is_admin: bool,
-    /// Read-only access to admin.md 5.13-5.18; set only by SQL, independent of `is_admin`.
+    /// Read-only access to every `GET /admin/*` of admin.md; set only by SQL, independent of `is_admin`.
     pub is_observer: bool,
 }
 

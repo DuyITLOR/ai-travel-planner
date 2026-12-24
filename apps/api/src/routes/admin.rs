@@ -1,5 +1,5 @@
 //! Admin review and business applications: docs/contract/admin.md. Checks run in the order of
-//! its section 2: sign-in, admin (`/admin/*` only; an observer also passes for 5.13-5.18),
+//! its section 2: sign-in, admin (`/admin/*` only; an observer also passes every `GET`),
 //! Content-Type, size, JSON, fields and query, path id and existence, state. 5.18 searches the
 //! stored api log lines.
 //!
@@ -118,8 +118,9 @@ async fn require_admin(state: &AppState, user: Uuid) -> Result<(), Problem> {
     }
 }
 
-/// Section 2 step 2 for 5.13-5.18, the read-only observability endpoints: an admin or an
-/// observer. Same refusal as `require_admin`, before the query and the path id.
+/// Section 2 step 2 for every `GET /admin/*` (5.1, 5.2, 5.4, 5.6, 5.8, 5.11, 5.13-5.18): an
+/// admin or an observer. Same refusal as `require_admin`, before the query and the path id.
+/// Every write (5.3, 5.5, 5.7, 5.9, 5.10, 5.12) keeps `require_admin`.
 async fn require_observer(state: &AppState, user: Uuid) -> Result<(), Problem> {
     match state.admin.can_observe(user).await {
         Ok(true) => Ok(()),
@@ -313,8 +314,8 @@ pub async fn overview(State(state): State<AppState>, AuthUser(user): AuthUser) -
 }
 
 async fn handle_overview(state: AppState, user: Uuid) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     let overview = state.admin.overview().await.map_err(to_problem)?;
     Ok(json_response(StatusCode::OK, &overview))
 }
@@ -329,8 +330,8 @@ pub async fn posts(
 }
 
 async fn handle_posts(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();
@@ -408,8 +409,8 @@ async fn handle_applications(
     user: Uuid,
     params: Params,
 ) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();
@@ -466,8 +467,8 @@ pub async fn businesses(State(state): State<AppState>, AuthUser(user): AuthUser)
 }
 
 async fn handle_businesses(state: AppState, user: Uuid) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     let list = state.admin.businesses().await.map_err(to_problem)?;
     Ok(json_response(
         StatusCode::OK,
@@ -521,8 +522,8 @@ pub async fn reports(
 }
 
 async fn handle_reports(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let status = report_status(&params)?;
@@ -807,8 +808,8 @@ async fn handle_place_reports(
     user: Uuid,
     params: Params,
 ) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer (read-only).
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();

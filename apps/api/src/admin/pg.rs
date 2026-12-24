@@ -2,8 +2,8 @@
 //!
 //! `/me/business-application` acts as the caller (`db::begin_as`), so the RLS policies and column
 //! grants of `supabase/migrations/*_create_admin.sql` still decide what a user may file. The admin
-//! calls run as the api's own role: the handler has checked `profiles.is_admin` (or, for 5.13-5.18,
-//! `is_admin or is_observer`) first, and no user grant covers the review columns
+//! calls run as the api's own role: the handler has checked `profiles.is_admin` (or, for every
+//! `GET /admin/*`, `is_admin or is_observer`) first, and no user grant covers the review columns
 //! (docs/contract/admin.md, introduction). Each call is one transaction. `POST /places/{placeId}/reports` also runs as the api's role: users have no grant on
 //! `place_reports`, and the reporter is always the signed-in caller.
 
