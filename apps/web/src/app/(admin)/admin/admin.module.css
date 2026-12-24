@@ -470,6 +470,29 @@
 }
 
 /* Observer: thay cho nút thao tác. */
+/* Quyền của người đang xem, cạnh tài khoản ở thanh trên: admin hay observer (chỉ xem). */
+.topRight {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.roleBadge {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.roleObserver {
+  border-color: #d97706;
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .readOnly {
   margin: 0;
   padding: 10px 12px;

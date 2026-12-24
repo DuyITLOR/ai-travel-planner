@@ -62,6 +62,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   const sidebar = parseSidebarState((await cookies()).get(SIDEBAR_COOKIE)?.value);
   const name = me.displayName || user.email?.split('@')[0] || 'Admin';
+  const observer = adminAccess(me) === 'observer';
 
   return (
     <AppShell initial={sidebar} className={`${appStyles.shell} ${styles.shell} ${inter.className}`}>
@@ -71,7 +72,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             <LogoMark size={32} className={appStyles.brandMark} />
             <span className={`${appStyles.brandText} ${styles.brandText}`}>
               AI Travel Planner
-              <span className={styles.brandSub}>Quản trị hệ thống</span>
+              <span className={styles.brandSub}>
+                {observer ? 'Chế độ chỉ xem' : 'Quản trị hệ thống'}
+              </span>
             </span>
           </Link>
           <SidebarToggle className={appStyles.sideToggle} />
@@ -130,11 +133,23 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       <div className={appStyles.content}>
         <div className={`${appStyles.topbar} ${styles.topbar}`}>
           <AdminCrumb />
-          <HeaderAccount
-            email={user.email ?? ''}
-            name={name}
-            avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath ?? null)}
-          />
+          <div className={styles.topRight}>
+            <span
+              className={`${styles.roleBadge} ${observer ? styles.roleObserver : ''}`}
+              title={
+                observer
+                  ? 'Observer: đọc mọi trang quản trị, không duyệt, ẩn hay đổi được gì'
+                  : 'Admin: đọc và thao tác mọi thứ'
+              }
+            >
+              {observer ? 'Observer · chỉ xem' : 'Admin'}
+            </span>
+            <HeaderAccount
+              email={user.email ?? ''}
+              name={name}
+              avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath ?? null)}
+            />
+          </div>
         </div>
         <main className={`${appStyles.main} ${styles.main}`}>{children}</main>
         <div className={styles.credits}>
