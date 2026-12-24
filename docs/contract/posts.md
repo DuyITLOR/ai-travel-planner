@@ -109,7 +109,7 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 Author cộng thêm `bio`, `isAdmin` và `isObserver`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.",
 "avatarPath": null, "isVerifiedBusiness": false, "isAdmin": false, "isObserver": false }`. `bio` là `null` hoặc chuỗi
 1–160 ký tự, có thể có xuống dòng. `isAdmin`: người này dùng được `/admin/*` (`docs/contract/admin.md`); chỉ đặt được
-bằng SQL. `isObserver`: người này đọc được các trang quan sát (`docs/contract/admin.md` 5.13–5.18), chỉ đọc; chỉ đặt
+bằng SQL. `isObserver`: người này đọc được mọi trang quản trị (mọi `GET` trong `docs/contract/admin.md`), chỉ đọc, mọi thao tác ghi là `403 not-admin`; chỉ đặt
 được bằng SQL, độc lập với `isAdmin` (admin không có cờ này vẫn là `false`). api luôn gửi cả hai; client đọc một
 `isObserver` thiếu (api bản trước) là `false`.
 
