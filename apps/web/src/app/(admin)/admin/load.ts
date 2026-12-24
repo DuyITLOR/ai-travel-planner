@@ -1,4 +1,5 @@
 import { notFound, unstable_rethrow } from 'next/navigation';
+import { adminAccess, canChange } from '@/lib/admin/access';
 import { ApiProblem } from '@/lib/admin/api';
 import { fetchMe } from '@/lib/posts/api';
 
@@ -35,20 +36,16 @@ export async function load<T>(what: string, p: Promise<T>): Promise<T | null> {
 }
 
 /**
- * Người gọi là admin, không chỉ observer (docs/contract/admin.md: observer chỉ đọc 5.13–5.18). `fetchMe`
- * được cache trong một request, nên layout và trang chỉ gọi `/me` một lần.
+ * Người gọi đổi được dữ liệu: admin, không chỉ observer (docs/contract/admin.md mục 5: observer đọc mọi
+ * trang nhưng mọi endpoint ghi trả `403 not-admin`). Observer thấy `ReadOnlyNote` thay cho nút thao tác.
+ * `fetchMe` được cache trong một request, nên layout và trang chỉ gọi `/me` một lần.
  */
 export async function isAdminCaller(): Promise<boolean> {
   const me = await fetchMe().catch((e: unknown) => {
     unstable_rethrow(e);
     return null;
   });
-  return me?.isAdmin ?? false;
-}
-
-/** Trang chỉ admin: observer nhận 404 như layout, giống `403 not-admin` của api. */
-export async function requireAdmin(): Promise<void> {
-  if (!(await isAdminCaller())) notFound();
+  return canChange(adminAccess(me));
 }
 
 export const LOAD_FAILED = 'Không tải được dữ liệu lúc này. Thử tải lại trang sau ít phút.';

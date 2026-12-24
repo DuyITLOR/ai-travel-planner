@@ -4,8 +4,9 @@ import { fetchAdminPlaceReports, fetchAdminReports } from '@/lib/admin/api';
 import { ADMIN_REPORTS_PATH } from '@/lib/auth/routes';
 import { REPORT_REASON_LABEL } from '@/lib/companions/reasons';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
+import { LOAD_FAILED, formatTime, isAdminCaller, load } from '../load';
 import { Decision, PlaceReportItem } from '../PlaceReportItem';
+import { ReadOnlyNote } from '../ReadOnlyNote';
 import { ReportReviewForm } from '../ReportReviewForm';
 import { UnhideForm } from '../UnhideForm';
 
@@ -40,9 +41,12 @@ const REASONS: ReadonlyMap<string, string> = new Map(Object.entries(REPORT_REASO
 
 type SearchParams = Promise<{ kind?: string; status?: string }>;
 
-/** Báo cáo người dùng (docs/contract/admin.md mục 5.8–5.10) và địa điểm (mục 5.11, 5.12). */
+/**
+ * Báo cáo người dùng (docs/contract/admin.md mục 5.8–5.10) và địa điểm (mục 5.11, 5.12). Observer đọc được;
+ * nút xử lý, bỏ qua và bỏ ẩn chỉ admin thấy.
+ */
 export default async function AdminReportsPage({ searchParams }: { searchParams: SearchParams }) {
-  await requireAdmin();
+  const admin = await isAdminCaller();
   const params = await searchParams;
   const kind = KINDS.find((k) => k === params.kind) ?? 'users';
   const status = REPORT_STATUSES.find((s) => s === params.status) ?? 'open';
@@ -76,12 +80,16 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
           </Link>
         ))}
       </nav>
-      {kind === 'places' ? <PlaceReportList status={status} /> : <ReportList status={status} />}
+      {kind === 'places' ? (
+        <PlaceReportList status={status} canReview={admin} />
+      ) : (
+        <ReportList status={status} canReview={admin} />
+      )}
     </section>
   );
 }
 
-async function ReportList({ status }: { status: ReportStatus }) {
+async function ReportList({ status, canReview }: { status: ReportStatus; canReview: boolean }) {
   const data = await load('reports', fetchAdminReports(status));
   if (!data) {
     return (
@@ -95,14 +103,14 @@ async function ReportList({ status }: { status: ReportStatus }) {
     <ul className={styles.list}>
       {data.reports.map((r) => (
         <li key={r.id}>
-          <ReportItem report={r} />
+          <ReportItem report={r} canReview={canReview} />
         </li>
       ))}
     </ul>
   );
 }
 
-function ReportItem({ report }: { report: AdminReport }) {
+function ReportItem({ report, canReview }: { report: AdminReport; canReview: boolean }) {
   return (
     <article className={styles.item}>
       <header className={styles.itemHead}>
@@ -136,17 +144,25 @@ function ReportItem({ report }: { report: AdminReport }) {
             : 'Không có'}
         </dd>
       </dl>
-      {report.status === 'open' ? (
+      {report.status !== 'open' ? (
+        <Decision report={report} />
+      ) : canReview ? (
         <ReportReviewForm reportId={report.id} alreadyHidden={report.reportedHidden} />
       ) : (
-        <Decision report={report} />
+        <ReadOnlyNote />
       )}
-      {report.reportedHidden && <UnhideForm userId={report.reported.id} />}
+      {canReview && report.reportedHidden && <UnhideForm userId={report.reported.id} />}
     </article>
   );
 }
 
-async function PlaceReportList({ status }: { status: ReportStatus }) {
+async function PlaceReportList({
+  status,
+  canReview,
+}: {
+  status: ReportStatus;
+  canReview: boolean;
+}) {
   const data = await load('place reports', fetchAdminPlaceReports(status));
   if (!data) {
     return (
@@ -160,7 +176,7 @@ async function PlaceReportList({ status }: { status: ReportStatus }) {
     <ul className={styles.list}>
       {data.reports.map((r) => (
         <li key={r.id}>
-          <PlaceReportItem report={r} />
+          <PlaceReportItem report={r} canReview={canReview} />
         </li>
       ))}
     </ul>

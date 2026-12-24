@@ -469,6 +469,16 @@
   overflow-wrap: anywhere;
 }
 
+/* Observer: thay cho nút thao tác. */
+.readOnly {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
 /* ---------- Form duyệt ---------- */
 .review {
   display: flex;

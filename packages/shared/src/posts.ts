@@ -64,8 +64,8 @@ export const PostAuthor = z.object({
 export type PostAuthor = z.infer<typeof PostAuthor>;
 
 /**
- * `GET /me`, `PATCH /me`: tác giả cộng phần giới thiệu, cờ admin và cờ observer (chỉ đọc các trang
- * quan sát, docs/contract/admin.md 5.13–5.18). Thiếu `isObserver` (api bản trước) là `false` (posts.md mục 3).
+ * `GET /me`, `PATCH /me`: tác giả cộng phần giới thiệu, cờ admin và cờ observer (đọc mọi trang
+ * quản trị, không đổi được gì: docs/contract/admin.md mục 5). Thiếu `isObserver` (api bản trước) là `false` (posts.md mục 3).
  */
 export const Profile = PostAuthor.extend({
   bio: z.string().nullable().default(null),

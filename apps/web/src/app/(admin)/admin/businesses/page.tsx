@@ -1,14 +1,18 @@
 import Link from 'next/link';
 import { fetchAdminApplications, fetchBusinesses } from '@/lib/admin/api';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
+import { LOAD_FAILED, formatTime, isAdminCaller, load } from '../load';
+import { ReadOnlyNote } from '../ReadOnlyNote';
 import { ReviewForm } from '../ReviewForm';
 import { RevokeForm } from '../RevokeForm';
 
-/** Đơn doanh nghiệp chờ duyệt và doanh nghiệp hiện có (docs/contract/admin.md mục 5.4–5.7). */
+/**
+ * Đơn doanh nghiệp chờ duyệt và doanh nghiệp hiện có (docs/contract/admin.md mục 5.4–5.7). Observer đọc được
+ * cả hai danh sách; nút duyệt và thu hồi chỉ admin thấy.
+ */
 export default async function AdminBusinessesPage() {
-  await requireAdmin();
-  const [applications, businesses] = await Promise.all([
+  const [admin, applications, businesses] = await Promise.all([
+    isAdminCaller(),
     load('applications', fetchAdminApplications('pending')),
     load('businesses', fetchBusinesses()),
   ]);
@@ -55,7 +59,7 @@ export default async function AdminBusinessesPage() {
                       </>
                     )}
                   </dl>
-                  <ReviewForm target="application" id={a.id} />
+                  {admin ? <ReviewForm target="application" id={a.id} /> : <ReadOnlyNote />}
                 </article>
               </li>
             ))}
@@ -83,7 +87,7 @@ export default async function AdminBusinessesPage() {
                     {b.approvedAt ? `Duyệt lúc ${formatTime(b.approvedAt)}` : 'Cấp trực tiếp'}
                   </span>
                 </div>
-                <RevokeForm userId={b.id} name={b.displayName} />
+                {admin && <RevokeForm userId={b.id} name={b.displayName} />}
               </li>
             ))}
           </ul>

@@ -6,7 +6,8 @@ import { parseCursor } from '@/lib/posts/feed';
 import { postImageUrl } from '@/lib/posts/image';
 import { SUPABASE_URL } from '@/lib/supabase/config';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
+import { LOAD_FAILED, formatTime, isAdminCaller, load } from '../load';
+import { ReadOnlyNote } from '../ReadOnlyNote';
 import { ReviewForm } from '../ReviewForm';
 
 const TAB_LABEL: Record<PostStatus, string> = {
@@ -35,13 +36,15 @@ function href(status: PostStatus, before?: string): string {
 
 type SearchParams = Promise<{ status?: string; before?: string }>;
 
-/** Bài quảng bá theo trạng thái duyệt (docs/contract/admin.md mục 5.2, 5.3). */
+/** Bài quảng bá theo trạng thái duyệt (docs/contract/admin.md mục 5.2, 5.3). Observer chỉ xem. */
 export default async function AdminPostsPage({ searchParams }: { searchParams: SearchParams }) {
-  await requireAdmin();
   const params = await searchParams;
   const status = parseStatus(params.status);
   const before = parseCursor(params.before);
-  const page = await load('posts', fetchAdminPosts(status, before));
+  const [admin, page] = await Promise.all([
+    isAdminCaller(),
+    load('posts', fetchAdminPosts(status, before)),
+  ]);
 
   return (
     <section aria-labelledby="admin-posts" className={styles.block}>
@@ -71,7 +74,7 @@ export default async function AdminPostsPage({ searchParams }: { searchParams: S
         <ul className={styles.list}>
           {page.posts.map((p) => (
             <li key={p.id}>
-              <PostItem post={p} />
+              <PostItem post={p} canReview={admin} />
             </li>
           ))}
         </ul>
@@ -91,7 +94,7 @@ export default async function AdminPostsPage({ searchParams }: { searchParams: S
   );
 }
 
-function PostItem({ post }: { post: AdminPost }) {
+function PostItem({ post, canReview }: { post: AdminPost; canReview: boolean }) {
   return (
     <article className={styles.item}>
       <header className={styles.itemHead}>
@@ -124,7 +127,11 @@ function PostItem({ post }: { post: AdminPost }) {
         </ul>
       )}
       {post.status === 'pending' ? (
-        <ReviewForm target="post" id={post.id} />
+        canReview ? (
+          <ReviewForm target="post" id={post.id} />
+        ) : (
+          <ReadOnlyNote />
+        )
       ) : (
         <p className={styles.decision}>
           {post.status === 'approved' ? 'Đã duyệt' : 'Đã từ chối'}

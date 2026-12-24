@@ -1,8 +1,6 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { fetchAdminOverview } from '@/lib/admin/api';
 import {
-  ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
   ADMIN_PLACE_REPORTS_HREF,
   ADMIN_POSTS_PATH,
@@ -10,11 +8,14 @@ import {
 } from '@/lib/auth/routes';
 import styles from './admin.module.css';
 import { LOAD_FAILED, isAdminCaller, load } from './load';
+import { ReadOnlyNote } from './ReadOnlyNote';
 
-/** Tổng quan: các việc đang chờ (docs/contract/admin.md mục 5.1). Observer vào thẳng Nhật ký Agent. */
+/** Tổng quan: các việc đang chờ (docs/contract/admin.md mục 5.1). Observer cũng đọc được, chỉ xem. */
 export default async function AdminOverviewPage() {
-  if (!(await isAdminCaller())) redirect(ADMIN_AGENT_PATH);
-  const overview = await load('overview', fetchAdminOverview());
+  const [admin, overview] = await Promise.all([
+    isAdminCaller(),
+    load('overview', fetchAdminOverview()),
+  ]);
   if (!overview) {
     return (
       <p role="alert" className={styles.empty}>
@@ -56,6 +57,7 @@ export default async function AdminOverviewPage() {
         Tổng quan
       </h2>
       <p className={styles.meta}>Các việc đang chờ admin xử lý. Bấm vào một ô để mở danh sách.</p>
+      {!admin && <ReadOnlyNote />}
       <div className={styles.cards}>
         {cards.map((c) => (
           <Link key={c.href} href={c.href} className={styles.countCard}>

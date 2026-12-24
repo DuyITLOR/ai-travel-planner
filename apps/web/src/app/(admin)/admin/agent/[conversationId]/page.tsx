@@ -19,8 +19,8 @@ const TURN_LABEL: Record<AgentRun['turn'], string> = {
 type Params = Promise<{ conversationId: string }>;
 
 /**
- * Một cuộc chat Agent: các tin và trace từng lượt (docs/contract/admin.md 5.14). Báo cáo địa điểm (5.11) chỉ
- * admin đọc được, nên observer không thấy mục đó.
+ * Một cuộc chat Agent: các tin và trace từng lượt (docs/contract/admin.md 5.14), và báo cáo địa điểm từ lịch
+ * của cuộc (5.11). Observer đọc được cả hai; nút xử lý báo cáo chỉ admin thấy.
  */
 export default async function AdminAgentConversationPage({ params }: { params: Params }) {
   const { conversationId } = await params;
@@ -33,9 +33,7 @@ export default async function AdminAgentConversationPage({ params }: { params: P
         throw e;
       }),
     ),
-    admin
-      ? load('conversation place reports', fetchConversationPlaceReports(conversationId))
-      : null,
+    load('conversation place reports', fetchConversationPlaceReports(conversationId)),
   ]);
 
   return (
@@ -85,29 +83,25 @@ export default async function AdminAgentConversationPage({ params }: { params: P
             </ol>
           )}
 
-          {admin && (
-            <>
-              <h3 className={styles.subTitle}>
-                Báo cáo từ lịch này{reports ? ` (${reports.reports.length})` : ''}
-              </h3>
-              {!reports ? (
-                <p role="alert" className={styles.empty}>
-                  {LOAD_FAILED}
-                </p>
-              ) : reports.reports.length === 0 ? (
-                <p className={styles.empty}>
-                  Chưa ai báo sai thông tin một điểm của lịch mà cuộc này đã dựng.
-                </p>
-              ) : (
-                <ul className={styles.list}>
-                  {reports.reports.map((r) => (
-                    <li key={r.id}>
-                      <PlaceReportItem report={r} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+          <h3 className={styles.subTitle}>
+            Báo cáo từ lịch này{reports ? ` (${reports.reports.length})` : ''}
+          </h3>
+          {!reports ? (
+            <p role="alert" className={styles.empty}>
+              {LOAD_FAILED}
+            </p>
+          ) : reports.reports.length === 0 ? (
+            <p className={styles.empty}>
+              Chưa ai báo sai thông tin một điểm của lịch mà cuộc này đã dựng.
+            </p>
+          ) : (
+            <ul className={styles.list}>
+              {reports.reports.map((r) => (
+                <li key={r.id}>
+                  <PlaceReportItem report={r} canReview={admin} />
+                </li>
+              ))}
+            </ul>
           )}
 
           <h3 className={styles.subTitle}>Các tin ({data.messages.length})</h3>

@@ -59,7 +59,7 @@ async function AccountCard({ user }: { user: SessionUser }) {
   );
 }
 
-/** Mục Quản trị của thanh bên, cho admin và người quan sát (họ vào `/admin/agent`). Cùng `GET /me` (đã cache) với thẻ tài khoản. */
+/** Mục Quản trị của thanh bên, cho admin và người quan sát (observer: chỉ xem). Cùng `GET /me` (đã cache) với thẻ tài khoản. */
 async function AdminNavLink() {
   const me = await fetchMe().catch(() => null);
   if (!me?.isAdmin && !me?.isObserver) return null;

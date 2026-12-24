@@ -5,6 +5,7 @@ import { PLACE_REPORT_REASON_LABEL } from '@/lib/places/reportReasons';
 import styles from './admin.module.css';
 import { formatTime } from './load';
 import { PlaceReportReviewForm } from './PlaceReportReviewForm';
+import { ReadOnlyNote } from './ReadOnlyNote';
 
 // Lý do web chưa biết (contract mục 6) thì hiện nguyên mã.
 const PLACE_REASONS: ReadonlyMap<string, string> = new Map(
@@ -24,9 +25,15 @@ export function Decision({ report }: { report: AdminReport | AdminPlaceReport })
 
 /**
  * Một báo cáo địa điểm (admin.md 5.0 AdminPlaceReport). Báo từ một lịch thì có lịch đó và lượt
- * Agent đã dựng lịch (4.3 "Báo từ một lịch", 5.14).
+ * Agent đã dựng lịch (4.3 "Báo từ một lịch", 5.14). `canReview` false (observer): không có nút xử lý.
  */
-export function PlaceReportItem({ report }: { report: AdminPlaceReport }) {
+export function PlaceReportItem({
+  report,
+  canReview,
+}: {
+  report: AdminPlaceReport;
+  canReview: boolean;
+}) {
   return (
     <article className={styles.item}>
       <header className={styles.itemHead}>
@@ -67,10 +74,12 @@ export function PlaceReportItem({ report }: { report: AdminPlaceReport }) {
           <time dateTime={report.updatedAt}>{formatTime(report.updatedAt)}</time>
         </dd>
       </dl>
-      {report.status === 'open' ? (
+      {report.status !== 'open' ? (
+        <Decision report={report} />
+      ) : canReview ? (
         <PlaceReportReviewForm reportId={report.id} />
       ) : (
-        <Decision report={report} />
+        <ReadOnlyNote />
       )}
     </article>
   );
