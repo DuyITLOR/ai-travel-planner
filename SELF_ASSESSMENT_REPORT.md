@@ -21,4 +21,4 @@
 - **The recording is from before the tag** (`382c40e`, 24 Dec 09:30); see PA5.md "Walkthrough recording".
 - **The alert has not fired on the VM.** It fired once in a rehearsal (threshold lowered to 1 s, local api, production database). Real turns are far under 60 s, so it has not fired by itself.
 - **The local model key stopped working on 23 Dec** (`401` from the gateway), so the final browser checks of 24 Dec could not run the agent locally; the agent path is covered by the contract tests and by runs on the deployment.
-- **Editing together with two people at once** was checked in the browser with one account in two tabs; the two-account case is in the contract tests and in the walkthrough recording.
+- **Editing together with two people at once** was checked in the browser with one account in two tabs; the two-account case is covered by the contract tests (`apps/api/tests/itineraries_editing_together_contract.rs`).

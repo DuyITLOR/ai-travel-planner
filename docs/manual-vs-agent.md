@@ -4,9 +4,8 @@ Brief section 3, fourth target: the agent gets to a saved schedule with no viola
 time a person takes in manual mode. This file measures it on the deployment
 (`https://ai-travel-planner.duyitlor.dev`), with times read from our own system, not a stopwatch.
 
-> **Status:** the method, the requests and the tooling are ready. The runs have not been done yet; the
-> results section is filled by `scripts/manual-vs-agent.mjs` from the recorded sessions after the runs. No
-> number below is estimated.
+> **Status:** run on 24 Dec 2026, results below. No number below is estimated: every time, edit count and
+> block count comes from the server's `plan session …` events.
 
 ## How a time is measured
 
@@ -109,6 +108,9 @@ model (2–3 turns, 4–9 model calls per plan, token counts on each run's page)
 
 ### Raw events
 
+As `/admin/logs` returns them (camelCase, the stored copy of each api line); on the container's stdout the same
+line also carries `"service":"atp-api"`.
+
 ```json
 {"time":"2026-12-24T03:32:18.340298Z","level":"INFO","target":"atp_api::routes::sessions","message":"plan session opened","fields":{"session_id":"783af979-dc0c-4063-bbf7-5de1fe233c8c"},"runId":null,"conversationId":null,"turn":null,"ids":["783af979-dc0c-4063-bbf7-5de1fe233c8c"]}
 {"time":"2026-12-24T03:33:19.600115Z","level":"INFO","target":"atp_api::routes::sessions","message":"plan session saved","fields":{"conversation_id":"d5835b96-ed6f-43c4-b9b8-c8c6b209366f","edits":0,"elapsed_ms":61194,"itinerary_id":"08869cb7-cbbd-4d1d-84e6-cca485f67644","mode":"agent","session_id":"783af979-dc0c-4063-bbf7-5de1fe233c8c","violations_blocked":0},"runId":null,"conversationId":null,"turn":null,"ids":["d5835b96-ed6f-43c4-b9b8-c8c6b209366f","08869cb7-cbbd-4d1d-84e6-cca485f67644","783af979-dc0c-4063-bbf7-5de1fe233c8c"]}
@@ -154,13 +156,16 @@ model (2–3 turns, 4–9 model calls per plan, token counts on each run's page)
 
 ## Where the agent lost
 
-- **r01**: agent 61.2 s against manual 72.1 s (0.85), edits 0 / 10, blocked 0 / 0. Why: agent không phải sửa; lượt thủ công do đã có kịch bản từ trước nên nhanh hơn người thường
-- **r02**: agent 67.7 s against manual 52.6 s (1.29), edits 0 / 8, blocked 0 / 0. Why: agent chỉ xếp 2 điểm, xong lúc 10:30 dù khung đến 21:00
-- **r03**: agent 98.0 s against manual 43.7 s (2.24), edits 0 / 6, blocked 0 / 0. Why: agent hỏi lại giờ dù form đã có, phải gửi lại yêu cầu 1 lần
-- **r04**: agent 80.7 s against manual 40.7 s (1.98), edits 1 / 6, blocked 0 / 0. Why: agent chỉ xếp 1 điểm cho 5 tiếng, bấm Dựng lại 1 lần vẫn 1 điểm
-- **r05**: agent 58.1 s against manual 46.4 s (1.25), edits 0 / 7, blocked 0 / 0. Why: agent không phải sửa
-- **r06**: agent 56.6 s against manual 52.0 s (1.09), edits 0 / 9, blocked 0 / 0. Why: agent xếp 3 điểm, xong lúc 16:00 dù khung đến 22:00
-- **r07**: agent 105.1 s against manual 74.9 s (1.40), edits 0 / 12, blocked 0 / 0. Why: lịch 2 ngày, agent phải chấm điểm và dựng 2 lần; tự chọn vé giảm giá ở 3 bảo tàng
-- **r08**: agent 56.9 s against manual 47.9 s (1.19), edits 0 / 7, blocked 0 / 0. Why: agent xếp 2 show, không có bữa tối; không phải sửa
-- **r09**: agent 74.8 s against manual 55.3 s (1.35), edits 0 / 6, blocked 0 / 0. Why: agent không phải sửa
-- **r10**: agent 46.2 s against manual 55.9 s (0.83), edits 0 / 6, blocked 0 / 0. Why: agent không phải sửa; lịch có khoảng trống dài giữa các điểm
+Reasons from the runner's notes (translated from Vietnamese), with the turn and model-call counts from each
+run's trace on `/admin/agent` (conversation ids in the raw events).
+
+- **r01**: agent 61.2 s against manual 72.1 s (0.85), edits 0 / 10, blocked 0 / 0. Why: faster than manual but above 0.5. No edit needed on the agent's plan; the manual run was fast because the runner had already worked out that plan (he wrote the request table).
+- **r02**: agent 67.7 s against manual 52.6 s (1.29), edits 0 / 8, blocked 0 / 0. Why: the agent scheduled only 2 stops and finished at 10:30 in a 09:00–21:00 window; the extra time was waiting for 2 turns and 5 model calls (25,338 prompt tokens).
+- **r03**: agent 98.0 s against manual 43.7 s (2.24), edits 0 / 6, blocked 0 / 0. Why: the agent asked for the hours again although the form already had them, so the request had to be sent a second time (5 model calls).
+- **r04**: agent 80.7 s against manual 40.7 s (1.98), edits 1 / 6, blocked 0 / 0. Why: the agent scheduled one stop for five hours; **Dựng lại** (rebuild) once still gave one stop, and the runner made 1 edit (3 turns, 6 model calls).
+- **r05**: agent 58.1 s against manual 46.4 s (1.25), edits 0 / 7, blocked 0 / 0. Why: no edit needed; the time went on waiting for the model (2 turns, 4 model calls) while the manual plan took 7 quick edits.
+- **r06**: agent 56.6 s against manual 52.0 s (1.09), edits 0 / 9, blocked 0 / 0. Why: the agent scheduled 3 stops and finished at 16:00 in a 13:00–22:00 window (2 turns, 4 model calls).
+- **r07**: agent 105.1 s against manual 74.9 s (1.40), edits 0 / 12, blocked 0 / 0. Why: a 2-day plan: the agent scored candidates and built the schedule in two turns (105 s); it chose the discounted tickets at the 3 museums by itself.
+- **r08**: agent 56.9 s against manual 47.9 s (1.19), edits 0 / 7, blocked 0 / 0. Why: the agent scheduled 2 shows and no dinner on the holiday evening; no edit needed (5 model calls).
+- **r09**: agent 74.8 s against manual 55.3 s (1.35), edits 0 / 6, blocked 0 / 0. Why: no edit needed; the time went on waiting for 5 model calls for a 4-hour morning, while the manual plan took 6 edits.
+- **r10**: agent 46.2 s against manual 55.9 s (0.83), edits 0 / 6, blocked 0 / 0. Why: faster than manual but above 0.5. No edit needed, but the plan left long gaps between stops (9 model calls, 56,105 prompt tokens).
