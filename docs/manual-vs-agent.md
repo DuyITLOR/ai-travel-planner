@@ -54,7 +54,8 @@ a public holiday (1 Jan), so part 5 of the scope is exercised too.
 
 ## Procedure
 
-- **Who:** one team member, named in the results with whether they had seen the request before.
+- **Who:** one team member, named in the results with whether they had seen the request before (`--seen yes`
+  for whoever wrote the request table; prefer a member who did not).
 - **Order:** alternate which mode goes first: odd ids agent first, even ids manual first, so the second run
   does not always benefit from the first.
 - **Each run:** open `/itinerary` fresh (this starts the session), fill the request, plan in the mode, press

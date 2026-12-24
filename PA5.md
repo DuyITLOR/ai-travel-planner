@@ -93,7 +93,7 @@ Everything is in our own admin area. The read-only access is the **observer** ac
 
 - **SLO:** 90% of agent turns finish within 60 seconds, over the turns started in the last 60 minutes, judged once that window holds at least 5 turns (`SLO_TURN_SECONDS`, `SLO_TARGET_PERCENT`, `SLO_WINDOW_MINUTES`, `SLO_MIN_TURNS`; `docs/contract/agent.md` 4.11).
 - **Alert `turn-latency`:** judged after every recorded turn. Breached with no open alert → a row in `agent_alerts`, a `WARN` line `slo alert fired` (`alert_id`, `run_id`) and, when `ALERT_WEBHOOK_URL` is set, a Discord message; back within the SLO → `resolved_at` and `slo alert resolved`. At most one open alert per rule (unique partial index). History: bottom table of `/admin/metrics`.
-- **Fired:** 2026-12-23 22:23:46 UTC+7 (`fired_at` 15:23:46Z), alert `0a7f7a42-9b85-4d55-9403-0c8fdbc35269`, run `a3cce18a-739b-4dc7-b8fc-495b5d92eb0e`. This was a rehearsal with the threshold lowered to 1 s (`SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`) on a real turn, on a local api against the production database. The `WARN slo alert fired` line with that `alert_id` and `run_id` was read on that api's output (AI-LOG 2026-12-23 "logs, dashboard, SLO and alert"); it was not kept, because lines outside a turn were stored only from 24 Dec. From pa5 on, the line is kept and found on `/admin/logs` by the alert id. <!-- TODO after deploying pa5: first make sure the 23 Dec rehearsal alert is resolved (`/admin/metrics` history; if still open: `update public.agent_alerts set resolved_at = now() where resolved_at is null and rule = 'turn-latency'`), because only one alert per rule can be open; then repeat the rehearsal on the VM and add its time, run id and alert id here. -->
+- **Fired:** 2026-12-23 22:23:46 UTC+7 (`fired_at` 15:23:46Z), alert `0a7f7a42-9b85-4d55-9403-0c8fdbc35269`, run `a3cce18a-739b-4dc7-b8fc-495b5d92eb0e`. This was a rehearsal with the threshold lowered to 1 s (`SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`) on a real turn, on a local api against the production database. The `WARN slo alert fired` line with that `alert_id` and `run_id` was read on that api's output (AI-LOG 2026-12-23 "logs, dashboard, SLO and alert"); it was not kept, because lines outside a turn were stored only from 24 Dec. From pa5 on, the line is kept and found on `/admin/logs` by the alert id. <!-- TODO after deploying pa5: first make sure the 23 Dec rehearsal alert is resolved (`/admin/metrics` history; if still open: `update public.agent_alerts set resolved_at = now() where resolved_at is null and rule = 'turn-latency'`), because only one alert per rule can be open; then repeat the rehearsal on the VM: add `SLO_TURN_SECONDS=1` and `SLO_MIN_TURNS=1` to `deploy/.env`, `docker compose up -d --no-deps --no-build travel-api` with the same `GIT_SHA`, run one agent turn, check the alert on /admin/metrics and its `slo alert fired` line on /admin/logs by the alert id, then remove the two lines, recreate travel-api the same way and check /health still shows pa5. Add its time, run id and alert id here. -->
 
 ## Agent against manual mode
 
@@ -105,7 +105,9 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result: median agent ÷ 
 
 ## Walkthrough recording
 
-<!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5 -->
+<!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5. Write the link in the zipped working copy only, never merged to main: a merge after the tag redeploys and /health stops showing pa5. -->
+
+<!-- TODO after the 20 timed runs: an AI-LOG entry "PA#5: manual against agent, 20 runs" with who ran them, what the script refused or stopped on and what was changed, and the result. -->
 
 <!-- TODO after deploy, rollback and alert rehearsals: an AI-LOG entry "PA#5: deploy pa5, rollback and alert rehearsal" with the times, shas, run and alert ids; the post-mortem's follow-ups then cite the merge commit of PR #99. -->
 
