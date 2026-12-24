@@ -51,7 +51,15 @@ The same steps as one command, which also refuses a build that is not on the hos
 
 Alternative through git: `git revert <bad-sha>` → PR → merge; CD deploys the revert.
 
-<!-- TODO: rehearse once and record it: "Rehearsed on <date>: <new-sha> → <old-sha> in <n> s, /health before/after: <links/screenshot>". Then redeploy pa5. -->
+**Rehearsed on 24 Dec 2026, 12:07 UTC+7, on the VM** (output kept in AI-LOG "deploy, rollback and alert rehearsal"):
+
+| Step                                                 | `/health` `commit` | Time taken                                          |
+| ---------------------------------------------------- | ------------------ | --------------------------------------------------- |
+| before (05:07:31Z)                                   | `185a777`          |                                                     |
+| `deploy/scripts/rollback.sh` (the build before)      | `b5e3399`          | 11 s, `[rollback] done in 11 s: 185a777 -> b5e3399` |
+| `deploy/scripts/rollback.sh 185a777` (forward again) | `185a777`          | 11 s, finished 05:07:55Z                            |
+
+The kept build before `185a777` was tagged `b5e3399`, not the previous deploy `0246119`: `b5e3399` and `0246119` differ only in documents and `deploy/scripts/rollback.sh` (`git diff --stat b5e3399 0246119 -- apps packages deploy/docker` is empty), so they built the same images with the same creation time, and `deploy.sh`, which ranks kept tags by image creation time, kept one of the two. The switch therefore went back to the release before `185a777` (the web image without the role badge of PR #102); the name on `/health` is the tag it was started with.
 
 Database migrations are forward-only; undoing one means a new migration.
 
@@ -95,7 +103,33 @@ Everything is in our own admin area. The read-only access is the **observer** ac
 
 - **SLO:** 90% of agent turns finish within 60 seconds, over the turns started in the last 60 minutes, judged once that window holds at least 5 turns (`SLO_TURN_SECONDS`, `SLO_TARGET_PERCENT`, `SLO_WINDOW_MINUTES`, `SLO_MIN_TURNS`; `docs/contract/agent.md` 4.11).
 - **Alert `turn-latency`:** judged after every recorded turn. Breached with no open alert → a row in `agent_alerts`, a `WARN` line `slo alert fired` (`alert_id`, `run_id`) and, when `ALERT_WEBHOOK_URL` is set, a Discord message; back within the SLO → `resolved_at` and `slo alert resolved`. At most one open alert per rule (unique partial index). History: bottom table of `/admin/metrics`.
-- **Fired:** 2026-12-23 22:23:46 UTC+7 (`fired_at` 15:23:46Z), alert `0a7f7a42-9b85-4d55-9403-0c8fdbc35269`, run `a3cce18a-739b-4dc7-b8fc-495b5d92eb0e`. This was a rehearsal with the threshold lowered to 1 s (`SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`), on a local api against the production database; the turn itself ended after 2.8 s with a `401` from the model gateway (the local key was wrong), so it was a real request but not a plan. It resolved by itself at 2026-12-24 10:39 UTC+7 (`resolved_at`), during the comparison runs. The `WARN slo alert fired` line with that `alert_id` and `run_id` was read on that api's output (AI-LOG 2026-12-23 "logs, dashboard, SLO and alert"); it was not kept, because lines outside a turn were stored only from 24 Dec. From pa5 on, the line is kept and found on `/admin/logs` by the alert id. <!-- TODO after deploying pa5: first make sure the 23 Dec rehearsal alert is resolved (`/admin/metrics` history; if still open: `update public.agent_alerts set resolved_at = now() where resolved_at is null and rule = 'turn-latency'`), because only one alert per rule can be open; then repeat the rehearsal on the VM: add `SLO_TURN_SECONDS=1` and `SLO_MIN_TURNS=1` to `deploy/.env`, `docker compose up -d --no-deps --no-build travel-api` with the same `GIT_SHA`, run one agent turn, check the alert on /admin/metrics and its `slo alert fired` line on /admin/logs by the alert id, then remove the two lines, recreate travel-api the same way and check /health still shows pa5. Add its time, run id and alert id here. -->
+- **Fired on the deployment:** 2026-12-24 12:17:48 UTC+7 (`fired_at` 05:17:48Z), alert `5807fba6-c8a6-442a-9a5b-c45224f044dc`, run `2f9adde1-9848-40b9-9e28-e120f067ba21` (conversation `52121c0f-5dfb-4670-a591-d9e33dd089f4`). A rehearsal on the VM: `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1` added to `deploy/.env` at 12:08:10, `travel-api` recreated with the same `GIT_SHA`, one real agent turn (a suggest turn: the turn stopped at choosing places, no plan was saved), then the two lines removed and `travel-api` recreated at 12:18:27 with `/health` still `185a777`. The line on the api's stdout; the same line (12:17:48,141 24-12, `WARN`, `atp_api::observe`) is on **Log hệ thống** (`/admin/logs`) when searched by the alert id:
+
+  ```json
+  {
+    "conversation_id": "52121c0f-5dfb-4670-a591-d9e33dd089f4",
+    "fields": {
+      "alert_id": "5807fba6-c8a6-442a-9a5b-c45224f044dc",
+      "rule": "turn-latency",
+      "target_percent": 90,
+      "turn_seconds": 1,
+      "turns_in_window": 1,
+      "value_percent": 0.0,
+      "window_minutes": 60
+    },
+    "level": "WARN",
+    "message": "slo alert fired",
+    "run_id": "2f9adde1-9848-40b9-9e28-e120f067ba21",
+    "service": "atp-api",
+    "target": "atp_api::observe",
+    "time": "2026-12-24T05:17:48.141511Z",
+    "turn": "suggest"
+  }
+  ```
+
+  The same time is the alert's row in "Lịch sử alert" at the bottom of `/admin/metrics` (12:17 24/12/2026, 0% against 90% within 1 s, 1 turn in 60 minutes, run `2f9adde1-…`). It was still open at 12:25: at the normal thresholds the SLO is judged only once 5 turns fall in a 60-minute window, so it resolves at the first such window that holds. Whether the Discord webhook sent a message was not recorded.
+
+- **Earlier rehearsal:** 2026-12-23 22:23:46 UTC+7 (`fired_at` 15:23:46Z), alert `0a7f7a42-9b85-4d55-9403-0c8fdbc35269`, run `a3cce18a-739b-4dc7-b8fc-495b5d92eb0e`. This was a rehearsal with the threshold lowered to 1 s (`SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`), on a local api against the production database; the turn itself ended after 2.8 s with a `401` from the model gateway (the local key was wrong), so it was a real request but not a plan. It resolved by itself at 2026-12-24 10:39 UTC+7 (`resolved_at`), during the comparison runs. The `WARN slo alert fired` line with that `alert_id` and `run_id` was read on that api's output (AI-LOG 2026-12-23 "logs, dashboard, SLO and alert"); it was not kept, because lines outside a turn were stored only from 24 Dec. From pa5 on, the line is kept and found on `/admin/logs` by the alert id.
 
 ## Agent against manual mode
 
@@ -110,8 +144,6 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result (20 runs on the d
 https://youtu.be/dGGeJJGuutw (unlisted, one continuous recording on the public URL: the ten parts of the scope, one agent run, then that run's log and trace and the metrics page).
 
 Recorded on 24 Dec 2026 at about 09:30 (UTC+7), while the deployment ran `382c40e` (the merge of PR #99; its CD run finished at 07:44). That was **before** the `pa5` tag: the commits between `382c40e` and `pa5` are the companion search by name (PR #97, merged 09:56) and the hand-in documents, and change none of the parts shown in the recording. So the version on screen is `382c40e`, not `pa5`.
-
-<!-- TODO after deploy, rollback and alert rehearsals: an AI-LOG entry "PA#5: deploy pa5, rollback and alert rehearsal" with the times, shas, run and alert ids; the post-mortem's follow-ups then cite the merge commit of PR #99. -->
 
 ## Also in this submission
 

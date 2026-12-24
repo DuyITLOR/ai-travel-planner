@@ -1569,3 +1569,30 @@ Claude in Chrome for the Supabase SQL editor and the local admin pages.
   observer on the four observability pages only, so #101 was closed unmerged and only a role badge
   (**Observer · chỉ xem** / **Admin**) was kept (PR #102). Checked locally as the observer: four tabs, other admin
   pages 404, `GET /admin/posts|reports|overview` and every review endpoint `403 not-admin`.
+
+## 2026-12-24 — PA#5: deploy, rollback and alert rehearsal on the VM (Đạt, Duy)
+
+**Tool:** Claude Code (Opus 5.5) wrote `deploy/scripts/rollback.sh` and the rehearsal steps
+(`git pull`, the two `rollback.sh` calls, the 1 s SLO in `deploy/.env`); Duy, who owns the VM, ran them over SSH and
+sent back the output and two screenshots. The assistant does not touch the shared VM.
+
+- **Changed:** the rollback steps became one script (PR #100, `3be791f`): it picks the newest kept build that is not
+  running (or a given sha), refuses one that is not on the host, retags `:local`, recreates both containers with
+  `GIT_SHA=<that sha>` and checks that `/health` reports it. Rehearsed at 12:07 UTC+7 on `185a777`: to `b5e3399` in
+  11 s and back to `185a777` in 11 s, `/health` `185a777` → `b5e3399` → `185a777`.
+- **Found in the rehearsal (the assistant's plan was wrong):** the plan said the build before `185a777` would be the
+  previous deploy, `0246119`; the script found `b5e3399` instead and `0246119` was gone. `deploy.sh` keeps two tags
+  ranked by image creation time, and `b5e3399`, `0246119` (and for the api also `185a777`) built byte-identical images
+  because the commits between them change no app code, so their creation times tie and the pruning kept one of them
+  arbitrarily. Content-wise the switch still went back one release (the web image without PR #102's badge), but the
+  name on `/health` is the tag picked. Follow-up, not done before the tag so as not to redeploy: rank kept builds by
+  deploy order (a file `deploy/.releases` written by `deploy.sh`) instead of image time.
+- **Alert on the deployment:** the 23 Dec alert had resolved by itself at 10:39 (checked in `agent_alerts` before
+  starting, since only one alert per rule can be open). `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1` added at 12:08:10, one
+  agent turn, alert `5807fba6-c8a6-442a-9a5b-c45224f044dc` fired at 12:17:48 (run `2f9adde1-…`); its `WARN slo alert
+fired` line is on `/admin/logs` by the alert id with the same time as the row in "Lịch sử alert"; config restored at
+  12:18:27, `/health` still `185a777`. Whether a Discord message was sent was not recorded.
+- **Rejected:** closing the new alert by hand so the history looks tidy; it stays open until a 60-minute window with
+  5 turns meets the SLO, which is what the alert is for.
+- **Note:** to take the admin screenshots Duy set `profiles.is_admin = true` on his own account with SQL; the graders
+  use the `pa5.*` accounts in `ACCESS.md`.
