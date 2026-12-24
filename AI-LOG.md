@@ -1533,3 +1533,39 @@ version = $15 end`). The old test "without version the last save wins" was repla
   copy of the container's stdout, and the script stops when a request where the agent lost has no reason.
 - **Left open:** the same as the entry above, and the `[test PA5]` and "Đi chơi Thứ Tư 2026-12-30" itineraries to
   delete.
+
+## 2026-12-24 — PA#5: manual against agent, 20 runs, cost of one plan, observer account (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session, one `general-purpose` subagent for the observer change;
+Claude in Chrome for the Supabase SQL editor and the local admin pages.
+
+- **Asked:** run the comparison of `docs/manual-vs-agent.md`, write its results, measure what one plan costs, and
+  give the graders a read-only account.
+- **Requests alone:** r04, r08 and r10 were group requests (2 members). Đạt decided the comparison is about one
+  person planning by hand or with the agent, so all ten are planned alone; the three keep date, hours and start,
+  with the first member's cap (or half the group total) as budget (`ff8c31c`).
+- **Runs:** Đạt ran all twenty on the deployment, 10:32–10:58 (UTC+7), odd ids agent first. The assistant checked
+  `public.plan_sessions` after r01 and after r10: 20 saved sessions in the prescribed order; three unsaved sessions
+  in the window (two from the marking accounts, one opened after r10) are ignored by the script, which keeps saved
+  sessions only. PR #100 was merged at 10:52, in the middle of the runs, and redeployed the api; the sessions
+  before and after it are complete, so nothing was rerun.
+- **Rejected:** the assistant refused to run the timed sessions itself as if it were a team member (the rubric
+  wants a person you name, and its times would not be a person's). It also does not type passwords into the live
+  site, so Đạt signed in each time.
+- **Script stops:** `manual-vs-agent.mjs` stopped because every request needed a reason (the agent missed the
+  target on all ten). The assistant's first `why.json` only restated numbers ("2 turns, 4 model calls"); Đạt
+  replaced it with what he saw (r02: only 2 stops, finished 10:30 in a 09:00–21:00 window; r03: the agent asked for
+  the hours again although the form had them; r04: one stop for five hours, still one after **Dựng lại**). The
+  deployed api refused the browser's `localhost` origin, so the observer's session read `/admin/plan-sessions` and
+  `/admin/logs` from a local api on `main` against the production database, and the script read those responses
+  back; ids and times match the database rows. Result: median ratio 1.27, target missed; agent 0 edits on 9 of 10
+  plans against 6–12 by hand (`fa328eb`).
+- **Cost of one plan, measured:** the ten agent plans' `prompt_tokens` and `completion_tokens` in `agent_runs`
+  (read-only query) × US$0.30 / US$2.50 per 1M tokens: median US$0.0080, mean US$0.0091, range 0.0060–0.0216,
+  US$0.091 for all ten (r10 took 9 model calls, 56,105 prompt tokens). Replaces the 13 Dec estimate.
+- **Observer account:** Đạt created `pa5.observer@example.com`; the assistant set `profiles.is_observer` with SQL
+  (`… and is_admin = false returning …`: observer true, admin false). The subagent then built PR #101 to let an
+  observer read every admin page; tried locally, Đạt found it looked the same as an admin and chose to keep the
+  observer on the four observability pages only, so #101 was closed unmerged and only a role badge
+  (**Observer · chỉ xem** / **Admin**) was kept (PR #102). Checked locally as the observer: four tabs, other admin
+  pages 404, `GET /admin/posts|reports|overview` and every review endpoint `403 not-admin`.
