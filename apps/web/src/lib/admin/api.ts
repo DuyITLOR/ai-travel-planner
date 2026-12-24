@@ -1,6 +1,9 @@
 import {
+  AdminAgentConversationDetail,
+  AdminAgentConversations,
   AdminApplication,
   AdminApplications,
+  AdminLogs,
   AdminOverview,
   AdminPlaceReport,
   AdminPlaceReports,
@@ -9,16 +12,20 @@ import {
   AdminReport,
   AdminReports,
   type AdminReviewInput,
+  AgentAlerts,
+  AgentMetrics,
   type ApplicationStatus,
   BusinessFlag,
   Businesses,
   CompanionVisibility,
   type PlaceReportReviewInput,
+  PlanSessions,
   type PostStatus,
   type ReportReviewInput,
   type ReportStatus,
 } from '@atp/shared';
 import { ApiProblem, apiCall as call } from '@/lib/api-server';
+import { type LogSearch, adminLogsQuery } from './logs';
 
 // Quản trị đi qua api Rust (docs/contract/admin.md mục 5). Chỉ chạy trên server: `apiCall` gửi kèm
 // access token của phiên Supabase, api kiểm tra người gọi là admin.
@@ -86,12 +93,57 @@ export function reviewReportApi(reportId: string, input: ReportReviewInput) {
   return call('POST', `/admin/reports/${id(reportId)}/review`, AdminReport, input);
 }
 
+/** Mục 5.13: `agentId` là id một cuộc chat hoặc `runId` của một lượt; không có thì mọi cuộc. */
+export function fetchAgentConversations(limit: number, agentId?: string) {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (agentId) q.set('id', agentId);
+  return call('GET', `/admin/agent-conversations?${q.toString()}`, AdminAgentConversations);
+}
+
+/** Mục 5.14. */
+export function fetchAgentConversation(conversationId: string) {
+  return call(
+    'GET',
+    `/admin/agent-conversations/${id(conversationId)}`,
+    AdminAgentConversationDetail,
+  );
+}
+
+/** Mục 5.15: chỉ số của `hours` giờ gần nhất (1–168). */
+export function fetchAgentMetrics(hours: number) {
+  return call('GET', `/admin/agent-metrics?hours=${String(hours)}`, AgentMetrics);
+}
+
+/** Mục 5.16. */
+export function fetchAgentAlerts() {
+  return call('GET', '/admin/alerts', AgentAlerts);
+}
+
 /** Mục 5.11. */
 export function fetchAdminPlaceReports(status: ReportStatus) {
   return call('GET', `/admin/place-reports?status=${status}`, AdminPlaceReports);
 }
 
+/** Mục 5.11 `?conversationId=`: báo cáo từ các lịch mà cuộc chat Agent này đã dựng, mọi trạng thái. */
+export function fetchConversationPlaceReports(conversationId: string) {
+  return call(
+    'GET',
+    `/admin/place-reports?conversationId=${id(conversationId)}`,
+    AdminPlaceReports,
+  );
+}
+
+/** Mục 5.17: phiên lập lịch mở trong `hours` giờ gần nhất (1–168). */
+export function fetchPlanSessions(hours: number) {
+  return call('GET', `/admin/plan-sessions?hours=${String(hours)}`, PlanSessions);
+}
+
 /** Mục 5.12. */
 export function reviewPlaceReportApi(reportId: string, input: PlaceReportReviewInput) {
   return call('POST', `/admin/place-reports/${id(reportId)}/review`, AdminPlaceReport, input);
+}
+
+/** Mục 5.18: dòng log của api có `id`, hoặc dòng mới nhất khi không có. */
+export function fetchAdminLogs(search: LogSearch) {
+  return call('GET', `/admin/logs${adminLogsQuery(search)}`, AdminLogs);
 }

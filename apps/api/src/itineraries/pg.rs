@@ -16,7 +16,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    model::{DAYS_MAX, Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
+    model::{DAYS_MAX, Editor, Itinerary, ItineraryInput, LIST_MAX, Source, StoredStop, Summary},
     store::{ItineraryStore, SaveKey, StoreError, StoreFuture, StoreResult},
 };
 use crate::{
@@ -104,6 +104,16 @@ macro_rules! ts {
     };
 }
 
+/// What every write returns after the id and the two times: the conversation kept, the saver,
+/// the version and the editor's name. `version` and `updated_by` are set by the trigger of
+/// `supabase/migrations/*_pa5_scope.sql`, never by the statement.
+macro_rules! written_tail {
+    () => {
+        ", conversation_id::text, user_id::text, version::bigint,
+          (select p.display_name from public.profiles p where p.id = $1::uuid)"
+    };
+}
+
 /// `$1` user, `$2` title, `$3` day, `$4` start, `$5` end, `$6` people, `$7` budget,
 /// `$8` interests, `$9` origin, `$10` source, `$11` conversation, `$12` number of days, `$13`
 /// trip. A conversation that is not the caller's is stored as null (contract section 3.2).
@@ -119,28 +129,42 @@ const INSERT_SQL: &str = concat!(
     ts!("created_at"),
     ", ",
     ts!("updated_at"),
-    ", conversation_id::text"
+    written_tail!()
 );
 
 /// The caller's itinerary saved with an `Idempotency-Key` (`$2`), and the body it was saved with.
 const FIND_KEY_SQL: &str = "select id::text, idempotency_fingerprint::text from public.itineraries
      where user_id = $1::uuid and idempotency_key = $2";
 
-/// As `INSERT_SQL` without the key, plus `$14` the itinerary id.
+/// As `INSERT_SQL` without the key, plus `$14` the itinerary id and `$15` the version the
+/// caller read (null: no comparison for an itinerary outside a trip, no match for one in a trip).
+/// The saver or a member of its trip (contract section 4.5); a member keeps the stored
+/// conversation. A stale `$15` matches no row, in this one statement.
 const UPDATE_SQL: &str = concat!(
-    "update public.itineraries
+    "update public.itineraries i
         set title = $2, day = $3::date, start_time = $4, end_time = $5, people = $6,
             budget_per_person_vnd = $7, interests = $8, origin = $9, source = $10,
-            conversation_id = (select c.id from public.agent_conversations c
-                                where c.id = $11::uuid and c.user_id = $1::uuid),
+            conversation_id = case when i.user_id = $1::uuid
+                                   then (select c.id from public.agent_conversations c
+                                          where c.id = $11::uuid and c.user_id = $1::uuid)
+                                   else i.conversation_id end,
             day_count = $12, trip_id = $13::uuid
-      where id = $14::uuid and user_id = $1::uuid
+      where i.id = $14::uuid
+        and (i.user_id = $1::uuid
+             or exists (select 1 from public.trip_members m
+                         where m.trip_id = i.trip_id and m.user_id = $1::uuid))
+        and (case when $15::bigint is null then i.trip_id is null
+                  else i.version = $15::bigint end)
      returning id::text, ",
     ts!("created_at"),
     ", ",
     ts!("updated_at"),
-    ", conversation_id::text"
+    written_tail!()
 );
+
+/// `$1` the itinerary id: its version, when the caller can read it (after an update matched
+/// nothing, to tell a stale version from a missing itinerary).
+const VERSION_SQL: &str = "select version::bigint from public.itineraries where id = $1::uuid";
 
 /// `$1` the itinerary id.
 const DELETE_STOPS_SQL: &str = "delete from public.itinerary_stops where itinerary_id = $1::uuid";
@@ -156,9 +180,18 @@ const INSERT_STOPS_SQL: &str = "insert into public.itinerary_stops
 
 /// `$1` the itinerary id, `$2` the caller: the caller's own, or one saved into a trip the
 /// caller is a member of (contract section 4.4; the select policies say the same). The second
-/// column is `<author>` or `<author>/<trip>`: sqlx reads tuples of at most 16 columns.
+/// column is one JSON object of the saver, the trip, the version and the last editor: sqlx reads
+/// tuples of at most 16 columns.
 const GET_SQL: &str = concat!(
-    "select i.id::text, i.user_id::text || coalesce('/' || i.trip_id::text, ''), i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
+    "select i.id::text,
+            jsonb_build_object(
+              'author', i.user_id, 'trip', i.trip_id, 'version', i.version,
+              'updatedBy', case when i.updated_by is null then null
+                                else jsonb_build_object(
+                                  'userId', i.updated_by,
+                                  'displayName', (select p.display_name from public.profiles p
+                                                   where p.id = i.updated_by)) end)::text,
+            i.title, to_char(i.day, 'YYYY-MM-DD'), i.start_time, i.end_time,
             i.people::bigint, i.budget_per_person_vnd, i.interests, i.origin, i.source,
             i.conversation_id::text, i.day_count::bigint, ",
     ts!("i.created_at"),
@@ -222,8 +255,17 @@ const PINNED_SQL: &str = "select coalesce((
         order by m.id desc
         limit 1), '[]'::jsonb)::text";
 
-/// Id, `created_at`, `updated_at`, and the conversation that was kept.
-type WrittenRow = (String, String, String, Option<String>);
+/// Id, `created_at`, `updated_at`, the conversation that was kept, the saver, the version and the
+/// caller's display name.
+type WrittenRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    Option<String>,
+);
 type GetRow = (
     String,
     String,
@@ -325,10 +367,46 @@ fn stops_from_json(text: &str) -> StoreResult<Vec<StoredStop>> {
         .collect()
 }
 
+/// The second column of `GET_SQL`.
+struct Meta {
+    author: Uuid,
+    trip: Option<Uuid>,
+    version: i64,
+    updated_by: Option<Editor>,
+}
+
+fn meta_from_json(text: &str) -> StoreResult<Meta> {
+    let v: Value = serde_json::from_str(text).map_err(|_| internal("saver"))?;
+    let uuid_at =
+        |value: &Value, what: &str| value.as_str().map(|t| parse_uuid(t, what)).transpose();
+    let updated_by = match v.get("updatedBy") {
+        None | Some(Value::Null) => None,
+        Some(e) => Some(Editor {
+            user_id: uuid_at(e.get("userId").unwrap_or(&Value::Null), "editor")?
+                .ok_or_else(|| internal("editor"))?,
+            display_name: e
+                .get("displayName")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }),
+    };
+    Ok(Meta {
+        author: uuid_at(v.get("author").unwrap_or(&Value::Null), "author")?
+            .ok_or_else(|| internal("author"))?,
+        trip: uuid_at(v.get("trip").unwrap_or(&Value::Null), "trip id")?,
+        version: v
+            .get("version")
+            .and_then(Value::as_i64)
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| internal("version"))?,
+        updated_by,
+    })
+}
+
 fn from_row(row: GetRow) -> StoreResult<Itinerary> {
     let (
         id,
-        owner,
+        meta,
         title,
         day,
         start,
@@ -344,13 +422,17 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
         updated,
         stops,
     ) = row;
-    let (author, trip) = match owner.split_once('/') {
-        Some((author, trip)) => (author, Some(trip)),
-        None => (owner.as_str(), None),
-    };
+    let Meta {
+        author,
+        trip,
+        version,
+        updated_by,
+    } = meta_from_json(&meta)?;
     Ok(Itinerary {
         id: parse_uuid(&id, "id")?,
-        author: parse_uuid(author, "author")?,
+        author,
+        version,
+        updated_by,
         input: ItineraryInput {
             title,
             source: Source::parse(&source).ok_or_else(|| internal("source"))?,
@@ -358,7 +440,7 @@ fn from_row(row: GetRow) -> StoreResult<Itinerary> {
                 .map(|c| parse_uuid(&c, "conversation id"))
                 .transpose()?,
             day_conversations: Vec::new(),
-            trip_id: trip.map(|t| parse_uuid(t, "trip id")).transpose()?,
+            trip_id: trip,
             origin,
             request: TripRequest {
                 day,
@@ -419,16 +501,22 @@ async fn insert_stops(
     Ok(())
 }
 
-fn saved(row: WrittenRow, author: Uuid, mut input: ItineraryInput) -> StoreResult<Itinerary> {
-    let (id, created, updated, conversation) = row;
-    // What was stored for the conversation: the caller's own, or none.
+fn saved(row: WrittenRow, editor: Uuid, mut input: ItineraryInput) -> StoreResult<Itinerary> {
+    let (id, created, updated, conversation, author, version, name) = row;
+    // What was stored for the conversation: the saver's own, the one kept for a member, or none.
     input.conversation_id = conversation
         .map(|c| parse_uuid(&c, "conversation id"))
         .transpose()?;
+    input.day_conversations.clear();
     Ok(Itinerary {
         id: parse_uuid(&id, "id")?,
-        author,
+        author: parse_uuid(&author, "author")?,
         input,
+        version,
+        updated_by: Some(Editor {
+            user_id: editor,
+            display_name: name,
+        }),
         created_at: parse_time(&created, "created_at")?,
         updated_at: parse_time(&updated, "updated_at")?,
     })
@@ -453,12 +541,14 @@ fn summary_from_row(row: ListRow) -> StoreResult<Summary> {
 
 impl PgItineraryStore {
     /// The itinerary row of `sql` (`INSERT_SQL`, or `UPDATE_SQL` with `id`), then its stops.
+    /// `expected_version` is the version an update must find (contract section 4.5).
     async fn write(
         &self,
         user: Uuid,
         id: Option<Uuid>,
         input: ItineraryInput,
         key: Option<SaveKey>,
+        expected_version: Option<i64>,
     ) -> StoreResult<Itinerary> {
         let pool = self.db.pool().ok_or(StoreError::Unavailable)?;
         let mut tx = begin_as(pool, Some(user)).await.map_err(db_error)?;
@@ -479,7 +569,7 @@ impl PgItineraryStore {
             .bind(i16::try_from(input.day_count).unwrap_or(i16::MAX))
             .bind(input.trip_id.map(|t| t.to_string()));
         let row: Option<WrittenRow> = match id {
-            Some(id) => query.bind(id.to_string()),
+            Some(id) => query.bind(id.to_string()).bind(expected_version),
             None => query
                 .bind(key.as_ref().map(|k| k.key.clone()))
                 .bind(key.as_ref().map(|k| k.fingerprint.to_string())),
@@ -487,8 +577,14 @@ impl PgItineraryStore {
         .fetch_optional(&mut *tx)
         .await
         .map_err(write_error)?;
-        // No row: the update matched nothing, so the itinerary is not the caller's.
-        let row = row.ok_or(StoreError::NotFound)?;
+        // No row: the update matched nothing. Either the version moved (someone saved first) or
+        // the caller may not edit it; told apart in the same transaction.
+        let Some(row) = row else {
+            return Err(match id {
+                Some(id) => Self::why_not_updated(&mut tx, user, id, expected_version).await?,
+                None => StoreError::NotFound,
+            });
+        };
         if id.is_some() {
             sqlx::query(DELETE_STOPS_SQL)
                 .bind(&row.0)
@@ -500,6 +596,41 @@ impl PgItineraryStore {
         tx.commit().await.map_err(db_error)?;
         saved(row, user, input)
     }
+
+    /// After an update matched no row: `Conflict` with the stored itinerary when the caller can
+    /// read it and its version is not `expected` (or, with no `expected`, it is in a trip: section
+    /// 4.5), else `NotFound`.
+    async fn why_not_updated(
+        tx: &mut Transaction<'static, Postgres>,
+        user: Uuid,
+        id: Uuid,
+        expected: Option<i64>,
+    ) -> StoreResult<StoreError> {
+        if let Some(expected) = expected {
+            let stored: Option<i64> = sqlx::query_scalar(VERSION_SQL)
+                .bind(id.to_string())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            if stored.is_none_or(|v| v == expected) {
+                return Ok(StoreError::NotFound);
+            }
+        }
+        let row: Option<GetRow> = sqlx::query_as(GET_SQL)
+            .bind(id.to_string())
+            .bind(user.to_string())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        let Some(row) = row else {
+            return Ok(StoreError::NotFound);
+        };
+        let current = from_row(row)?;
+        if expected.is_none() && current.input.trip_id.is_none() {
+            return Ok(StoreError::NotFound);
+        }
+        Ok(StoreError::Conflict(Box::new(current)))
+    }
 }
 
 impl ItineraryStore for PgItineraryStore {
@@ -509,7 +640,7 @@ impl ItineraryStore for PgItineraryStore {
         input: ItineraryInput,
         key: Option<SaveKey>,
     ) -> StoreFuture<'_, Itinerary> {
-        Box::pin(self.write(user, None, input, key))
+        Box::pin(self.write(user, None, input, key, None))
     }
 
     fn find_by_key(&self, user: Uuid, key: &str) -> StoreFuture<'_, Option<(Uuid, Value)>> {
@@ -580,8 +711,14 @@ impl ItineraryStore for PgItineraryStore {
         })
     }
 
-    fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
-        Box::pin(self.write(user, Some(id), input, None))
+    fn replace(
+        &self,
+        user: Uuid,
+        id: Uuid,
+        input: ItineraryInput,
+        expected_version: Option<i64>,
+    ) -> StoreFuture<'_, Itinerary> {
+        Box::pin(self.write(user, Some(id), input, None, expected_version))
     }
 
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()> {

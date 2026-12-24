@@ -11,7 +11,7 @@ Repository: https://github.com/DuyITLOR/ai-travel-planner · Submitted commit: t
 | API     | https://ai-travel-api.duyitlor.dev                                                       |
 | Version | https://ai-travel-api.duyitlor.dev/health → `"commit": "<!-- TODO short sha of pa5 -->"` |
 
-The web footer also shows the short commit hash <!-- TODO: add the footer, or delete this sentence -->. Accounts for every role (two members, a business account, an admin) and read-only observability access are in `ACCESS.md` (in the zip, never in git).
+The web footer (member and admin pages) also shows the api's short commit hash, read from `/health` ("Phiên bản …"). Accounts for every role (two members, a business account, an admin) and read-only observability access are in `ACCESS.md` (in the zip, never in git).
 
 The app runs on an always-on VM, so there is no cold start.
 
@@ -20,8 +20,9 @@ The app runs on an always-on VM, so there is no cold start.
 Both apps run as Docker containers (compose project `travel`, `deploy/docker-compose.yml`) on our own VM. The VM's Caddy terminates HTTPS and proxies to `travel-web:3000` and `travel-api:4000` (`deploy/Caddyfile.travel`). The database and auth are Supabase cloud.
 
 - **Automatic:** merge to `main` → CI passes → `.github/workflows/cd.yml` runs on the self-hosted runner on the VM: it checks out the tested commit and runs `deploy/scripts/deploy.sh`, which builds the images, tags them `travel-<api|web>:<sha>`, exports `GIT_SHA` (reported by `/health` as `commit`), restarts the containers and runs `deploy/scripts/health-check.sh`. Each run is listed under the repo's _Deployments → production_.
+- **The `pa5` tag** is the commit CD built last and `/health` reports. Order: merge PR #99, do the runs and rehearsals, merge the final fills of PA5.md, AI-LOG and the self-assessment, wait for that CD run, then `git tag pa5 <the sha /health shows>` and push the tag. Nothing is merged to `main` after that until marking ends (every merge redeploys). Before submitting, `git rev-parse --short pa5` must equal `/health`'s `commit` and the footer.
 - **By hand:** Actions → CD → _Run workflow_ (component `all|api|web`), or on the VM: `deploy/scripts/deploy.sh [api|web|all]`.
-- **Database migrations:** `supabase/migrations`, applied to the cloud project with `supabase db push` (asked first, never from CI).
+- **Database migrations:** `supabase/migrations`, applied to the cloud project by hand, never from CI. Supabase CLI 3.5.0 `db push` fails on our config (`[inbucket]`), so each file is run in the dashboard SQL editor inside one transaction together with its `supabase_migrations.schema_migrations` row (AI-LOG 2026-12-23). Migrations only add columns, tables and policies, so the release before still runs on the new schema.
 
 ### Where each environment's configuration lives
 
@@ -54,35 +55,45 @@ Database migrations are forward-only; undoing one means a new migration.
 
 ## Scope (brief section 4)
 
-| Part                    | Status                             | Where to try it                                                                    |
-| ----------------------- | ---------------------------------- | ---------------------------------------------------------------------------------- |
-| 1. Places               | <!-- TODO done / partial / cut --> | `/explore` → a place → `/places/<id>` (description, photos, map, menu with prices) |
-| 2. Accounts             | <!-- TODO -->                      | `/sign-in`, `/profile/travel` (interests)                                          |
-| 3. Your places          | <!-- TODO -->                      | `/notebook` (want-to-go, check-in, map of visits); review on `/places/<id>`        |
-| 4. Groups               | <!-- TODO -->                      | `/trips/new`, `/trips/<id>` (total, caps, invite link), `/trips/join/<token>`      |
-| 5. Weather and holidays | <!-- TODO -->                      | `/itinerary`                                                                       |
-| 6. Both modes           | <!-- TODO -->                      | `/itinerary` (agent and manual)                                                    |
-| 7. Editing together     | <!-- TODO -->                      | `/itinerary/<id>` with Member A and Member B at once                               |
-| 8. Report a problem     | <!-- TODO -->                      | a stop in `/itinerary/<id>`; list at `/admin/reports`                              |
-| 9. Posts                | <!-- TODO -->                      | `/community`; approval at `/admin/posts`                                           |
-| 10. Travel companions   | <!-- TODO -->                      | `/companions`                                                                      |
+| Part                    | Status | Where to try it                                                                    |
+| ----------------------- | ------ | ---------------------------------------------------------------------------------- |
+| 1. Places               | done   | `/explore` → a place → `/places/<id>` (description, photos, map, menu with prices) |
+| 2. Accounts             | done   | `/sign-in`, `/profile/travel` (interests)                                          |
+| 3. Your places          | done   | `/notebook` (want-to-go, check-in, map of visits); review on `/places/<id>`        |
+| 4. Groups               | done   | `/trips/new`, `/trips/<id>` (total, caps, invite link), `/trips/join/<token>`      |
+| 5. Weather and holidays | done   | `/itinerary`                                                                       |
+| 6. Both modes           | done   | `/itinerary` (agent and manual)                                                    |
+| 7. Editing together     | done   | `/itinerary/<id>` with Member A and Member B at once                               |
+| 8. Report a problem     | done   | a stop in `/itinerary/<id>`; list at `/admin/reports`                              |
+| 9. Posts                | done   | `/community`; approval at `/admin/posts`                                           |
+| 10. Travel companions   | done   | `/companions`                                                                      |
+
+How the newer parts behave:
+
+- **5. Holidays:** a date that is a Vietnamese public holiday (1 Jan, 30 Apr, 1 May, 2 Sep, Tết and Hùng Kings by year) adds the warning `public-holiday` to the check and the saved plan ("Ngày 01/01 là ngày lễ …"), and the agent prefers places with reliable hours that day (`docs/contract/agent.md` 4.5). Rain moves outdoor stops as before.
+- **7. Editing together:** every member of the group can press **Sửa** on a group plan. Each save sends the version it read; a save over a newer version answers `409 itinerary-conflict` with the current copy, and the screen says who saved and when, with **Xem bản mới** / **Giữ bản của tôi**. Nothing is overwritten silently (`docs/contract/itineraries.md` 4.5).
+- **8. Report a problem:** **Báo sai thông tin** under each stop sends the plan's id; the report keeps the plan's agent conversation, `/admin/reports?kind=places` links it to **Xem nhật ký Agent**, and that run's page lists **Báo cáo từ lịch này**. The api writes a `place report filed` log line with the same `conversation_id`.
 
 ### Parts the product owners cut
 
-<!-- TODO: one line per cut, with the link to the post under "AI Travel Planner — questions for the product owners". Delete this section if nothing was cut. -->
+None: every part is built.
 
 ## Observability
 
-- Logs: <!-- TODO: tool + link (read-only account in ACCESS.md) -->. Every line is JSON with `level`, `time`, `service`, `run_id` (plus `trace_id`). The run id is the `conversationId` of the planning chat (shown in the URL); one conversation per plan. Search a run with `run_id="<id>"`.
-- Traces: <!-- TODO: link -->. One trace per agent turn: `agent.run` → `model.call` (model, tokens, cost) / `tool.<name>` (duration, `schema_ok`) / `repair.round` / `validator.final`.
-- Dashboard: <!-- TODO: link -->. Panels: plans per hour, plan time p50/p90, tool calls with correct structure (%), repair rounds, violations blocked, runs stopped by the 12-call / 90-second limit, model errors and timeouts, model spend vs cap.
-- Nothing from a member's name or email reaches a prompt or a log line; only places and interests do (brief section 3). Redaction: <!-- TODO: file/function -->.
+Everything is in our own admin area. The read-only access is the **observer** account in `ACCESS.md` (`profiles.is_observer`): it opens Nhật ký Agent, Số liệu, Phiên lập lịch and Log hệ thống and nothing else; every other admin endpoint answers it `403 not-admin` (`docs/contract/admin.md` 2 and 5.13–5.18, `apps/api/tests/admin_observer_contract.rs`). <!-- TODO before zipping: make a marking account, `update public.profiles set is_observer = true where id = '<its id>'`, and put it in ACCESS.md. --> Details: [docs/observability.md](docs/observability.md).
+
+- **Logs:** every api line is one JSON object on stdout with `time`, `level`, `service` (`atp-api`), `target`, `message`, `fields`, and inside an agent turn `run_id`, `conversation_id` and `turn`. All lines of one turn are kept with the run: **Nhật ký Agent** (`/admin/agent`) → paste a run id or conversation id → **Log của lượt**. Every line at `INFO` or above, inside a turn or not, is also stored for 14 days with the ids it names: **Log hệ thống** (`/admin/logs`) → paste any run, conversation, planning session, itinerary, alert or report id → every line that names it, with a `WARN`/`ERROR` filter (`docs/contract/admin.md` 5.18). A grader's own runs can be found there by the ids on `/admin/sessions` and `/admin/agent`. On the VM: `docker logs travel-api 2>&1 | grep '"run_id":"<id>"'`.
+- **Traces:** the same page, one timeline per turn: each model call (the run's model, prompt and completion tokens), each tool call (name, duration, whether its arguments had the right structure), each repair round and the final validator run, with `limitHit` when a limit stopped it.
+- **Dashboard:** `/admin/metrics` (1 h to 7 days): plans per hour, plan time p50/p90, turn time p50/p90, share of tool calls with a correct structure, repair rounds, violations blocked by rule, turns stopped by each limit (12 calls, 90 s, repairs), outcomes incl. model errors and timeouts, model spend in micro-USD against the monthly cap, and the SLO status.
+- **Model and cost:** production runs `gemini-3.5-flash-lite` (`LLM_GATEWAY_MODEL`, Google's OpenAI-compatible endpoint). Spend is computed from each model call's prompt and completion tokens at that model's list price, US$0.30 / US$2.50 per 1M tokens (`LLM_PRICE_*_MICROUSD_PER_M`, defaults set to this model), against a US$5 monthly cap. Measured cost of one plan: about US$0.0079 for a web plan and US$0.0060 for a group plan (5 and 4 model calls, token counts in AI-LOG "Model and cost of one plan"). <!-- TODO after deploying pa5: with no other turn running, read the month's spend on /admin/metrics, run one group plan, read it again; the difference is that plan's spend (check it against the tokens on its run page × the prices above). Put it here and in AI-LOG "Model and cost of one plan", marked as superseding the 13 Dec estimate. -->
+- **Planning sessions:** `/admin/sessions`, time from opening a request to Save per mode (used by the manual-vs-agent comparison).
+- **No name or email in a prompt or a log line:** the agent's prompt is built from places, interests, times and amounts only; log fields are ids, counts, times and rule codes. Tests: `apps/api/tests/agent_run_logs.rs`, `slo_alert.rs`, `plan_sessions_contract.rs`, `place_report_run_link.rs` (they scan the captured lines for the member's email and name).
 
 ## SLO and alert
 
-- **SLO:** <!-- TODO e.g. 90% of plan runs return a validated schedule within 60 seconds, measured over a rolling 1-hour window, in production. -->
-- **Alert:** <!-- TODO: rule expression, evaluation interval, where it notifies -->
-- **Fired:** <!-- TODO: date + time (UTC+7), link/screenshot of alert history, matching log lines `run_id=...` -->
+- **SLO:** 90% of agent turns finish within 60 seconds, over the turns started in the last 60 minutes, judged once that window holds at least 5 turns (`SLO_TURN_SECONDS`, `SLO_TARGET_PERCENT`, `SLO_WINDOW_MINUTES`, `SLO_MIN_TURNS`; `docs/contract/agent.md` 4.11).
+- **Alert `turn-latency`:** judged after every recorded turn. Breached with no open alert → a row in `agent_alerts`, a `WARN` line `slo alert fired` (`alert_id`, `run_id`) and, when `ALERT_WEBHOOK_URL` is set, a Discord message; back within the SLO → `resolved_at` and `slo alert resolved`. At most one open alert per rule (unique partial index). History: bottom table of `/admin/metrics`.
+- **Fired:** 2026-12-23 22:23:46 UTC+7 (`fired_at` 15:23:46Z), alert `0a7f7a42-9b85-4d55-9403-0c8fdbc35269`, run `a3cce18a-739b-4dc7-b8fc-495b5d92eb0e`. This was a rehearsal with the threshold lowered to 1 s (`SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`) on a real turn, on a local api against the production database. The `WARN slo alert fired` line with that `alert_id` and `run_id` was read on that api's output (AI-LOG 2026-12-23 "logs, dashboard, SLO and alert"); it was not kept, because lines outside a turn were stored only from 24 Dec. From pa5 on, the line is kept and found on `/admin/logs` by the alert id. <!-- TODO after deploying pa5: first make sure the 23 Dec rehearsal alert is resolved (`/admin/metrics` history; if still open: `update public.agent_alerts set resolved_at = now() where resolved_at is null and rule = 'turn-latency'`), because only one alert per rule can be open; then repeat the rehearsal on the VM: add `SLO_TURN_SECONDS=1` and `SLO_MIN_TURNS=1` to `deploy/.env`, `docker compose up -d --no-deps --no-build travel-api` with the same `GIT_SHA`, run one agent turn, check the alert on /admin/metrics and its `slo alert fired` line on /admin/logs by the alert id, then remove the two lines, recreate travel-api the same way and check /health still shows pa5. Add its time, run id and alert id here. -->
 
 ## Agent against manual mode
 
@@ -90,11 +101,15 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result: median agent ÷ 
 
 ## Post-mortem
 
-[docs/postmortem/<!-- TODO YYYY-MM-DD-slug -->.md](docs/postmortem/)
+[docs/postmortem/2026-12-13-save-skipped-pinned-places.md](docs/postmortem/2026-12-13-save-skipped-pinned-places.md): Save accepted a schedule that dropped the places a member pinned, live on production from 13 to 15 Dec 2026.
 
 ## Walkthrough recording
 
-<!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5 -->
+<!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5. Write the link in the zipped working copy only, never merged to main: a merge after the tag redeploys and /health stops showing pa5. -->
+
+<!-- TODO after the 20 timed runs: an AI-LOG entry "PA#5: manual against agent, 20 runs" with who ran them, what the script refused or stopped on and what was changed, and the result. -->
+
+<!-- TODO after deploy, rollback and alert rehearsals: an AI-LOG entry "PA#5: deploy pa5, rollback and alert rehearsal" with the times, shas, run and alert ids; the post-mortem's follow-ups then cite the merge commit of PR #99. -->
 
 ## Also in this submission
 

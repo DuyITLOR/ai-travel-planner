@@ -106,9 +106,12 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 
 ### Profile
 
-Author cộng thêm `bio` và `isAdmin`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.",
-"avatarPath": null, "isVerifiedBusiness": false, "isAdmin": false }`. `bio` là `null` hoặc chuỗi 1–160 ký tự, có thể
-có xuống dòng. `isAdmin`: người này dùng được `/admin/*` (`docs/contract/admin.md`); chỉ đặt được bằng SQL.
+Author cộng thêm `bio`, `isAdmin` và `isObserver`: `{ "id": "6f1c…", "displayName": "Linh", "bio": "Mê cà phê sáng.",
+"avatarPath": null, "isVerifiedBusiness": false, "isAdmin": false, "isObserver": false }`. `bio` là `null` hoặc chuỗi
+1–160 ký tự, có thể có xuống dòng. `isAdmin`: người này dùng được `/admin/*` (`docs/contract/admin.md`); chỉ đặt được
+bằng SQL. `isObserver`: người này đọc được các trang quan sát (`docs/contract/admin.md` 5.13–5.18), chỉ đọc; chỉ đặt
+được bằng SQL, độc lập với `isAdmin` (admin không có cờ này vẫn là `false`). api luôn gửi cả hai; client đọc một
+`isObserver` thiếu (api bản trước) là `false`.
 
 ## 4. Endpoint
 
@@ -194,3 +197,4 @@ Bản sau có thể **thêm** trường vào response, thêm `type` lỗi hay gi
 | Ngày        | Thay đổi |
 | ----------- | -------- |
 | 22 Dec 2026 | F9: bài quảng bá chờ admin duyệt. Post thêm `status`, `reviewNote`; Profile thêm `isAdmin`; bảng tin, 4.7 chỉ đếm bài `"approved"`; mục 4.10. |
+| 24 Dec 2026 | Profile thêm `isObserver` (quyền chỉ đọc các trang quan sát, `docs/contract/admin.md` 5.13–5.18). Không breaking: trường mới. |

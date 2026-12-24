@@ -274,7 +274,7 @@ Một điều người dùng cần biết mà bộ luật **không kiểm tra đ
 
 | Trường    | Luật                                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------------------- |
-| `rule`    | mã cảnh báo. Hiện có: `rain-unchecked` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5)   |
+| `rule`    | mã cảnh báo. Hiện có: `rain-unchecked`, `public-holiday` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5) |
 | `message` | một câu tiếng Việt cho người dùng                                                                      |
 | `placeId` | có khi cảnh báo gắn với một điểm, không có (không phải `null`) khi không gắn                           |
 
@@ -736,7 +736,14 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
 
 Thứ tự trong `violations`: theo thứ tự các điểm trong lịch, luật gắn với điểm trước (`rain-outdoor` sau
 `travel-too-long`); rồi `over-budget`, `over-group-budget`; cuối cùng `pinned-missing` theo thứ tự trong
-`pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch.
+`pinnedIds`. Thứ tự trong `ruleWarnings`: theo thứ tự các điểm trong lịch, rồi `public-holiday` (bên dưới).
+
+**Ngày lễ.** `request.day` là ngày lễ toàn quốc của Việt Nam (Nager.Date, như `holiday` của
+`docs/contract/weather.md`, với mọi ngày trong năm, không chỉ 14 ngày dự báo) thì lịch có một cảnh báo
+`public-holiday` (RuleWarning, mục 3), không có `placeId`, cuối `ruleWarnings`: "Ngày dd/mm là ngày lễ (<tên>): nhiều
+nơi đông hơn, giờ mở có thể khác." Không phải vi phạm: không đổi `complete`, không gửi lại cho Agent sửa. Prompt hệ
+thống của 4.1 và 4.2 dặn Agent: `get_weather` có `holiday` thì nói điều đó trong `text` và ưu tiên điểm mà giờ mở cửa
+không đáng ngờ. Lịch đã lưu có cùng cảnh báo (`docs/contract/itineraries.md` mục 3.2 "Ngày lễ").
 
 **Món ở mỗi điểm.** Một điểm dừng của lịch Agent (câu trả lời cuối, `validate_plan`, lịch server tự xếp) mà model
 không chọn món nào thì server thêm **một món rẻ nhất** của điểm đó trong `menu_items` (giá bằng nhau thì món
@@ -944,6 +951,79 @@ kiểm tra tự đọc những gì đã rời server:
 - Không đặt (hoặc để trống) thì không ghi gì: đó là mặc định ở mọi nơi (local, CI, Render). Ghi file thất
   bại chỉ được log cảnh báo, lượt vẫn chạy. File lớn dần, không tự xoay vòng: chỉ bật khi cần kiểm tra.
 
+### 4.10 Trace của một lượt
+
+Mỗi lượt 4.1 hay 4.2 chạy nền có một **`runId`** (UUID) do server tạo khi lượt bắt đầu. Không response nào của
+4.1–4.9 đổi, và trace không tới model.
+
+**Log.** Mọi dòng log của api trong lượt (từng `model call`, dòng `agent run` cuối lượt, cảnh báo lưu tin) nằm
+trong span `agent_turn` có `run_id`, `conversation_id` và `turn` (`suggest`, `schedule`), nên một `run_id` tìm
+ra mọi dòng của lượt đó. Lượt quá `agent_turn_timeout` (4.1) vẫn có một dòng `agent run` với
+`outcome=timeout`. Log không bao giờ có tên, email hay chữ người dùng gõ.
+
+**Bảng `agent_runs`.** Sau khi tin Agent kết thúc lượt đã lưu (4.7), server ghi một dòng: `runId`, cuộc, người
+gọi, `turn`, `messageId` của tin đó (`null` khi tin không lưu được), `startedAt`, `elapsedMs`, `outcome`, tên
+model của gateway, tổng `toolCalls`, `modelCalls`, `repairRounds`, `promptTokens`, `completionTokens`, và
+`steps`. Ghi lỗi chỉ được log cảnh báo: lượt và tin không bị ảnh hưởng. Lượt quá `agent_turn_timeout` ghi các
+bước đã có tới lúc đó với `outcome` `timeout`. Chỉ api đọc và ghi bảng này (RLS bật, không policy nào); admin
+đọc qua `docs/contract/admin.md` 5.13, 5.14.
+
+`outcome`: như dòng `agent run`: `question`, `candidates` (4.1); `complete`, `draft` (4.2); `agent-unavailable`,
+`agent-failed`, `store-error`, `timeout`.
+
+**Bước** (`steps`, theo `seq` từ 0), mỗi bước `{ seq, kind, name, startMs, durationMs, ok, detail }`, `startMs`
+tính từ đầu lượt:
+
+| `kind`      | Khi nào                                                                 | `name`            | `ok`                                                                 | `detail`                                                                   |
+| ----------- | ----------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `model`     | mỗi request tới gateway (cả bước lập kế hoạch, vòng sửa)               | `model call`      | gateway trả một câu trả lời trước hạn                                | `outcome` (`tool-calls`, `text`, `error`, `deadline`), `promptTokens`, `completionTokens` (số hoặc `null`) |
+| `tool`      | mỗi lần gọi tool tính vào 12 (4.4): của model, server tự chạy, trả lại từ cache, bị từ chối | tên tool | **cấu trúc đúng**: tham số là một JSON object và qua bước kiểm tham số của 4.4 | `seeded` (server tự chạy), `cached` (trả lại kết quả đã có), `refused` (quá 12), `error` khi `ok` `false` |
+| `validator` | mỗi lần bộ luật 4.5 chạy trên một bản lịch (bản nháp của model, bản server tự xếp) | `validate` | không còn vi phạm                                                     | `violations`: mã luật theo thứ tự                                          |
+| `repair`    | mỗi vòng sửa của 4.2 (bản lịch bị gửi lại cho model)                    | `repair round <n>` | luôn `true`                                                          | `rules`: mã luật của bản bị gửi lại                                        |
+
+Tool trả `{"error": ...}` vì thiếu dữ liệu (không có dự báo, không đọc được hồ sơ) vẫn là `ok` `true`: chỉ tham
+số sai mới là cấu trúc sai. Bước là chuỗi mở: client bỏ qua `kind` lạ.
+
+**Giới hạn đã dừng lượt** (`limitHit`, chuỗi mở, `null` khi không có): `tool-calls` (một lần gọi tool bị từ chối: quá
+12 của kế hoạch, hay quá phần 7 của các lượt 4.1), `deadline` (hết 90 giây của kế hoạch), `repairs` (hết 2 vòng sửa
+mà lịch còn vi phạm), `plan-spent` (kế hoạch đã hết phần của lượt 4.1 khi lượt bắt đầu), `server-schedule` (lịch do
+server tự xếp). Lượt chạm nhiều giới hạn ghi giới hạn **đầu tiên**. Lượt bị cắt ở 120 giây của route là `outcome`
+`timeout`, không phải `limitHit`.
+
+**Kế hoạch** (`planSeq`): kế hoạch thứ mấy của cuộc theo ranh giới của 4.4, từ 0, cùng cách tính với giới hạn của
+lượt.
+
+**Log của lượt** (`logs`): các dòng log ghi trong span `agent_turn` của lượt, theo thứ tự, tối đa 200 dòng, mỗi
+`message` và mỗi giá trị trong `fields` tối đa 2 KiB (cắt bớt). Dòng ghi **sau** khi lượt đã lưu (cảnh báo lưu
+trace thất bại, alert của 4.11) không nằm trong `logs` của lượt; chúng ở stdout và ở `api_logs` (dưới đây).
+
+**Định dạng log của api**: mỗi dòng stdout là một JSON object
+`{ "time", "level", "service": "atp-api", "target", "message", "fields", "run_id"?, "conversation_id"?, "turn"? }`
+(ba trường cuối khi dòng nằm trong span `agent_turn`). `LOG_FORMAT=text` giữ định dạng chữ cũ (để chạy local).
+
+**Dòng log được lưu** (`api_logs`): mọi dòng mức `INFO` trở lên, trong lượt hay ngoài lượt (mở, kiểm, lưu phiên lập
+lịch, báo cáo địa điểm, alert, lúc khởi động, cảnh báo), cũng được lưu 14 ngày với các UUID dòng đó nhắc tới, cùng
+giới hạn 2 KiB như `logs` của lượt. Admin tìm mọi dòng của một `run_id`, cuộc chat, phiên hay id khác qua
+`docs/contract/admin.md` 5.18. Lưu không bao giờ chặn hay làm lỗi lượt hay request.
+
+### 4.11 SLO và alert
+
+**SLO**: 90% lượt (4.1 và 4.2) kết thúc trong 60 giây, tính trên các lượt có `startedAt` trong 60 phút gần nhất,
+chỉ xét khi cửa sổ có ít nhất 5 lượt. Các số là cấu hình của api: `SLO_TURN_SECONDS` (60), `SLO_TARGET_PERCENT`
+(90), `SLO_WINDOW_MINUTES` (60), `SLO_MIN_TURNS` (5). Giá trị sai thì api ghi cảnh báo và dùng mặc định.
+
+**Alert** `turn-latency`: sau mỗi lượt đã ghi vào `agent_runs`, api tính SLO. Vi phạm mà chưa có alert đang mở thì
+ghi một dòng `agent_alerts` (lúc bắn, phần trăm đạt, ngưỡng, số lượt, `runId` của lượt vừa xong) và một dòng log
+`WARN` `slo alert fired` có `alert_id`; tối đa một alert đang mở mỗi `rule`, kể cả khi hai lượt xong cùng lúc. SLO
+đạt lại thì alert đang mở được đóng (`resolvedAt`). Khi `ALERT_WEBHOOK_URL` được đặt, alert vừa bắn được gửi
+`POST` JSON `{ "content": "..." }` (dạng webhook của Discord) chỉ gồm tên luật, các con số, `runId` và thời điểm,
+không bao giờ có tên, email hay chữ người dùng gõ; `notified` là webhook trả 2xx. Tính SLO, ghi alert và gửi webhook
+không bao giờ làm lượt hay tin của nó lỗi; lỗi chỉ được log.
+
+**Chi phí model**: token × giá mỗi 1M token theo micro-USD (số nguyên): `LLM_PRICE_INPUT_MICROUSD_PER_M` (300000 =
+US$0.30), `LLM_PRICE_OUTPUT_MICROUSD_PER_M` (2500000 = US$2.50), so với `LLM_SPEND_CAP_MICROUSD` mỗi tháng (5000000 =
+US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project không gắn billing (README).
+
 ## 5. Thay đổi
 
 - Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
@@ -993,3 +1073,7 @@ kiểm tra tự đọc những gì đã rời server:
 | 15 Dec 2026 | Mở lượt 4.2 (4.4): sau các lượt tool server tự chạy là một tin `user` cố định. Trước đây lượt hiện tại kết thúc bằng các lần gọi tool do server tạo, Gemini (OpenAI-compat) trả `400` và mọi lượt 4.2 thành `agent-unavailable` (đo bằng `web_agent_live`, `runs/web/`). Response không đổi. |
 | 16 Dec 2026 | 4.9: vòng tool của 4.1 có câu báo số bài đăng gần đây của du khách theo `placeId`, không tính bài `promo`, không kèm chữ của bài. Response không đổi. |
 | 22 Dec 2026 | Nhật ký mỗi lượt (brief: "tools called, repair rounds, violations blocked"): thêm `repairRounds`, `violationsBlocked` trong ScheduleReply (mục 3) và trong `payload` của tin `error` (4.7); tin cũ đọc là `0`, `[]`; lượt quá 120 giây ghi `0`, `[]` (4.1). Trước đây số vòng sửa chỉ ghi vào log của server và vi phạm đã chặn không được ghi ở đâu. Không breaking: trường mới. |
+| 23 Dec 2026 | Thêm 4.10: mỗi lượt có `runId`, mọi dòng log của lượt mang `run_id`, trace từng bước (model, tool, validator, vòng sửa) lưu ở `agent_runs` cho admin (`admin.md` 5.13, 5.14). Response không đổi. |
+| 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |
+| 23 Dec 2026 | Thêm mã cảnh báo `public-holiday` (4.5 "Ngày lễ"): ngày đi là ngày lễ thì `ruleWarnings` có một cảnh báo không chặn; prompt của 4.1, 4.2 dặn Agent nói về ngày lễ. Không breaking: mã cảnh báo mới, client đã phải chấp nhận mã lạ. |
+| 24 Dec 2026 | 4.10: mọi dòng log `INFO` trở lên của api được lưu 14 ngày ở `api_logs`, tìm theo id qua `admin.md` 5.18. Response không đổi. |

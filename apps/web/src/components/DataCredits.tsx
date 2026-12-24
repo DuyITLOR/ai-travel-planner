@@ -1,9 +1,25 @@
+import { Suspense } from 'react';
+import { apiVersion } from '@/lib/version';
 import styles from './DataCredits.module.css';
+
+/** "Phiên bản <commit>" của api đang chạy; không đọc được thì không hiện gì. */
+async function AppVersion() {
+  const commit = await apiVersion();
+  if (!commit) return null;
+  return (
+    <>
+      <span aria-hidden="true">·</span>
+      <span>
+        Phiên bản <code>{commit}</code>
+      </span>
+    </>
+  );
+}
 
 /**
  * Ghi nguồn dữ liệu cho mọi trang trong app (brief mục 6, rubric PA#3 tiêu chí 1): bản đồ và toạ độ
  * từ OpenStreetMap, ảnh từ Wikimedia Commons (tác giả và giấy phép ghi dưới từng ảnh), thời tiết từ
- * Open-Meteo.
+ * Open-Meteo; và commit của api đang chạy, đọc sau (Suspense) để không chặn trang.
  */
 export function DataCredits() {
   return (
@@ -30,6 +46,9 @@ export function DataCredits() {
           Open-Meteo
         </a>
       </span>
+      <Suspense fallback={null}>
+        <AppVersion />
+      </Suspense>
     </footer>
   );
 }

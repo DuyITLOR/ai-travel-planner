@@ -35,12 +35,16 @@ export async function reportPlace(
   if (!isSupabaseConfigured || (await currentUser()) === null) return { error: SIGN_IN_FIRST };
   const input = PlaceReportInput.safeParse({
     placeId: form.get('placeId'),
+    itineraryId: form.get('itineraryId'),
     reason: form.get('reason'),
     detail: form.get('detail') ?? null,
   });
   if (!input.success) {
     const fe = input.error.flatten().fieldErrors;
-    return { error: fe.reason?.[0] ?? fe.detail?.[0] ?? fe.placeId?.[0] ?? TRY_AGAIN };
+    return {
+      error:
+        fe.reason?.[0] ?? fe.detail?.[0] ?? fe.placeId?.[0] ?? fe.itineraryId?.[0] ?? TRY_AGAIN,
+    };
   }
   try {
     await reportPlaceApi(input.data);

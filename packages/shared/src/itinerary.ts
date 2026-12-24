@@ -92,8 +92,18 @@ export const Itinerary = z
     conversationId: z.string().uuid().nullable(),
     /** The group it is saved into (section 3.2 "Lưu vào nhóm"), or `null`. */
     tripId: z.string().uuid().nullable(),
-    /** The caller saved it: only they replace or delete it. */
+    /** The caller saved it: only they delete it or move it out of its group. */
     mine: z.boolean(),
+    /** Section 3.1: the caller may `PUT` it (its saver, or any member of its group). */
+    canEdit: z.boolean().optional(),
+    /** Section 3.1: 1 at creation, one more on each save; sent back as `version` on a `PUT`. */
+    version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+    /** Section 3.1: who saved it last; `null` for one not saved since versions came. */
+    updatedBy: z
+      .object({ userId: z.string().uuid(), displayName: z.string().nullable() })
+      .passthrough()
+      .nullable()
+      .optional(),
     origin: z.string().nullable(),
     request: TripRequest,
     dayCount: DayCount,
@@ -170,7 +180,21 @@ export type ItineraryInput = {
   /** `conversationId` of a day: the agent chat that built it, read on Save for its pins only
    * (section 3.2 "Điểm đã ghim"); not stored. */
   days: { conversationId?: string | null; stops: ItineraryStopInput[] }[];
+  /** `PUT` only: the version the caller read (section 4.5); a newer one is `409`. */
+  version?: number;
+  /** Section 3.2 "Phiên lập lịch": the planning session this save closes. */
+  session?: PlanSessionRef;
 };
+
+/** Section 3.2 `session`: `edits` 0 to `PLAN_SESSION_EDITS_MAX`, counted by the web. */
+export const PLAN_SESSION_EDITS_MAX = 10000;
+export type PlanSessionRef = { id: string; edits: number };
+
+/** Section 4.8: the `201` of `POST /plan-sessions`. */
+export const PlanSessionOpened = z
+  .object({ id: z.string().uuid(), openedAt: z.string().datetime() })
+  .passthrough();
+export type PlanSessionOpened = z.infer<typeof PlanSessionOpened>;
 
 /** Section 2 of the contract: every problem type, its status, title and extra member. */
 export const ITINERARY_PROBLEMS = {
@@ -184,6 +208,7 @@ export const ITINERARY_PROBLEMS = {
   'method-not-allowed': { status: 405, title: 'Method not allowed' },
   'body-too-large': { status: 413, title: 'Request body too large' },
   'unsupported-media-type': { status: 415, title: 'Unsupported media type' },
+  'itinerary-conflict': { status: 409, title: 'Itinerary changed', extra: 'current' },
   'plan-rejected': {
     status: 422,
     title: 'Plan rejected by the validator',

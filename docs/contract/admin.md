@@ -6,6 +6,10 @@ dùng xin làm doanh nghiệp qua `/me/business-application` và báo sai thông
 `docs/contract/posts.md` mục 3 và 4.
 
 Admin là người có `profiles.is_admin = true`. Cờ này chỉ đặt được bằng SQL, không endpoint nào đổi nó.
+Observer là người có `profiles.is_observer = true`, cũng chỉ đặt được bằng SQL: quyền **chỉ đọc** các trang
+quan sát hệ thống, tức đúng sáu endpoint 5.13–5.18 (nhật ký Agent, trace, chỉ số, alert, phiên lập lịch, log của
+api). Mọi endpoint `/admin/*` khác vẫn chỉ admin gọi được; observer gọi chúng nhận `403 not-admin` như người
+thường. Admin gọi được cả 5.13–5.18, có hay không có `is_observer`.
 Endpoint `/admin/*` kiểm `is_admin` của người gọi rồi mới chạy truy vấn bằng vai trò của api, nên người dùng
 không có quyền ghi nào trên `posts`, `profiles`, `user_reports` hay `travel_profiles` cho việc duyệt.
 `/me/business-application` chạy dưới quyền của người gọi như `docs/contract/posts.md`. Bảng báo cáo địa điểm không
@@ -35,11 +39,12 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `invalid-json`              | 400    | Malformed JSON                 | body không phải JSON hợp lệ (kể cả body rỗng)                                                           |                                                                                                |
 | `validation`                | 400    | Invalid request                | body hoặc query sai luật ở mục 4, 5                                                                     | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer vào body (`""` = cả body), hoặc `?<tên>` cho query |
 | `unauthenticated`           | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`          |                                                                                                |
-| `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`)                            |                                                                                                |
+| `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`); 5.13–5.18 khi người gọi không phải admin cũng không phải observer |                                                                                                |
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
 | `report-not-found`          | 404    | Report not found               | 5.9, 5.12: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
 | `place-not-found`           | 404    | Place not found                | 4.3: `placeId` trên đường dẫn sai dạng, hoặc không có địa điểm đó |  |
+| `conversation-not-found`    | 404    | Conversation not found         | 5.14: không có cuộc chat Agent với id đó, hoặc id không phải UUID                                        |                                                                                                |
 | `profile-not-found`         | 404    | Profile not found              | 4.2, 4.3: người gọi chưa có dòng `profiles`. 5.7, 5.10: không có tài khoản `{userId}`, hoặc id không phải UUID |                                                                                                |
 | `method-not-allowed`        | 405    | Method not allowed             | method không có ở mục 3 cho đường dẫn đó. Kèm header `Allow`                                            |                                                                                                |
 | `already-reviewed`          | 409    | Already reviewed               | duyệt bài, đơn hay báo cáo không còn ở trạng thái chờ (`pending` / `open`)                               |                                                                                                |
@@ -53,7 +58,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 
 1. Đăng nhập → `401 unauthenticated`
-2. Admin (chỉ `/admin/*`) → `403 not-admin`
+2. Admin (chỉ `/admin/*`; 5.13–5.18 nhận cả observer) → `403 not-admin`
 3. `Content-Type` → `415 unsupported-media-type`
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
@@ -61,7 +66,8 @@ Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 7. Id trên đường dẫn đúng dạng, rồi sự tồn tại → `404` của tài nguyên đó
 8. Trạng thái → `409`
 
-Người không phải admin không bao giờ biết một id có tồn tại hay không: bước 2 đứng trước bước 7.
+Người không phải admin (hay observer, với 5.13–5.18) không bao giờ biết một id có tồn tại hay không: bước 2 đứng
+trước bước 7.
 
 ## 3. Đường dẫn
 
@@ -81,6 +87,12 @@ Người không phải admin không bao giờ biết một id có tồn tại ha
 | `/places/{placeId}/reports`                     | báo sai thông tin địa điểm (4.3)   | `POST`            |
 | `/admin/place-reports`                          | báo cáo địa điểm (5.11)            | `GET, HEAD`       |
 | `/admin/place-reports/{reportId}/review`        | xử lý báo cáo địa điểm (5.12)      | `POST`            |
+| `/admin/agent-conversations`                    | cuộc chat Agent của mọi người (5.13) | `GET, HEAD`     |
+| `/admin/agent-conversations/{conversationId}`   | một cuộc chat và trace (5.14)      | `GET, HEAD`       |
+| `/admin/agent-metrics`                          | chỉ số các lượt Agent (5.15)       | `GET, HEAD`       |
+| `/admin/alerts`                                 | lịch sử alert của SLO (5.16)       | `GET, HEAD`       |
+| `/admin/plan-sessions`                          | phiên lập lịch và thời gian (5.17) | `GET, HEAD`       |
+| `/admin/logs`                                   | dòng log của api theo id (5.18)    | `GET, HEAD`       |
 
 ## 4. Người dùng
 
@@ -131,10 +143,11 @@ chưa có dòng `profiles` → `404 profile-not-found`; đã là doanh nghiệp 
 
 Chỉ ghi nhận báo cáo để admin xem; không endpoint nào ở đây đổi dữ liệu địa điểm.
 
-| Trường   | Luật                                                              | `pointer` khi sai |
-| -------- | ----------------------------------------------------------------- | ----------------- |
-| `reason` | bắt buộc, một trong các mã dưới đây                               | `/reason`         |
-| `detail` | ghi chú (mục 1). **Bắt buộc** khi `reason` là `other`             | `/detail`         |
+| Trường        | Luật                                                              | `pointer` khi sai |
+| ------------- | ----------------------------------------------------------------- | ----------------- |
+| `reason`      | bắt buộc, một trong các mã dưới đây                               | `/reason`         |
+| `detail`      | ghi chú (mục 1). **Bắt buộc** khi `reason` là `other`             | `/detail`         |
+| `itineraryId` | thiếu, `null`, hoặc UUID 36 ký tự: lịch trình (`docs/contract/itineraries.md`) mà người gọi đang xem khi báo điểm này | `/itineraryId` |
 
 | `reason`            | Nghĩa                                       |
 | ------------------- | ------------------------------------------- |
@@ -144,6 +157,8 @@ Chỉ ghi nhận báo cáo để admin xem; không endpoint nào ở đây đổ
 | `wrong_price`       | sai giá                                     |
 | `wrong_hours`       | sai giờ mở cửa                              |
 | `wrong_route`       | sai đường đi hoặc thời gian di chuyển       |
+| `too_far`           | quá xa so với các điểm khác của lịch        |
+| `not_a_good_fit`    | không hợp với chuyến đi                     |
 | `other`             | lỗi khác                                    |
 
 `201`: PlaceReport `{ "id", "placeId", "reason", "detail", "status": "open", "createdAt", "updatedAt" }`. Mỗi người
@@ -151,9 +166,19 @@ có nhiều nhất một báo cáo `open` cho cùng địa điểm và cùng `re
 `createdAt` giữ nguyên, `updatedAt` mới; không kèm `detail` thì giữ ghi chú cũ). Báo cáo đã xử lý thì gửi lại tạo báo
 cáo mới. Không có địa điểm → `404 place-not-found`; người gọi chưa có dòng `profiles` → `404 profile-not-found`.
 
+**Báo từ một lịch.** Có `itineraryId` thì, sau khi `placeId` trên đường dẫn đúng dạng (bước 7) và trước khi tìm địa
+điểm, server kiểm: người gọi đọc được lịch đó (`docs/contract/itineraries.md` 4.4: người đã lưu hoặc thành viên của
+nhóm của lịch) **và** `placeId` là một điểm dừng của lịch; không thì `400 validation` (`pointer` `/itineraryId`), không
+có gì được lưu. Báo cáo được lưu với `itineraryId` và `conversationId` **của lịch** (cuộc chat Agent đã dựng lịch, hoặc
+`null`), không bao giờ một id cuộc chat client gửi. Báo lại một báo cáo đang `open` không kèm `itineraryId` giữ liên
+kết cũ. Server ghi một dòng log JSON `place report filed` với `report_id`, `place_id`, `reason`, `itinerary_id`,
+`conversation_id` (không tên, email hay `detail`), nên báo cáo hiện trong nhật ký của lượt Agent đã dựng lịch
+(`conversationId`, 5.14).
+
 ## 5. Admin
 
-Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2).
+Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2), trừ 5.13–5.18 nhận cả observer
+(chỉ đọc). Observer gọi 5.1–5.12 → `403 not-admin`.
 
 ### 5.0 Tài nguyên
 
@@ -204,6 +229,8 @@ Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin`
   "detail": "Vé giờ là 80.000đ",
   "place": { "id": "p012", "name": "Bảo tàng Mỹ thuật" },
   "reporter": Author,
+  "itineraryId": "0b6f8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+  "conversationId": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77",
   "createdAt": "2026-12-23T09:00:00.000000Z",
   "updatedAt": "2026-12-23T09:00:00.000000Z",
   "resolutionNote": null,
@@ -211,7 +238,8 @@ Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin`
 }
 ```
 
-`status` như AdminReport; `reason`, `detail` như 4.3.
+`status` như AdminReport; `reason`, `detail` như 4.3. `itineraryId` là lịch mà người báo đã báo từ đó, `null` khi báo
+từ trang địa điểm hoặc khi lịch đã bị xoá; `conversationId` là cuộc chat Agent của lịch đó (5.14), `null` khi không có.
 
 ### 5.1 `GET /admin/overview`
 
@@ -289,7 +317,13 @@ giá trị không đổi gì, không đổi báo cáo nào. Không có tài kho�
 
 ### 5.11 `GET /admin/place-reports` — báo cáo địa điểm
 
-Query `status` như 5.8. `200`: `{ "reports": [AdminPlaceReport] }`, tối đa 100, `updatedAt` mới trước.
+| Query            | Luật                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `status`         | như 5.8. Thiếu: `open`, trừ khi có `conversationId` thì mọi trạng thái                                     |
+| `conversationId` | không bắt buộc. UUID dạng 36 ký tự có gạch: chỉ báo cáo có `conversationId` này (báo cáo từ lịch Agent đã dựng trong cuộc chat đó, 4.3) |
+
+Giá trị sai luật → `400 validation` (`?status`, `?conversationId`). `200`: `{ "reports": [AdminPlaceReport] }`, tối đa
+100, `updatedAt` mới trước. Trang của một cuộc chat (5.14) đọc báo cáo của nó bằng `?conversationId=`.
 
 ### 5.12 `POST /admin/place-reports/{reportId}/review` — xử lý báo cáo địa điểm
 
@@ -301,6 +335,272 @@ Query `status` như 5.8. `200`: `{ "reports": [AdminPlaceReport] }`, tối đa 1
 `200`: AdminPlaceReport sau khi xử lý. Chỉ đổi trạng thái báo cáo: admin tự sửa dữ liệu địa điểm trong database.
 Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` → `409 already-reviewed`.
 
+### 5.13 `GET /admin/agent-conversations` — cuộc chat Agent của mọi người
+
+Nhật ký các lần chạy Agent (`docs/contract/agent.md` 4.10) để admin tra lại một lượt. Admin và observer đọc được
+chữ người dùng đã gõ cho Agent; chỉ admin và observer, và bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
+
+| Query   | Luật                                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------- |
+| `limit` | số nguyên 1–100, mặc định 50                                                                              |
+| `id`    | không bắt buộc. UUID dạng 36 ký tự có gạch: id của một cuộc chat **hoặc** `runId` của một lượt (5.14). Có thì chỉ trả cuộc khớp (0 hoặc 1 phần tử) |
+
+Giá trị sai luật → `400 validation` (`?limit`, `?id`). `200`: `{ "conversations": [AgentConversationSummary] }`,
+`updatedAt` mới trước, rồi theo `id`.
+
+```json
+{
+  "id": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77",
+  "title": "Mai đi bảo tàng",
+  "userId": "6f1c2a9e-1b0d-4c8e-9f3a-2d7b5e4c1a00",
+  "ownerName": "Đạt",
+  "createdAt": "2026-12-23T03:15:00.123456Z",
+  "updatedAt": "2026-12-23T03:16:10.456789Z",
+  "messageCount": 4,
+  "runCount": 2,
+  "lastOutcome": "complete"
+}
+```
+
+| Trường         | Luật                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `ownerName`    | `displayName` hiện tại của chủ cuộc, `null` khi chưa có                                  |
+| `messageCount` | số tin của cuộc (mọi `kind`), ≥ 0                                                        |
+| `runCount`     | số lượt đã ghi trace (agent.md 4.10), ≥ 0. Lượt chạy trước khi có trace không được đếm   |
+| `lastOutcome`  | `outcome` của lượt mới nhất, `null` khi chưa có lượt nào. Chuỗi mở (có thể thêm giá trị) |
+
+### 5.14 `GET /admin/agent-conversations/{conversationId}` — một cuộc chat và trace
+
+`200`: AgentConversationSummary (5.13) không có `messageCount`, `runCount`, `lastOutcome`, cộng:
+
+- `messages`: các tin của cuộc theo thứ tự gửi, tối đa 500, mỗi tin
+  `{ "id", "role", "kind", "text", "payload", "contextTokens", "createdAt" }` như tin của agent.md 4.7 (`id` là
+  `messageId` của 4.1/4.2; `payload` `null` với `kind` `text`; `contextTokens` số hoặc `null`).
+- `runs`: các lượt đã ghi trace (agent.md 4.10) theo `startedAt` cũ trước, tối đa 200, mỗi lượt là AgentRun:
+
+```json
+{
+  "runId": "0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650",
+  "turn": "schedule",
+  "messageId": 1043,
+  "startedAt": "2026-12-23T03:16:01.000000Z",
+  "elapsedMs": 9120,
+  "outcome": "complete",
+  "model": "gemini-3.5-flash-lite",
+  "toolCalls": 5,
+  "modelCalls": 3,
+  "repairRounds": 1,
+  "promptTokens": 18240,
+  "completionTokens": 1310,
+  "steps": [
+    { "seq": 0, "kind": "tool", "name": "get_menu", "startMs": 2, "durationMs": 1, "ok": true, "detail": { "seeded": true } },
+    { "seq": 1, "kind": "model", "name": "model call", "startMs": 3, "durationMs": 2810, "ok": true, "detail": { "outcome": "text", "promptTokens": 6020, "completionTokens": 410 } },
+    { "seq": 2, "kind": "validator", "name": "validate", "startMs": 2815, "durationMs": 0, "ok": false, "detail": { "violations": ["outside-opening-hours"] } },
+    { "seq": 3, "kind": "repair", "name": "repair round 1", "startMs": 2815, "durationMs": 0, "ok": true, "detail": { "rules": ["outside-opening-hours"] } }
+  ]
+}
+```
+
+| Trường                                        | Luật                                                                                         |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `turn`                                        | `suggest` (4.1) hoặc `schedule` (4.2)                                                        |
+| `messageId`                                   | id tin Agent kết thúc lượt; `null` khi tin đó không lưu được                                 |
+| `elapsedMs`, `toolCalls`, `modelCalls`, `repairRounds`, `promptTokens`, `completionTokens` | số nguyên ≥ 0                |
+| `outcome`                                     | chuỗi mở: `complete`, `draft`, `question`, `candidates`, `timeout`, `agent-unavailable`, `agent-failed`, `store-error`, … |
+| `model`                                       | tên model của gateway lúc lượt chạy, `null` khi không cấu hình                               |
+| `steps`                                       | theo `seq` tăng dần. Mỗi bước: `kind` (chuỗi mở: `model`, `tool`, `repair`, `validator`), `name`, `startMs` (ms từ đầu lượt), `durationMs` (≥ 0), `ok`, `detail` (object, trường theo `kind`, agent.md 4.10) |
+| `planSeq`                                     | kế hoạch thứ mấy của cuộc (agent.md 4.4), từ 0; `null` với lượt ghi trước 23 Dec 2026         |
+| `limitHit`                                    | giới hạn đã dừng lượt (agent.md 4.10), chuỗi mở hoặc `null`                                  |
+| `logs`                                        | các dòng log của lượt (agent.md 4.10), theo thứ tự ghi: `{ "time", "level", "target", "message", "fields" }`, tối đa 200 |
+
+Không có cuộc với id đó, hoặc id không phải UUID → `404 conversation-not-found`.
+
+### 5.15 `GET /admin/agent-metrics` — chỉ số các lượt Agent
+
+Dashboard của nhật ký Agent, tính từ các lượt đã ghi (agent.md 4.10) có `startedAt` trong cửa sổ. Bước 2 (admin)
+đứng trước kiểm tra query.
+
+| Query   | Luật                                  |
+| ------- | ------------------------------------- |
+| `hours` | số nguyên 1–168, mặc định 24 (cửa sổ) |
+
+Sai luật → `400 validation` (`?hours`). `200`:
+
+```json
+{
+  "from": "2026-12-22T09:00:00.000000Z",
+  "to": "2026-12-23T09:00:00.000000Z",
+  "hours": 24,
+  "turns": 42,
+  "plans": 11,
+  "plansPerHour": [{ "hour": "2026-12-23T08:00:00.000000Z", "plans": 3 }],
+  "planSeconds": { "p50": 14.2, "p90": 31.7 },
+  "turnSeconds": { "p50": 5.1, "p90": 12.9 },
+  "toolCalls": { "total": 180, "wellFormed": 176 },
+  "repairRounds": { "total": 6, "runsWithRepairs": 4 },
+  "violationsBlocked": { "total": 7, "byRule": [{ "rule": "outside-opening-hours", "count": 4 }] },
+  "limitStops": { "toolCalls": 1, "deadline": 0, "repairs": 1, "planSpent": 0, "serverSchedule": 0 },
+  "outcomes": [{ "outcome": "complete", "count": 9 }],
+  "tokens": { "prompt": 402113, "completion": 30551 },
+  "spend": { "windowMicroUsd": 196971, "monthMicroUsd": 512004, "capMicroUsd": 5000000 },
+  "slo": {
+    "turnSeconds": 60,
+    "targetPercent": 90,
+    "windowMinutes": 60,
+    "minTurns": 5,
+    "turnsInWindow": 7,
+    "withinPercent": 100,
+    "breached": false
+  }
+}
+```
+
+| Trường              | Luật                                                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `plans`             | số kế hoạch (cuộc, `planSeq`) có một lượt `schedule` trong cửa sổ. Lượt có `planSeq` `null` không tính                     |
+| `plansPerHour`      | theo giờ UTC của lượt `schedule` đầu tiên của kế hoạch, giờ cũ trước; giờ không có kế hoạch nào không có phần tử           |
+| `planSeconds`       | tổng `elapsedMs` các lượt của một kế hoạch (thời gian Agent chạy, không tính lúc người dùng chọn điểm), p50/p90; `null` khi chưa có kế hoạch |
+| `turnSeconds`       | `elapsedMs` của từng lượt, p50/p90; `null` khi không có lượt nào                                                           |
+| `toolCalls`         | số bước `tool` và số bước `tool` có `ok` `true` (cấu trúc đúng)                                                            |
+| `violationsBlocked` | các mã luật ở bước `repair` (bản lịch bị gửi lại), đếm theo mã, nhiều trước                                                 |
+| `limitStops`        | số lượt theo `limitHit`                                                                                                    |
+| `outcomes`          | số lượt theo `outcome`, nhiều trước. Lỗi model là `agent-unavailable`, `agent-failed`; quá giờ là `timeout`                |
+| `spend`             | micro-USD (số nguyên): token × giá mỗi 1M token của cấu hình api (agent.md 4.11). `monthMicroUsd` từ đầu tháng UTC         |
+| `slo`               | SLO của agent.md 4.11 trên cửa sổ của nó tính tới `to`. `withinPercent` `null` khi ít hơn `minTurns` lượt; `breached` khi không `null` và nhỏ hơn `targetPercent` |
+
+Số đếm, token và micro-USD là số nguyên ≥ 0; giây và phần trăm là số ≥ 0.
+
+### 5.16 `GET /admin/alerts` — lịch sử alert
+
+`200`: `{ "alerts": [Alert] }`, `firedAt` mới trước, tối đa 100.
+
+```json
+{
+  "id": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+  "rule": "turn-latency",
+  "firedAt": "2026-12-23T08:15:02.123456Z",
+  "resolvedAt": null,
+  "valuePercent": 60,
+  "targetPercent": 90,
+  "turnSeconds": 60,
+  "windowMinutes": 60,
+  "turnsInWindow": 5,
+  "runId": "0c7e5a1d-8f2b-4e6a-b3c9-71d4e2f8a650",
+  "notified": true
+}
+```
+
+`rule` là chuỗi mở. `runId` là lượt làm alert bắn. `notified`: webhook đã nhận (2xx). Một `rule` có tối đa một
+alert đang mở (`resolvedAt` `null`).
+
+### 5.17 `GET /admin/plan-sessions` — phiên lập lịch và thời gian
+
+Các phiên lập lịch (`docs/contract/itineraries.md` 4.8) **mở** trong cửa sổ, để đọc thời gian từ lúc mở yêu cầu tới
+lúc bấm Lưu của từng lần lập lịch, theo cách lập. Bước 2 (admin) đứng trước kiểm tra query.
+
+| Query   | Luật                                  |
+| ------- | ------------------------------------- |
+| `hours` | số nguyên 1–168, mặc định 24 (cửa sổ) |
+
+Sai luật → `400 validation` (`?hours`). `200`:
+
+```json
+{
+  "from": "2026-12-22T09:00:00.000000Z",
+  "to": "2026-12-23T09:00:00.000000Z",
+  "hours": 24,
+  "sessions": [
+    {
+      "id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+      "userId": "6f1c2a9e-1b0d-4c8e-9f3a-2d7b5e4c1a00",
+      "userName": "Đạt",
+      "mode": "agent",
+      "openedAt": "2026-12-23T08:00:00.123000Z",
+      "savedAt": "2026-12-23T08:03:12.456000Z",
+      "elapsedMs": 192333,
+      "edits": 2,
+      "checksWithViolations": 0,
+      "violationsSeen": 0,
+      "rejectedSaves": 0,
+      "violationsBlocked": 0,
+      "agentViolationsBlocked": 1,
+      "itineraryId": "0b6f8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+      "conversationId": "5b1f8f0e-2c6a-4d7e-9a43-0f6c2d1e8b77"
+    }
+  ],
+  "medianSeconds": { "agent": 192.333, "manual": 410.2 },
+  "agentToManual": 0.47
+}
+```
+
+| Trường                   | Luật                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `sessions`               | `openedAt` mới trước, tối đa 500                                                                              |
+| `userName`               | `displayName` hiện tại của người mở phiên, `null` khi chưa có                                                 |
+| `mode`                   | `agent`, `manual` hoặc `null` (chưa lưu và chưa chọn cách lập). Chuỗi mở                                      |
+| `savedAt`, `elapsedMs`   | lúc lưu và số mili giây từ `openedAt` tới đó; `null` khi phiên chưa lưu                                       |
+| `edits`                  | số lần người dùng sửa bản nháp trước khi lưu (web đếm, itineraries.md 3.2 `session`); `null` khi chưa lưu      |
+| `checksWithViolations`, `violationsSeen` | số lần `POST /itineraries/check` có vi phạm, và tổng số vi phạm của các lần đó               |
+| `rejectedSaves`, `violationsBlocked` | số lần lưu bị `422 plan-rejected`, và tổng số vi phạm đã chặn các lần đó                         |
+| `agentViolationsBlocked` | phiên `agent` đã lưu: số mã luật ở các bước `repair` (agent.md 4.10) của các lượt trong cuộc chat của lịch, bắt đầu từ `openedAt`; `0` với `manual` |
+| `itineraryId`, `conversationId` | lịch đã lưu và cuộc chat Agent của nó; `null` khi chưa lưu hay không có                               |
+| `medianSeconds`          | trung vị `elapsedMs` (giây) của các phiên **đã lưu** trong cửa sổ, theo `mode`; `null` khi không có phiên nào |
+| `agentToManual`          | `medianSeconds.agent` chia `medianSeconds.manual`; `null` khi thiếu một trong hai                            |
+
+Số đếm và mili giây là số nguyên ≥ 0; giây và tỉ số là số ≥ 0. Phiên không chứa tên, email hay chữ người dùng gõ,
+ngoài `userName` đọc lúc trả lời.
+
+### 5.18 `GET /admin/logs` — dòng log của api theo một id
+
+Mọi dòng log JSON của api mức `INFO` trở lên (`docs/contract/agent.md` 4.10 "Định dạng log của api"), trong lượt Agent
+hay ngoài lượt, cũng được lưu ở bảng `api_logs` 14 ngày, kèm các UUID dòng đó nhắc tới: `run_id`, `conversation_id`
+của span `agent_turn`, và mọi UUID dạng 36 ký tự có gạch nằm trong `message` hay trong một giá trị của `fields`. Dòng
+lưu là dòng stdout, mỗi `message` và mỗi giá trị của `fields` tối đa 2 KiB (cắt bớt): không tên, email hay chữ người
+dùng gõ. Dòng của chính bộ ghi `api_logs` và của `sqlx` không được lưu. Ghi không bao giờ chặn hay làm lỗi một
+request: khi hàng đợi đầy (10 000 dòng) dòng chỉ còn ở stdout. Không cấu hình database thì không lưu gì. Chỉ api đọc
+và ghi bảng này (RLS bật, không policy nào). Bước 2 (admin) đứng trước kiểm tra query.
+
+| Query   | Luật                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `id`    | không bắt buộc. UUID dạng 36 ký tự có gạch: chỉ các dòng nhắc tới id này (lượt, cuộc chat, phiên lập lịch, lịch, alert, báo cáo, …) |
+| `level` | không bắt buộc. `WARN` (dòng `WARN` và `ERROR`) hoặc `ERROR`                                                               |
+| `hours` | số nguyên 1–168, mặc định 168 (cửa sổ)                                                                                     |
+
+Sai luật → `400 validation` (`?id`, `?level`, `?hours`). `200`: các dòng có `time` trong cửa sổ, `time` mới trước;
+tối đa 500 dòng khi có `id`, 200 dòng khi không có.
+
+```json
+{
+  "from": "2026-12-17T09:00:00.000000Z",
+  "to": "2026-12-24T09:00:00.000000Z",
+  "hours": 168,
+  "id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "level": null,
+  "lines": [
+    {
+      "time": "2026-12-23T08:03:12.456789Z",
+      "level": "INFO",
+      "target": "atp_api::routes::sessions",
+      "message": "plan session saved",
+      "fields": { "session_id": "9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", "mode": "agent", "elapsed_ms": 192333 },
+      "runId": null,
+      "conversationId": null,
+      "turn": null,
+      "ids": ["9a7b3c2d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"]
+    }
+  ]
+}
+```
+
+| Trường                            | Luật                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `id`, `level`                     | query đã dùng, `null` khi không có                                                    |
+| `time`                            | lúc ghi dòng                                                                          |
+| `level` của dòng                  | `INFO`, `WARN`, `ERROR` (chuỗi mở)                                                    |
+| `fields`                          | object như dòng stdout                                                                |
+| `runId`, `conversationId`, `turn` | của span `agent_turn` (agent.md 4.10), `null` khi dòng nằm ngoài lượt                 |
+| `ids`                             | các UUID của dòng (chữ thường), không trùng                                           |
+
 ## 6. Thay đổi
 
 Bản sau có thể **thêm** trường vào các tài nguyên, giá trị trạng thái hay `type` lỗi. Client bỏ qua trường lạ và
@@ -311,3 +611,8 @@ xử lý `type` lạ theo `status`.
 | 22 Dec 2026 | Bản đầu. |
 | 22 Dec 2026 | 5.6: tối đa 200, `approvedAt` theo đơn được duyệt gần nhất. Thêm 5.10 (bỏ ẩn khỏi gợi ý). |
 | 23 Dec 2026 | Thêm báo sai thông tin địa điểm: 4.3, 5.11, 5.12, `place-not-found`, `openPlaceReports` ở 5.1. |
+| 23 Dec 2026 | Thêm 5.13, 5.14 (đánh số sau 5.11, 5.12 của báo cáo địa điểm) (nhật ký Agent: cuộc chat của mọi người và trace từng lượt), lỗi `conversation-not-found`. |
+| 23 Dec 2026 | 5.14: AgentRun thêm `planSeq`, `limitHit`, `logs`. Thêm 5.15 (chỉ số), 5.16 (lịch sử alert). |
+| 23 Dec 2026 | 4.3: `itineraryId` trong body (báo từ một lịch; báo cáo lưu `itineraryId`, `conversationId` của lịch, dòng log `place report filed`), lý do `too_far`, `not_a_good_fit`. AdminPlaceReport thêm `itineraryId`, `conversationId`. 5.11 thêm `?conversationId=`. Thêm 5.17 (phiên lập lịch). Không breaking: trường, giá trị và query mới. |
+| 24 Dec 2026 | Thêm 5.18 (`GET /admin/logs`): mọi dòng log của api lưu 14 ngày ở `api_logs`, tìm theo một id. Không breaking: endpoint mới, không problem type mới. |
+| 24 Dec 2026 | Observer (`profiles.is_observer`, chỉ đặt bằng SQL): gọi được 5.13–5.18 (chỉ đọc), mọi endpoint admin khác vẫn `403 not-admin`. Thứ tự kiểm tra của mục 2 giữ nguyên. Không breaking: không problem type mới, admin không đổi gì. |

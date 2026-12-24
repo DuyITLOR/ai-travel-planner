@@ -1,6 +1,7 @@
 //! `/itineraries` and `/trips/{tripId}/itineraries`: docs/contract/itineraries.md. Checks run in
 //! the order of its section 4: sign-in, path id, Content-Type, size, JSON, fields, existence and
-//! the trip, the schedule rules (with the trip's limits), write.
+//! the trip, the schedule rules (with the trip's limits), the version, write. A body's `session`
+//! goes to `super::sessions` (section 3.2 "Phiên lập lịch") and never decides an answer.
 
 use axum::{
     body::Body,
@@ -11,7 +12,10 @@ use axum::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::posts::{json_response, read_object, validation};
+use super::{
+    posts::{json_response, read_object, validation},
+    sessions,
+};
 use crate::{
     AppState,
     agent::{
@@ -23,14 +27,15 @@ use crate::{
     auth::AuthUser,
     itineraries::{
         model::{
-            CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, apply_trip, check_trip,
-            fold_budget, no_item, parse_check, parse_itinerary, pinned_missing, place_ids,
-            trip_dates,
+            CheckView, Itinerary, ItineraryInput, ItineraryView, ListView, SessionRef, apply_trip,
+            check_trip, fold_budget, no_item, parse_check, parse_itinerary, parse_session,
+            parse_version, pinned_missing, place_ids, trip_dates, without_session,
         },
         store::{SaveKey, StoreError},
     },
     problem::{Problem, ProblemType},
     trips::{model::Trip, store::StoreError as TripStoreError},
+    weather::HolidayView,
 };
 
 type IdPath = Result<Path<String>, PathRejection>;
@@ -61,6 +66,8 @@ fn unavailable() -> Problem {
 fn to_problem(err: StoreError) -> Problem {
     match err {
         StoreError::NotFound => not_found(),
+        // `handle_replace` answers a conflict with the stored itinerary; this is a fallback.
+        StoreError::Conflict(_) => conflict(),
         StoreError::ProfileNotFound => Problem::new(
             ProblemType::ProfileNotFound,
             "This account has no profile yet. Sign out and sign in again.",
@@ -80,6 +87,13 @@ fn to_problem(err: StoreError) -> Problem {
             Problem::internal()
         }
     }
+}
+
+fn conflict() -> Problem {
+    Problem::new(
+        ProblemType::ItineraryConflict,
+        "Someone saved this itinerary after you read it; nothing was saved.",
+    )
 }
 
 fn key_reused() -> Problem {
@@ -249,6 +263,15 @@ async fn check_save(
     input: &ItineraryInput,
 ) -> Result<(PlaceData, Vec<Option<Rain>>), Problem> {
     let pinned = pinned_of(state, user, input).await?;
+    check_with_pins(state, input, &pinned).await
+}
+
+/// `check_save` with the pins already read.
+async fn check_with_pins(
+    state: &AppState,
+    input: &ItineraryInput,
+    pinned: &[String],
+) -> Result<(PlaceData, Vec<Option<Rain>>), Problem> {
     let mut ids = input.place_ids();
     ids.extend(
         pinned
@@ -259,7 +282,7 @@ async fn check_save(
     );
     let data = place_data(state, &ids).await?;
     let rains = rains_on(state, &input.dates()).await;
-    reject_violations(input, &pinned, &data, &rains)?;
+    reject_violations(input, pinned, &data, &rains)?;
     Ok((data, rains))
 }
 
@@ -270,7 +293,15 @@ fn reject_violations(
     data: &PlaceData,
     rains: &[Option<Rain>],
 ) -> Result<(), Problem> {
-    let mut checked = check_trip(&input.request, input.day_count, &input.stops, data, rains);
+    // Warnings never block a save, so the holidays are not read here.
+    let mut checked = check_trip(
+        &input.request,
+        input.day_count,
+        &input.stops,
+        data,
+        rains,
+        &[],
+    );
     // A stop with no item (section 3.2 "Món ở mỗi điểm"), in stop order.
     checked
         .violations
@@ -292,13 +323,27 @@ fn reject_violations(
         .with("violations", json!(checked.violations)))
 }
 
-fn view(
+/// The itinerary as `viewer` reads it now: place data, rain and holidays of its days.
+async fn view_now(
+    state: &AppState,
     itinerary: &Itinerary,
     viewer: Uuid,
-    data: &PlaceData,
-    rains: &[Option<Rain>],
-) -> ItineraryView {
-    ItineraryView::new(itinerary, viewer, data, rains)
+) -> Result<ItineraryView, Problem> {
+    let data = place_data(state, &itinerary.input.place_ids()).await?;
+    let dates = itinerary.input.dates();
+    let (rains, holidays) = tokio::join!(rains_on(state, &dates), holidays_on(state, &dates));
+    Ok(ItineraryView::new(
+        itinerary, viewer, &data, &rains, &holidays,
+    ))
+}
+
+/// Section 3.2 "Ngày lễ": the public holiday of each of `days`, for any date of the year.
+async fn holidays_on(state: &AppState, days: &[String]) -> Vec<Option<HolidayView>> {
+    let mut out = Vec::with_capacity(days.len());
+    for day in days {
+        out.push(state.holiday_on(day).await);
+    }
+    out
 }
 
 /// The hourly rain of each of `days` for `rain-outdoor`, when the 7-day forecast covers it
@@ -316,28 +361,47 @@ async fn rains_on(state: &AppState, days: &[String]) -> Vec<Option<Rain>> {
 pub async fn check(
     State(state): State<AppState>,
     // 1. Sign-in: `AuthUser` is extracted before the body is looked at.
-    AuthUser(_user): AuthUser,
+    AuthUser(user): AuthUser,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    handle_check(state, headers, body)
+    handle_check(state, user, headers, body)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
 
+/// Every broken field of both, in the order of section 3.2, the session last.
+fn with_session<T>(
+    parsed: Result<T, Vec<Value>>,
+    session: Result<Option<SessionRef>, Vec<Value>>,
+) -> Result<(T, Option<SessionRef>), Problem> {
+    match (parsed, session) {
+        (Ok(parsed), Ok(session)) => Ok((parsed, session)),
+        (parsed, session) => {
+            let mut errors = parsed.err().unwrap_or_default();
+            errors.extend(session.err().unwrap_or_default());
+            Err(validation(errors))
+        }
+    }
+}
+
 async fn handle_check(
     state: AppState,
+    user: Uuid,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
     // 3. Content-Type, 4. size, 5. JSON.
     let obj = read_object(&headers, body).await?;
-    // 6. `request` and `days` (or `stops`).
-    let (request, day_count, stops) = parse_check(&obj).map_err(validation)?;
+    // 6. `request` and `days` (or `stops`), and the session.
+    let ((request, day_count, stops), session) =
+        with_session(parse_check(&obj), parse_session(&obj, false))?;
     // 8. The rules; violations are part of the `200`.
     let data = place_data(&state, &place_ids(&stops)).await?;
-    let rains = rains_on(&state, &trip_dates(&request.day, day_count)).await;
-    let checked = check_trip(&request, day_count, &stops, &data, &rains);
+    let dates = trip_dates(&request.day, day_count);
+    let (rains, holidays) = tokio::join!(rains_on(&state, &dates), holidays_on(&state, &dates));
+    let checked = check_trip(&request, day_count, &stops, &data, &rains, &holidays);
+    sessions::count_check(&state, user, session, checked.violations.len()).await;
     Ok(json_response(StatusCode::OK, &CheckView::new(checked)))
 }
 
@@ -363,13 +427,14 @@ async fn handle_create(
     let key = idempotency_key(&headers)?;
     // 3. Content-Type, 4. size, 5. JSON.
     let obj = read_object(&headers, body).await?;
+    // The session is not part of the save it rides on (section 4.2).
     let key = key.map(|key| SaveKey {
         key,
-        fingerprint: Value::Object(obj.clone()),
+        fingerprint: without_session(&obj),
     });
     // 6. The fields; then a save into a trip must carry a key, so the same save sent twice never
     // makes two itineraries in the group. The request alone decides this: no store is asked yet.
-    let input = parse_itinerary(&obj).map_err(validation)?;
+    let (input, session) = with_session(parse_itinerary(&obj), parse_session(&obj, true))?;
     if input.trip_id.is_some() && key.is_none() {
         return Err(key_required_for_trip());
     }
@@ -382,7 +447,10 @@ async fn handle_create(
         return created(&state, user, saved, true).await;
     }
     // 8. The rules and the pins of the conversation.
-    check_save(&state, user, &input).await?;
+    if let Err(problem) = check_save(&state, user, &input).await {
+        sessions::count_rejected(&state, user, session, &problem).await;
+        return Err(problem);
+    }
     // 9. Write; the store finds out whether the account has a `profiles` row.
     let saved = match state
         .itineraries
@@ -397,6 +465,7 @@ async fn handle_create(
         },
         Err(e) => return Err(to_problem(e)),
     };
+    sessions::close(&state, user, session, &saved).await;
     created(&state, user, saved, false).await
 }
 
@@ -409,9 +478,7 @@ async fn created(
     replayed: bool,
 ) -> Result<Response, Problem> {
     let saved = with_trip_view(state, user, saved).await?;
-    let data = place_data(state, &saved.input.place_ids()).await?;
-    let rains = rains_on(state, &saved.input.dates()).await;
-    let mut res = json_response(StatusCode::CREATED, &view(&saved, user, &data, &rains));
+    let mut res = json_response(StatusCode::CREATED, &view_now(state, &saved, user).await?);
     if let Ok(location) = HeaderValue::from_str(&format!("/itineraries/{}", saved.id)) {
         res.headers_mut().insert(header::LOCATION, location);
     }
@@ -449,11 +516,9 @@ async fn handle_read(state: AppState, user: Uuid, path: IdPath) -> Result<Respon
     // 7. It exists, and is the caller's or saved into one of the caller's trips.
     let itinerary = state.itineraries.get(user, id).await.map_err(to_problem)?;
     let itinerary = with_trip_view(&state, user, itinerary).await?;
-    let data = place_data(&state, &itinerary.input.place_ids()).await?;
-    let rains = rains_on(&state, &itinerary.input.dates()).await;
     Ok(json_response(
         StatusCode::OK,
-        &view(&itinerary, user, &data, &rains),
+        &view_now(&state, &itinerary, user).await?,
     ))
 }
 
@@ -500,27 +565,68 @@ async fn handle_replace(
     let id = parse_id(path)?;
     // 3. Content-Type, 4. size, 5. JSON.
     let obj = read_object(&headers, body).await?;
-    // 6. The fields.
-    let input = parse_itinerary(&obj).map_err(validation)?;
-    // 7. It exists and the caller saved it, before the rules say anything about it: a member
-    // of its trip reads it but does not replace it (section 4.5). Then the trip of the new body.
+    // 6. The fields, the version and the session.
+    let version = parse_version(&obj);
+    let ((input, version), session) = with_session(
+        match (parse_itinerary(&obj), version) {
+            (Ok(input), Ok(version)) => Ok((input, version)),
+            (input, version) => {
+                let mut errors = input.err().unwrap_or_default();
+                errors.extend(version.err().unwrap_or_default());
+                Err(errors)
+            }
+        },
+        parse_session(&obj, true),
+    )?;
+    // 7. It exists and the caller can read it: the saver or a member of its trip, who edit it
+    // together (section 4.5). Only the saver moves it; a member keeps its conversation and is
+    // checked against that conversation's pins, read as the saver reads them.
     let current = state.itineraries.get(user, id).await.map_err(to_problem)?;
-    if current.author != user {
-        return Err(not_found());
-    }
+    let saver = current.author;
+    let input = if saver == user {
+        input
+    } else {
+        if input.trip_id != current.input.trip_id {
+            return Err(validation(vec![field_error(
+                "/tripId",
+                "only the one who saved the itinerary moves it to another trip or out of one",
+            )]));
+        }
+        ItineraryInput {
+            conversation_id: current.input.conversation_id,
+            day_conversations: Vec::new(),
+            ..input
+        }
+    };
     let input = with_trip_limits(&state, user, input).await?;
     // 8. The rules and the pins of the conversation.
-    let (data, rains) = check_save(&state, user, &input).await?;
-    // 9. Write; the store checks the owner again in the same statement.
-    let saved = state
+    let checked = match pinned_of(&state, saver, &input).await {
+        Ok(pinned) => check_with_pins(&state, &input, &pinned).await,
+        Err(problem) => Err(problem),
+    };
+    if let Err(problem) = checked {
+        sessions::count_rejected(&state, user, session, &problem).await;
+        return Err(problem);
+    }
+    // 8a, 9. The version and the write, in one step of the store.
+    let saved = match state
         .itineraries
-        .replace(user, id, fold_budget(input))
+        .replace(user, id, fold_budget(input), version)
         .await
-        .map_err(to_problem)?;
+    {
+        Ok(saved) => saved,
+        Err(StoreError::Conflict(stored)) => {
+            let stored = with_trip_view(&state, user, *stored).await?;
+            let current = view_now(&state, &stored, user).await?;
+            return Err(conflict().with("current", json!(current)));
+        }
+        Err(e) => return Err(to_problem(e)),
+    };
+    sessions::close(&state, user, session, &saved).await;
     let saved = with_trip_view(&state, user, saved).await?;
     Ok(json_response(
         StatusCode::OK,
-        &view(&saved, user, &data, &rains),
+        &view_now(&state, &saved, user).await?,
     ))
 }
 

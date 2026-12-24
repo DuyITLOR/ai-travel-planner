@@ -1665,7 +1665,7 @@ async fn s4_3_every_reason_of_the_contract_is_accepted() {
         .take_while(|l| l.starts_with('|'))
         .map(|l| l.split('`').nth(1).unwrap())
         .collect();
-    assert_eq!(reasons.len(), 7);
+    assert_eq!(reasons.len(), 9);
     for reason in reasons {
         report_place(&app, LINH, json!({ "reason": reason, "detail": "x" })).await;
     }

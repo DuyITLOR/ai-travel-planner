@@ -12,12 +12,15 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::model::{Itinerary, ItineraryInput, LIST_MAX, Summary};
+use super::model::{Editor, Itinerary, ItineraryInput, LIST_MAX, Summary};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     /// No itinerary with this id, or it belongs to someone else: the caller cannot tell which.
     NotFound,
+    /// Section 4.5: `expected_version` is not the stored version; nothing was written. The
+    /// itinerary as stored now.
+    Conflict(Box<Itinerary>),
     /// The account has no `profiles` row to attach an itinerary to.
     ProfileNotFound,
     /// `trip_id` is not a trip the caller is a member of (section 3.2 "Lưu vào nhóm").
@@ -64,8 +67,18 @@ pub trait ItineraryStore: Send + Sync {
     fn list_trip(&self, user: Uuid, trip: Uuid) -> StoreFuture<'_, Vec<Summary>>;
     /// The caller's own, or one saved into a trip the caller is a member of.
     fn get(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, Itinerary>;
-    /// Replaces the whole itinerary; `created_at` stays.
-    fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary>;
+    /// Replaces the whole itinerary as its saver or a member of its trip (section 4.5);
+    /// `created_at`, the saver and, for a member, the conversation stay. `version` goes up by
+    /// one and `user` becomes `updated_by`. With `expected_version`, a stored version that differs
+    /// is `Conflict`, decided in the same atomic step as the write.
+    fn replace(
+        &self,
+        user: Uuid,
+        id: Uuid,
+        input: ItineraryInput,
+        expected_version: Option<i64>,
+    ) -> StoreFuture<'_, Itinerary>;
+    /// Only the saver (section 4.6).
     fn delete(&self, user: Uuid, id: Uuid) -> StoreFuture<'_, ()>;
     /// `pinnedIds` of the latest `selection` message of `conversation` (contract section 3.2
     /// "Điểm đã ghim"); none when it has no such message or is not the caller's.
@@ -83,6 +96,8 @@ pub struct InMemoryItineraryStore {
 struct Inner {
     /// Accounts that have a `profiles` row.
     accounts: HashSet<Uuid>,
+    /// `profiles.display_name` of the accounts that set one.
+    names: HashMap<Uuid, String>,
     /// Conversations and their owners, for `conversation_id`.
     conversations: HashMap<Uuid, Uuid>,
     /// The `pinnedIds` of each conversation's latest `selection` message (contract section 3.2
@@ -130,9 +145,17 @@ impl Inner {
         }
     }
 
-    /// The select policies: the author, or a member of the trip it is saved into.
+    /// The select policies: the author, or a member of the trip it is saved into. The update
+    /// policies say the same since members edit together (section 4.5).
     fn may_read(&self, user: Uuid, author: Uuid, it: &Itinerary) -> bool {
         author == user || it.input.trip_id.is_some_and(|t| self.is_member(user, t))
+    }
+
+    fn editor(&self, user: Uuid) -> Editor {
+        Editor {
+            user_id: user,
+            display_name: self.names.get(&user).cloned(),
+        }
     }
 }
 
@@ -162,6 +185,11 @@ impl InMemoryItineraryStore {
     /// Registers an account the way sign-up creates its `profiles` row.
     pub fn insert_account(&self, user: Uuid) {
         self.lock().accounts.insert(user);
+    }
+
+    /// Sets the `display_name` of an account, which `updatedBy` shows (section 3.1).
+    pub fn insert_name(&self, user: Uuid, name: &str) {
+        self.lock().names.insert(user, name.to_string());
     }
 
     /// Registers `user` as a member of `trip`, as `trip_members` would hold it.
@@ -223,6 +251,8 @@ impl ItineraryStore for InMemoryItineraryStore {
                 id: Uuid::new_v4(),
                 author: user,
                 input: inner.own_conversation(user, input),
+                version: 1,
+                updated_by: Some(inner.editor(user)),
                 created_at: now,
                 updated_at: now,
             };
@@ -284,22 +314,52 @@ impl ItineraryStore for InMemoryItineraryStore {
         })
     }
 
-    fn replace(&self, user: Uuid, id: Uuid, input: ItineraryInput) -> StoreFuture<'_, Itinerary> {
+    fn replace(
+        &self,
+        user: Uuid,
+        id: Uuid,
+        input: ItineraryInput,
+        expected_version: Option<i64>,
+    ) -> StoreFuture<'_, Itinerary> {
         Box::pin(async move {
             let mut inner = self.lock();
-            let created_at = match inner.itineraries.get(&id) {
-                Some((owner, it)) if *owner == user => it.created_at,
+            let (owner, current) = match inner.itineraries.get(&id) {
+                Some((owner, it)) if inner.may_read(user, *owner, it) => (*owner, it.clone()),
                 _ => return Err(StoreError::NotFound),
             };
+            // The trigger of `*_pa5_scope.sql`: only the saver moves it to another trip.
+            if owner != user && input.trip_id != current.input.trip_id {
+                return Err(StoreError::TripNotFound);
+            }
+            // Section 4.5: no version on a group itinerary is a conflict too, since the server
+            // cannot tell which copy the caller read.
+            let stale = match expected_version {
+                Some(v) => v != current.version,
+                None => current.input.trip_id.is_some(),
+            };
+            if stale {
+                return Err(StoreError::Conflict(Box::new(current)));
+            }
             inner.may_save(user, &input)?;
+            let input = if owner == user {
+                inner.own_conversation(user, input)
+            } else {
+                ItineraryInput {
+                    conversation_id: current.input.conversation_id,
+                    day_conversations: Vec::new(),
+                    ..input
+                }
+            };
             let itinerary = Itinerary {
                 id,
-                author: user,
-                input: inner.own_conversation(user, input),
-                created_at,
+                author: owner,
+                input,
+                version: current.version.saturating_add(1),
+                updated_by: Some(inner.editor(user)),
+                created_at: current.created_at,
                 updated_at: inner.tick(),
             };
-            inner.itineraries.insert(id, (user, itinerary.clone()));
+            inner.itineraries.insert(id, (owner, itinerary.clone()));
             Ok(itinerary)
         })
     }

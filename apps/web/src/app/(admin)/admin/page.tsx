@@ -1,16 +1,19 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { fetchAdminOverview } from '@/lib/admin/api';
 import {
+  ADMIN_AGENT_PATH,
   ADMIN_BUSINESSES_PATH,
   ADMIN_PLACE_REPORTS_HREF,
   ADMIN_POSTS_PATH,
   ADMIN_REPORTS_PATH,
 } from '@/lib/auth/routes';
 import styles from './admin.module.css';
-import { LOAD_FAILED, load } from './load';
+import { LOAD_FAILED, isAdminCaller, load } from './load';
 
-/** Tổng quan: các việc đang chờ (docs/contract/admin.md mục 5.1). */
+/** Tổng quan: các việc đang chờ (docs/contract/admin.md mục 5.1). Observer vào thẳng Nhật ký Agent. */
 export default async function AdminOverviewPage() {
+  if (!(await isAdminCaller())) redirect(ADMIN_AGENT_PATH);
   const overview = await load('overview', fetchAdminOverview());
   if (!overview) {
     return (
@@ -48,14 +51,20 @@ export default async function AdminOverviewPage() {
   ];
 
   return (
-    <section aria-label="Việc đang chờ" className={styles.cards}>
-      {cards.map((c) => (
-        <Link key={c.href} href={c.href} className={styles.countCard}>
-          <span className={styles.count}>{c.count}</span>
-          <span className={styles.countLabel}>{c.label}</span>
-          <span className={styles.countHint}>{c.hint}</span>
-        </Link>
-      ))}
+    <section aria-labelledby="admin-overview" className={styles.block}>
+      <h2 id="admin-overview" className={styles.blockTitle}>
+        Tổng quan
+      </h2>
+      <p className={styles.meta}>Các việc đang chờ admin xử lý. Bấm vào một ô để mở danh sách.</p>
+      <div className={styles.cards}>
+        {cards.map((c) => (
+          <Link key={c.href} href={c.href} className={styles.countCard}>
+            <span className={styles.count}>{c.count}</span>
+            <span className={styles.countLabel}>{c.label}</span>
+            <span className={styles.countHint}>{c.hint}</span>
+          </Link>
+        ))}
+      </div>
     </section>
   );
 }

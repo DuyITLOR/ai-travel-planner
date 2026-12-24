@@ -1,5 +1,6 @@
 import { notFound, unstable_rethrow } from 'next/navigation';
 import { ApiProblem } from '@/lib/admin/api';
+import { fetchMe } from '@/lib/posts/api';
 
 const dateTime = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -31,6 +32,23 @@ export async function load<T>(what: string, p: Promise<T>): Promise<T | null> {
     console.warn(`[admin] loading ${what} failed: ${why}`);
     return null;
   }
+}
+
+/**
+ * Người gọi là admin, không chỉ observer (docs/contract/admin.md: observer chỉ đọc 5.13–5.18). `fetchMe`
+ * được cache trong một request, nên layout và trang chỉ gọi `/me` một lần.
+ */
+export async function isAdminCaller(): Promise<boolean> {
+  const me = await fetchMe().catch((e: unknown) => {
+    unstable_rethrow(e);
+    return null;
+  });
+  return me?.isAdmin ?? false;
+}
+
+/** Trang chỉ admin: observer nhận 404 như layout, giống `403 not-admin` của api. */
+export async function requireAdmin(): Promise<void> {
+  if (!(await isAdminCaller())) notFound();
 }
 
 export const LOAD_FAILED = 'Không tải được dữ liệu lúc này. Thử tải lại trang sau ít phút.';

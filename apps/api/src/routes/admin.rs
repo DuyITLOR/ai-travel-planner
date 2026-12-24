@@ -1,6 +1,7 @@
 //! Admin review and business applications: docs/contract/admin.md. Checks run in the order of
-//! its section 2: sign-in, admin (`/admin/*` only), Content-Type, size, JSON, fields and query,
-//! path id and existence, state.
+//! its section 2: sign-in, admin (`/admin/*` only; an observer also passes for 5.13-5.18),
+//! Content-Type, size, JSON, fields and query, path id and existence, state. 5.18 searches the
+//! stored api log lines.
 //!
 //! A review is logged as `event = "admin.review"` with ids and the decision only: never a name,
 //! an email or an application's `contact` (section 1).
@@ -22,13 +23,28 @@ use crate::{
     AppState,
     admin::{
         model::{
-            parse_application, parse_business_flag, parse_hidden_flag, parse_place_report,
-            parse_place_report_review, parse_report_review, parse_review,
+            AgentConversationSummaryView, AgentConversationView, AgentMetricsView, AlertView,
+            NewPlaceReport, PlanSessionsView, parse_application, parse_business_flag,
+            parse_hidden_flag, parse_place_report, parse_place_report_review, parse_report_review,
+            parse_review,
         },
         store::{PostQuery, StoreError},
     },
+    agent::{
+        model::parse_conversation_id,
+        trace_store::{
+            ALERTS_MAX, LIST_DEFAULT as TRACE_LIST_DEFAULT, LIST_MAX as TRACE_LIST_MAX, TraceError,
+            WINDOW_RUNS_MAX,
+        },
+    },
     auth::AuthUser,
     companions::model::ReportStatus,
+    itineraries::store::StoreError as ItineraryError,
+    logs::{
+        model::{BY_ID_MAX, LATEST_MAX, LogQuery, LogSearchView, MinLevel},
+        store::LogError,
+    },
+    observe::metrics::{self, Context, Window, month_start},
     posts::model::{ReviewStatus, field_error, is_place_id},
     problem::{Problem, ProblemType},
 };
@@ -97,6 +113,19 @@ async fn require_admin(state: &AppState, user: Uuid) -> Result<(), Problem> {
         Ok(false) => Err(Problem::new(
             ProblemType::NotAdmin,
             "Only an admin can use this endpoint.",
+        )),
+        Err(e) => Err(to_problem(e)),
+    }
+}
+
+/// Section 2 step 2 for 5.13-5.18, the read-only observability endpoints: an admin or an
+/// observer. Same refusal as `require_admin`, before the query and the path id.
+async fn require_observer(state: &AppState, user: Uuid) -> Result<(), Problem> {
+    match state.admin.can_observe(user).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Problem::new(
+            ProblemType::NotAdmin,
+            "Only an admin or an observer can use this endpoint.",
         )),
         Err(e) => Err(to_problem(e)),
     }
@@ -217,16 +246,63 @@ async fn handle_report_place(
         .map(|Path(id)| id)
         .filter(|id| is_place_id(id))
         .ok_or_else(place_not_found)?;
+    // "Báo từ một lịch": after the path id, before the place lookup.
+    let report = linked_to_itinerary(&state, user, &place_id, report).await?;
+    let (itinerary_id, conversation_id) = (report.itinerary_id, report.conversation_id);
+    let reason = report.reason.as_str();
     let stored = state
         .admin
-        .report_place(user, place_id, report)
+        .report_place(user, place_id.clone(), report)
         .await
         .map_err(|e| match e {
             // The place is in the path here, not a field as in 4.2.
             StoreError::PlaceNotFound => place_not_found(),
             other => to_problem(other),
         })?;
+    let itinerary_text = itinerary_id.map(|id| id.to_string());
+    let conversation_text = conversation_id.map(|id| id.to_string());
+    tracing::info!(
+        report_id = %stored.id,
+        place_id = %place_id,
+        reason,
+        itinerary_id = itinerary_text.as_deref(),
+        conversation_id = conversation_text.as_deref(),
+        "place report filed"
+    );
     Ok(json_response(StatusCode::CREATED, &stored))
+}
+
+/// 4.3 "Báo từ một lịch": the caller reads the itinerary (itineraries.md 4.4) and the place is
+/// one of its stops; the conversation is the itinerary's, never one the client sent.
+async fn linked_to_itinerary(
+    state: &AppState,
+    user: Uuid,
+    place_id: &str,
+    mut report: NewPlaceReport,
+) -> Result<NewPlaceReport, Problem> {
+    let Some(id) = report.itinerary_id else {
+        return Ok(report);
+    };
+    let not_linked = || {
+        validation(vec![field_error(
+            "/itineraryId",
+            "no itinerary you can read with this place among its stops",
+        )])
+    };
+    let itinerary = match state.itineraries.get(user, id).await {
+        Ok(it) => it,
+        Err(ItineraryError::NotFound) => return Err(not_linked()),
+        Err(ItineraryError::Unavailable) => return Err(to_problem(StoreError::Unavailable)),
+        Err(e) => {
+            tracing::error!(error = ?e, "reading the itinerary of a place report failed");
+            return Err(Problem::internal());
+        }
+    };
+    if !itinerary.input.stops.iter().any(|s| s.place_id == place_id) {
+        return Err(not_linked());
+    }
+    report.conversation_id = itinerary.input.conversation_id;
+    Ok(report)
 }
 
 // ---------- 5. admin ----------
@@ -526,6 +602,197 @@ async fn handle_set_companion_visibility(
     Ok(json_response(StatusCode::OK, &visibility))
 }
 
+// ---------- 5.13, 5.14: the agent's conversations and traces ----------
+
+fn conversation_not_found() -> Problem {
+    Problem::new(
+        ProblemType::ConversationNotFound,
+        "No agent conversation with this id.",
+    )
+}
+
+fn trace_problem(err: TraceError) -> Problem {
+    match err {
+        TraceError::NotFound => conversation_not_found(),
+        TraceError::Unavailable => to_problem(StoreError::Unavailable),
+        TraceError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading agent traces failed");
+            Problem::internal()
+        }
+    }
+}
+
+/// 5.13 `GET /admin/agent-conversations`
+pub async fn agent_conversations(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_agent_conversations(state, user, params).await)
+}
+
+async fn handle_agent_conversations(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let limit = parse_limit(
+        param(&params, "limit"),
+        TRACE_LIST_DEFAULT,
+        TRACE_LIST_MAX,
+        &mut errors,
+    );
+    let id = param(&params, "id").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?id",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let list = state.traces.list(limit, id).await.map_err(trace_problem)?;
+    let views: Vec<AgentConversationSummaryView> =
+        list.iter().map(AgentConversationSummaryView::new).collect();
+    Ok(json_response(
+        StatusCode::OK,
+        &json!({ "conversations": views }),
+    ))
+}
+
+/// 5.14 `GET /admin/agent-conversations/{conversationId}`
+pub async fn agent_conversation(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    path: IdPath,
+) -> Response {
+    finish(handle_agent_conversation(state, user, path).await)
+}
+
+async fn handle_agent_conversation(
+    state: AppState,
+    user: Uuid,
+    path: IdPath,
+) -> Result<Response, Problem> {
+    // 2. Admin or observer.
+    require_observer(&state, user).await?;
+    // 7. Path id, then existence.
+    let id = parse_id(path).ok_or_else(conversation_not_found)?;
+    let conversation = state.traces.get(id).await.map_err(trace_problem)?;
+    Ok(json_response(
+        StatusCode::OK,
+        &AgentConversationView::new(&conversation),
+    ))
+}
+
+// ---------- 5.15, 5.16: the agent dashboard and the SLO's alerts ----------
+
+/// admin.md 5.15 `hours`: 1–168 (a week), 24 when absent.
+const HOURS_DEFAULT: u32 = 24;
+const HOURS_MAX: u32 = 168;
+
+fn parse_hours(raw: Option<&str>, errors: &mut Vec<Value>) -> u32 {
+    parse_hours_or(raw, HOURS_DEFAULT, errors)
+}
+
+/// `hours` of 1–168, `default` when absent.
+fn parse_hours_or(raw: Option<&str>, default: u32, errors: &mut Vec<Value>) -> u32 {
+    match raw {
+        None => default,
+        Some(v) => match v.parse::<u32>() {
+            Ok(n) if (1..=HOURS_MAX).contains(&n) => n,
+            _ => {
+                errors.push(field_error(
+                    "?hours",
+                    &format!("must be an integer from 1 to {HOURS_MAX}"),
+                ));
+                default
+            }
+        },
+    }
+}
+
+/// 5.15 `GET /admin/agent-metrics`
+pub async fn agent_metrics(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_agent_metrics(state, user, params).await)
+}
+
+async fn handle_agent_metrics(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let hours = parse_hours(param(&params, "hours"), &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let from = to - chrono::TimeDelta::hours(i64::from(hours));
+    let runs = state.traces.window(from, to).await.map_err(trace_problem)?;
+    if runs.len() >= WINDOW_RUNS_MAX {
+        tracing::warn!(hours, max = WINDOW_RUNS_MAX, "the dashboard window was cut");
+    }
+    let month_tokens = state
+        .traces
+        .tokens(month_start(to), to)
+        .await
+        .map_err(trace_problem)?;
+    let slo_durations = state
+        .traces
+        .durations(state.slo.window_from(to), to)
+        .await
+        .map_err(trace_problem)?;
+    let computed = metrics::compute(
+        &runs,
+        Window { from, to, hours },
+        Context {
+            pricing: state.pricing,
+            month_tokens,
+            slo: state.slo,
+            slo_durations: &slo_durations,
+        },
+    );
+    Ok(json_response(
+        StatusCode::OK,
+        &AgentMetricsView::new(&computed),
+    ))
+}
+
+/// 5.16 `GET /admin/alerts`
+pub async fn alerts(State(state): State<AppState>, AuthUser(user): AuthUser) -> Response {
+    finish(handle_alerts(state, user).await)
+}
+
+async fn handle_alerts(state: AppState, user: Uuid) -> Result<Response, Problem> {
+    // 2. Admin or observer.
+    require_observer(&state, user).await?;
+    let list = state
+        .traces
+        .alerts(ALERTS_MAX)
+        .await
+        .map_err(trace_problem)?;
+    let views: Vec<AlertView> = list.iter().map(AlertView::new).collect();
+    Ok(json_response(StatusCode::OK, &json!({ "alerts": views })))
+}
+
 /// 5.11 `GET /admin/place-reports`
 pub async fn place_reports(
     State(state): State<AppState>,
@@ -543,13 +810,88 @@ async fn handle_place_reports(
     // 2. Admin.
     require_admin(&state, user).await?;
     // 6. Query.
-    let status = report_status(&query_params(params)?)?;
-    let list = state
-        .admin
-        .place_reports(status)
-        .await
-        .map_err(to_problem)?;
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let status = param(&params, "status").and_then(|v| {
+        let status = ReportStatus::parse(v);
+        if status.is_none() {
+            errors.push(field_error(
+                "?status",
+                "must be one of open, resolved, dismissed",
+            ));
+        }
+        status
+    });
+    let conversation = param(&params, "conversationId").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?conversationId",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    // Absent `status` is `open`, except with `conversationId`: every status.
+    let list = match conversation {
+        None => {
+            let status = status.unwrap_or(ReportStatus::Open);
+            state.admin.place_reports(status).await
+        }
+        Some(id) => state.admin.conversation_place_reports(id, status).await,
+    }
+    .map_err(to_problem)?;
     Ok(json_response(StatusCode::OK, &json!({ "reports": list })))
+}
+
+/// 5.17 `GET /admin/plan-sessions`
+pub async fn plan_sessions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_plan_sessions(state, user, params).await)
+}
+
+/// 5.17: at most this many sessions, newest `openedAt` first.
+const PLAN_SESSIONS_MAX: i64 = 500;
+
+async fn handle_plan_sessions(
+    state: AppState,
+    user: Uuid,
+    params: Params,
+) -> Result<Response, Problem> {
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let hours = parse_hours(param(&params, "hours"), &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let from = to - chrono::TimeDelta::hours(i64::from(hours));
+    let list = state
+        .sessions
+        .list(from, to, PLAN_SESSIONS_MAX)
+        .await
+        .map_err(|e| match e {
+            crate::sessions::store::SessionError::Unavailable => {
+                to_problem(StoreError::Unavailable)
+            }
+            other => {
+                tracing::error!(error = ?other, "listing plan sessions failed");
+                Problem::internal()
+            }
+        })?;
+    Ok(json_response(
+        StatusCode::OK,
+        &PlanSessionsView::new(from, to, hours, &list),
+    ))
 }
 
 /// 5.12 `POST /admin/place-reports/{reportId}/review`
@@ -586,4 +928,74 @@ async fn handle_review_place_report(
         .map_err(to_problem)?;
     log_review("place_report", id, decision, user);
     Ok(json_response(StatusCode::OK, &report))
+}
+
+// ---------- 5.18: the api's stored log lines ----------
+
+/// admin.md 5.18 `hours`: the whole week of stored lines when absent.
+const LOGS_HOURS_DEFAULT: u32 = HOURS_MAX;
+
+fn log_problem(err: LogError) -> Problem {
+    match err {
+        LogError::Unavailable => to_problem(StoreError::Unavailable),
+        LogError::Internal(msg) => {
+            tracing::error!(error = %msg, "reading the api log lines failed");
+            Problem::internal()
+        }
+    }
+}
+
+/// 5.18 `GET /admin/logs`
+pub async fn logs(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    params: Params,
+) -> Response {
+    finish(handle_logs(state, user, params).await)
+}
+
+async fn handle_logs(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
+    // 6. Query.
+    let params = query_params(params)?;
+    let mut errors = Vec::new();
+    let id = param(&params, "id").and_then(|v| {
+        let id = parse_conversation_id(v);
+        if id.is_none() {
+            errors.push(field_error(
+                "?id",
+                "must be a UUID in its 36-character hyphenated form",
+            ));
+        }
+        id
+    });
+    let level = param(&params, "level").and_then(|v| {
+        let level = MinLevel::parse(v);
+        if level.is_none() {
+            errors.push(field_error("?level", "must be WARN or ERROR"));
+        }
+        level
+    });
+    let hours = parse_hours_or(param(&params, "hours"), LOGS_HOURS_DEFAULT, &mut errors);
+    if !errors.is_empty() {
+        return Err(validation(errors));
+    }
+    let to = (state.clock)();
+    let query = LogQuery {
+        id,
+        level,
+        from: to - chrono::TimeDelta::hours(i64::from(hours)),
+        to,
+        limit: if id.is_some() { BY_ID_MAX } else { LATEST_MAX },
+    };
+    let lines = state
+        .logs
+        .search(query.clone())
+        .await
+        .map_err(log_problem)?;
+    Ok(json_response(
+        StatusCode::OK,
+        &LogSearchView::new(&query, hours, &lines),
+    ))
 }

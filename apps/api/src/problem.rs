@@ -61,6 +61,8 @@ pub enum ProblemType {
     /// docs/contract/trips.md 4.8: the owner tried to leave their own trip.
     OwnerCannotLeave,
     ItineraryNotFound,
+    /// docs/contract/itineraries.md 4.5: the body's `version` is not the stored one.
+    ItineraryConflict,
     PlaceNotFound,
     CheckinRequired,
     DirectionsUnavailable,
@@ -174,7 +176,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/itineraries.md`.
-    pub const ITINERARIES: [ProblemType; 14] = [
+    pub const ITINERARIES: [ProblemType; 15] = [
         Self::InvalidJson,
         Self::Validation,
         Self::IdempotencyKeyMissing,
@@ -185,6 +187,7 @@ impl ProblemType {
         Self::MethodNotAllowed,
         Self::BodyTooLarge,
         Self::UnsupportedMediaType,
+        Self::ItineraryConflict,
         Self::PlanRejected,
         Self::IdempotencyKeyReused,
         Self::Internal,
@@ -248,7 +251,7 @@ impl ProblemType {
     ];
 
     /// The problems of `docs/contract/admin.md`.
-    pub const ADMIN: [ProblemType; 17] = [
+    pub const ADMIN: [ProblemType; 18] = [
         Self::InvalidJson,
         Self::Validation,
         Self::Unauthenticated,
@@ -256,6 +259,7 @@ impl ProblemType {
         Self::PostNotFound,
         Self::ApplicationNotFound,
         Self::ReportNotFound,
+        Self::ConversationNotFound,
         Self::PlaceNotFound,
         Self::ProfileNotFound,
         Self::MethodNotAllowed,
@@ -305,6 +309,7 @@ impl ProblemType {
             Self::OwnerCannotLeave => "owner-cannot-leave",
             Self::InviteExpired => "invite-expired",
             Self::ItineraryNotFound => "itinerary-not-found",
+            Self::ItineraryConflict => "itinerary-conflict",
             Self::PlaceNotFound => "place-not-found",
             Self::CheckinRequired => "checkin-required",
             Self::DirectionsUnavailable => "directions-unavailable",
@@ -345,6 +350,7 @@ impl ProblemType {
             | Self::ApplicationNotFound
             | Self::ReportNotFound => StatusCode::NOT_FOUND,
             Self::VersionConflict
+            | Self::ItineraryConflict
             | Self::TripFull
             | Self::OwnerCannotLeave
             | Self::CheckinRequired
@@ -404,6 +410,7 @@ impl ProblemType {
             Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
             Self::ItineraryNotFound => "Itinerary not found",
+            Self::ItineraryConflict => "Itinerary changed",
             Self::PlaceNotFound => "Place not found",
             Self::CheckinRequired => "Check-in required",
             Self::DirectionsUnavailable => "Directions unavailable",

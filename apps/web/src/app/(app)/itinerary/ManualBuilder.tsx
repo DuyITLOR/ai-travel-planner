@@ -20,6 +20,7 @@ import { RouteIcon } from '@/components/icons/RouteIcon';
 import { ApiProblem } from '@/lib/api';
 import { SIGN_IN_PATH, tripPath } from '@/lib/auth/routes';
 import { checkItinerary, createItinerary, replaceItinerary } from '@/lib/itinerary/api';
+import { type PlanSessionTracker, conflictMessage, conflictOf } from '@/lib/itinerary/editing';
 import { type Failure, describeFailure } from '@/lib/itinerary/failure';
 import type { ManualDraft } from '@/lib/itinerary/manualDraft';
 import { SaveKeys } from '@/lib/itinerary/saveKey';
@@ -92,6 +93,10 @@ export function ManualBuilder({
   onSaved,
   onDraftChange,
   backHint,
+  version,
+  session,
+  lockTarget = false,
+  onConflictView,
 }: {
   places: PlannerPlace[];
   initial: BuilderInitial;
@@ -110,7 +115,20 @@ export function ManualBuilder({
   onDraftChange?: (draft: ManualDraft) => void;
   /** Có thì nhắc dưới lỗi tiền: bấm nút lùi để đổi mức tiền, lịch đang xếp được giữ. */
   backHint?: string;
+  /** Lịch đang sửa: phiên bản đã đọc, gửi kèm `PUT` (itineraries.md 4.5). */
+  version?: number;
+  /** Phiên lập lịch của màn tạo lịch mới: đếm lần sửa, lần kiểm tra và lần lưu (3.2). */
+  session?: PlanSessionTracker;
+  /** Thành viên sửa lịch của người khác: không đổi được nhóm của lịch (4.5). */
+  lockTarget?: boolean;
+  /** Có người lưu bản mới trong lúc sửa và người dùng chọn xem bản đó. */
+  onConflictView?: (current: Itinerary) => void;
 }) {
+  const withoutGroupFields = ({
+    groupBudgetVnd: _total,
+    memberCapsVnd: _caps,
+    ...solo
+  }: TripRequest): TripRequest => solo;
   const ids = useId();
   const f = (name: string) => `${ids}-${name}`;
   const [title, setTitle] = useState(initial.title);
@@ -140,6 +158,12 @@ export function ManualBuilder({
   const saveKeys = useRef(new SaveKeys());
   const [target, setTarget] = useState(tripId);
   const [failure, setFailure] = useState<Failure | null>(null);
+  /** Phiên bản gửi kèm lần lưu tới; "Giữ bản của tôi" đổi nó thành bản người khác vừa lưu. */
+  const [baseVersion, setBaseVersion] = useState(version);
+  /** Bản người khác đã lưu sau khi mình đọc (`409 itinerary-conflict`). */
+  const [conflict, setConflict] = useState<Itinerary | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   /** Tăng để kiểm tra lại dù bản nháp không đổi (sau một lần lưu bị từ chối). */
   const [recheck, setRecheck] = useState(0);
   // Báo bản nháp cho wizard sau mỗi lần sửa; ref để effect không chạy lại khi hàm đổi.
@@ -148,12 +172,28 @@ export function ManualBuilder({
   useEffect(() => {
     draftChanged.current?.({ title, origin: initial.origin, request, days, activeDay: active });
   }, [title, initial.origin, request, days, active]);
+  // Một lần sửa của phiên là một lần đổi lịch (thêm, bớt, dời điểm, đổi giờ hay món:
+  // docs/manual-vs-agent.md "Edits"), không phải mỗi phím gõ ở tên hay ô yêu cầu. So với bản trước
+  // thay vì cờ "lần đầu": StrictMode chạy effect hai lần lúc mở, lần thứ hai không được tính.
+  const lastDays = useRef(days);
+  useEffect(() => {
+    if (lastDays.current === days) return;
+    lastDays.current = days;
+    sessionRef.current?.edit();
+  }, [days]);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   const group = groups.find((g) => g.id === target) ?? null;
   // Lập cho một nhóm: số người và tiền là của nhóm, như server sẽ dùng lúc lưu. Ô nhập vẫn giữ
   // giá trị tự nhập, để bỏ chọn nhóm thì quay lại đúng như cũ.
-  const effective = group ? groupRequest(request, group) : request;
+  // Mở cho một nhóm rồi chuyển sang tự nhập: tổng và cap trong request là của nhóm (bước trước ghép
+  // vào), ô tự nhập chỉ có số người và trần mỗi người, nên bỏ chúng. Không thì lịch riêng bị lưu với
+  // cap thấp nhất của nhóm làm trần.
+  const effective = group
+    ? groupRequest(request, group)
+    : tripId
+      ? withoutGroupFields(request)
+      : request;
   const reqErrors = requestErrors(effective);
   const requestValid = Object.keys(reqErrors).length === 0;
   const inputs = useMemo(() => toDayInputs(days), [days]);
@@ -172,7 +212,7 @@ export function ManualBuilder({
     const timer = setTimeout(() => {
       const draft: { request: TripRequest; days: NonNullable<typeof inputs> } =
         JSON.parse(draftKey);
-      checkItinerary(draft.request, draft.days, controller.signal)
+      checkItinerary(draft.request, draft.days, controller.signal, sessionRef.current?.ref())
         .then((result) => {
           if (controller.signal.aborted) return;
           setChecked(result);
@@ -202,10 +242,11 @@ export function ManualBuilder({
     setStops((list) => addStop(list, place, request.start, key, activeDate));
   }
 
-  async function save() {
+  async function save(version = baseVersion) {
     if (!inputs || !requestValid || saving) return;
     setSaving(true);
     setFailure(null);
+    setConflict(null);
     const input = {
       title: title.trim(),
       source,
@@ -215,12 +256,19 @@ export function ManualBuilder({
       request: effective,
       days: inputs.map((dayStops) => ({ stops: dayStops })),
     };
+    const sessionNow = sessionRef.current?.ref();
     try {
       const saved = itineraryId
-        ? await replaceItinerary(itineraryId, input)
-        : await createItinerary(input, saveKeys.current.for(input));
+        ? await replaceItinerary(itineraryId, input, version, sessionNow)
+        : await createItinerary(input, saveKeys.current.for(input), sessionNow);
       onSaved(saved);
     } catch (e) {
+      const current = conflictOf(e);
+      if (current) {
+        setConflict(current);
+        setSaving(false);
+        return;
+      }
       if (e instanceof ApiProblem && e.slug === 'plan-rejected') setRecheck((n) => n + 1);
       setFailure(describeFailure(e));
       setSaving(false);
@@ -398,7 +446,9 @@ export function ManualBuilder({
               </span>
             )}
           </div>
-          <GroupChoice groups={groups} value={target} onChange={setTarget} name={f('for')} />
+          {!lockTarget && (
+            <GroupChoice groups={groups} value={target} onChange={setTarget} name={f('for')} />
+          )}
           <div className={styles.row3}>
             <div className={styles.field}>
               <label htmlFor={f('day')} className={styles.label}>
@@ -886,6 +936,31 @@ export function ManualBuilder({
           <div role="alert" className={styles.alert}>
             <strong>{failure.text}</strong>
             {failure.signIn && <Link href={SIGN_IN_PATH}>Đăng nhập lại</Link>}
+          </div>
+        )}
+        {conflict && (
+          <div role="alert" className={styles.alert}>
+            <strong>{conflictMessage(conflict)}</strong>
+            <div className={styles.actionRow}>
+              <button
+                type="button"
+                className={styles.secondary}
+                onClick={() => onConflictView?.(conflict)}
+              >
+                Xem bản mới
+              </button>
+              <button
+                type="button"
+                className={styles.secondary}
+                disabled={saving}
+                onClick={() => {
+                  setBaseVersion(conflict.version);
+                  void save(conflict.version);
+                }}
+              >
+                Giữ bản của tôi
+              </button>
+            </div>
           </div>
         )}
         <div className={styles.actions}>
