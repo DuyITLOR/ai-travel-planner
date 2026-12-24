@@ -6,7 +6,7 @@ import { parseCursor } from '@/lib/posts/feed';
 import { postImageUrl } from '@/lib/posts/image';
 import { SUPABASE_URL } from '@/lib/supabase/config';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load } from '../load';
+import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
 import { ReviewForm } from '../ReviewForm';
 
 const TAB_LABEL: Record<PostStatus, string> = {
@@ -37,6 +37,7 @@ type SearchParams = Promise<{ status?: string; before?: string }>;
 
 /** Bài quảng bá theo trạng thái duyệt (docs/contract/admin.md mục 5.2, 5.3). */
 export default async function AdminPostsPage({ searchParams }: { searchParams: SearchParams }) {
+  await requireAdmin();
   const params = await searchParams;
   const status = parseStatus(params.status);
   const before = parseCursor(params.before);

@@ -1,13 +1,22 @@
 //! JSON shapes of docs/contract/admin.md (sections 4.0 and 5.0) and the rules of its request
 //! bodies and queries (sections 1, 4.2, 4.3, 5.2–5.12). The Zod mirror is `packages/shared/src/admin.ts`.
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
+    agent::{
+        conversations::{MessageKind, Role, StoredMessage},
+        trace::{Step, TracedRun, Turn},
+        trace_store::{AlertRecord, TracedConversation, TracedConversationDetail},
+    },
     companions::model::ReportStatus,
+    logging::LogLine,
+    observe::metrics::{Metrics, Percentiles},
     posts::model::{Author, PlaceRef, Post, ReviewStatus, field_error, is_place_id},
+    sessions::ListedSession,
 };
 
 /// Section 1: `note` and `detail`.
@@ -94,17 +103,21 @@ pub enum PlaceReportReason {
     WrongPrice,
     WrongHours,
     WrongRoute,
+    TooFar,
+    NotAGoodFit,
     Other,
 }
 
 impl PlaceReportReason {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Closed,
         Self::WrongAddress,
         Self::WrongDescription,
         Self::WrongPrice,
         Self::WrongHours,
         Self::WrongRoute,
+        Self::TooFar,
+        Self::NotAGoodFit,
         Self::Other,
     ];
 
@@ -116,6 +129,8 @@ impl PlaceReportReason {
             Self::WrongPrice => "wrong_price",
             Self::WrongHours => "wrong_hours",
             Self::WrongRoute => "wrong_route",
+            Self::TooFar => "too_far",
+            Self::NotAGoodFit => "not_a_good_fit",
             Self::Other => "other",
         }
     }
@@ -148,6 +163,10 @@ pub struct AdminPlaceReport {
     pub detail: Option<String>,
     pub place: PlaceRef,
     pub reporter: Author,
+    /// Section 4.3 "Báo từ một lịch": the itinerary it was filed from, and that itinerary's
+    /// agent conversation; never an id the client sent for the conversation.
+    pub itinerary_id: Option<Uuid>,
+    pub conversation_id: Option<Uuid>,
     pub created_at: String,
     pub updated_at: String,
     pub resolution_note: Option<String>,
@@ -178,6 +197,527 @@ pub struct BusinessFlag {
 pub struct CompanionVisibility {
     pub user_id: Uuid,
     pub hidden: bool,
+}
+
+/// Section 1: UTC, microseconds, `Z`.
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+/// Section 5.13 AgentConversationSummary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationSummaryView {
+    pub id: Uuid,
+    pub title: String,
+    pub user_id: Uuid,
+    pub owner_name: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub message_count: u64,
+    pub run_count: u64,
+    pub last_outcome: Option<String>,
+}
+
+impl AgentConversationSummaryView {
+    pub fn new(c: &TracedConversation) -> Self {
+        Self {
+            id: c.id,
+            title: c.title.clone(),
+            user_id: c.user_id,
+            owner_name: c.owner_name.clone(),
+            created_at: timestamp(c.created_at),
+            updated_at: timestamp(c.updated_at),
+            message_count: c.message_count,
+            run_count: c.run_count,
+            last_outcome: c.last_outcome.clone(),
+        }
+    }
+}
+
+/// Section 5.14: a message, as `docs/contract/agent.md` 4.7 shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMessageView {
+    pub id: i64,
+    pub role: Role,
+    pub kind: MessageKind,
+    pub text: String,
+    pub payload: Option<Value>,
+    pub context_tokens: Option<u32>,
+    pub created_at: String,
+}
+
+impl AgentMessageView {
+    pub fn new(m: &StoredMessage) -> Self {
+        Self {
+            id: m.id,
+            role: m.role,
+            kind: m.kind,
+            text: m.text.clone(),
+            payload: m.payload.clone(),
+            context_tokens: m.context_tokens,
+            created_at: timestamp(m.created_at),
+        }
+    }
+}
+
+/// Section 5.14: one step of an AgentRun (`docs/contract/agent.md` 4.10).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepView {
+    pub seq: u32,
+    pub kind: String,
+    pub name: String,
+    pub start_ms: u64,
+    pub duration_ms: u64,
+    pub ok: bool,
+    pub detail: Value,
+}
+
+impl StepView {
+    pub fn new(s: &Step) -> Self {
+        Self {
+            seq: s.seq,
+            kind: s.kind.clone(),
+            name: s.name.clone(),
+            start_ms: s.start_ms,
+            duration_ms: s.duration_ms,
+            ok: s.ok,
+            detail: match &s.detail {
+                Value::Object(_) => s.detail.clone(),
+                _ => Value::Object(Map::new()),
+            },
+        }
+    }
+}
+
+/// Section 5.14 AgentRun.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunView {
+    pub run_id: Uuid,
+    pub turn: Turn,
+    pub message_id: Option<i64>,
+    pub started_at: String,
+    pub elapsed_ms: u64,
+    pub outcome: String,
+    pub model: Option<String>,
+    pub tool_calls: u64,
+    pub model_calls: u64,
+    pub repair_rounds: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub steps: Vec<StepView>,
+    /// `null` for a run recorded before plans were (agent.md 4.10).
+    pub plan_seq: Option<u32>,
+    pub limit_hit: Option<String>,
+    pub logs: Vec<LogLineView>,
+}
+
+/// Section 5.14: one log line of a run (agent.md 4.10 `logs`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLineView {
+    pub time: String,
+    pub level: String,
+    pub target: String,
+    pub message: String,
+    pub fields: Map<String, Value>,
+}
+
+impl LogLineView {
+    pub fn new(l: &LogLine) -> Self {
+        Self {
+            time: l.time.clone(),
+            level: l.level.clone(),
+            target: l.target.clone(),
+            message: l.message.clone(),
+            fields: l.fields.clone(),
+        }
+    }
+}
+
+impl AgentRunView {
+    pub fn new(traced: &TracedRun) -> Self {
+        let r = &traced.record;
+        let mut steps: Vec<StepView> = r.steps.iter().map(StepView::new).collect();
+        steps.sort_by_key(|s| s.seq);
+        Self {
+            plan_seq: traced.plan_seq,
+            limit_hit: traced.limit_hit.clone(),
+            logs: traced.logs.iter().map(LogLineView::new).collect(),
+            run_id: r.run_id,
+            turn: r.turn,
+            message_id: r.message_id,
+            started_at: timestamp(r.started_at),
+            elapsed_ms: r.elapsed_ms,
+            outcome: r.outcome.clone(),
+            model: r.model.clone(),
+            tool_calls: r.tool_calls,
+            model_calls: r.model_calls,
+            repair_rounds: r.repair_rounds,
+            prompt_tokens: r.prompt_tokens,
+            completion_tokens: r.completion_tokens,
+            steps,
+        }
+    }
+}
+
+/// The `200` of section 5.14.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationView {
+    pub id: Uuid,
+    pub title: String,
+    pub user_id: Uuid,
+    pub owner_name: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub messages: Vec<AgentMessageView>,
+    pub runs: Vec<AgentRunView>,
+}
+
+impl AgentConversationView {
+    pub fn new(c: &TracedConversationDetail) -> Self {
+        Self {
+            id: c.id,
+            title: c.title.clone(),
+            user_id: c.user_id,
+            owner_name: c.owner_name.clone(),
+            created_at: timestamp(c.created_at),
+            updated_at: timestamp(c.updated_at),
+            messages: c.messages.iter().map(AgentMessageView::new).collect(),
+            runs: c.runs.iter().map(AgentRunView::new).collect(),
+        }
+    }
+}
+
+/// Section 5.15 `planSeconds`, `turnSeconds`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PercentilesView {
+    pub p50: Option<f64>,
+    pub p90: Option<f64>,
+}
+
+impl PercentilesView {
+    fn new(p: Option<Percentiles>) -> Self {
+        Self {
+            p50: p.map(|p| p.p50),
+            p90: p.map(|p| p.p90),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HourView {
+    pub hour: String,
+    pub plans: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallsView {
+    pub total: u64,
+    pub well_formed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairRoundsView {
+    pub total: u64,
+    pub runs_with_repairs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleCountView {
+    pub rule: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViolationsView {
+    pub total: u64,
+    pub by_rule: Vec<RuleCountView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitStopsView {
+    pub tool_calls: u64,
+    pub deadline: u64,
+    pub repairs: u64,
+    pub plan_spent: u64,
+    pub server_schedule: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutcomeCountView {
+    pub outcome: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TokensView {
+    pub prompt: u64,
+    pub completion: u64,
+}
+
+/// Section 5.15 `spend`: integer micro-USD.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendView {
+    pub window_micro_usd: i64,
+    pub month_micro_usd: i64,
+    pub cap_micro_usd: i64,
+}
+
+/// Section 5.15 `slo` (agent.md 4.11).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SloView {
+    pub turn_seconds: u32,
+    pub target_percent: u32,
+    pub window_minutes: u32,
+    pub min_turns: u32,
+    pub turns_in_window: u64,
+    pub within_percent: Option<f64>,
+    pub breached: bool,
+}
+
+/// The `200` of section 5.15.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMetricsView {
+    pub from: String,
+    pub to: String,
+    pub hours: u32,
+    pub turns: u64,
+    pub plans: u64,
+    pub plans_per_hour: Vec<HourView>,
+    pub plan_seconds: PercentilesView,
+    pub turn_seconds: PercentilesView,
+    pub tool_calls: ToolCallsView,
+    pub repair_rounds: RepairRoundsView,
+    pub violations_blocked: ViolationsView,
+    pub limit_stops: LimitStopsView,
+    pub outcomes: Vec<OutcomeCountView>,
+    pub tokens: TokensView,
+    pub spend: SpendView,
+    pub slo: SloView,
+}
+
+impl AgentMetricsView {
+    pub fn new(m: &Metrics) -> Self {
+        Self {
+            from: timestamp(m.from),
+            to: timestamp(m.to),
+            hours: m.hours,
+            turns: m.turns,
+            plans: m.plans,
+            plans_per_hour: m
+                .plans_per_hour
+                .iter()
+                .map(|(hour, plans)| HourView {
+                    hour: timestamp(*hour),
+                    plans: *plans,
+                })
+                .collect(),
+            plan_seconds: PercentilesView::new(m.plan_seconds),
+            turn_seconds: PercentilesView::new(m.turn_seconds),
+            tool_calls: ToolCallsView {
+                total: m.tool_calls_total,
+                well_formed: m.tool_calls_well_formed,
+            },
+            repair_rounds: RepairRoundsView {
+                total: m.repair_rounds_total,
+                runs_with_repairs: m.runs_with_repairs,
+            },
+            violations_blocked: ViolationsView {
+                total: m.violations_blocked_total,
+                by_rule: m
+                    .violations_by_rule
+                    .iter()
+                    .map(|(rule, count)| RuleCountView {
+                        rule: rule.clone(),
+                        count: *count,
+                    })
+                    .collect(),
+            },
+            limit_stops: LimitStopsView {
+                tool_calls: m.limit_stops.tool_calls,
+                deadline: m.limit_stops.deadline,
+                repairs: m.limit_stops.repairs,
+                plan_spent: m.limit_stops.plan_spent,
+                server_schedule: m.limit_stops.server_schedule,
+            },
+            outcomes: m
+                .outcomes
+                .iter()
+                .map(|(outcome, count)| OutcomeCountView {
+                    outcome: outcome.clone(),
+                    count: *count,
+                })
+                .collect(),
+            tokens: TokensView {
+                prompt: m.prompt_tokens,
+                completion: m.completion_tokens,
+            },
+            spend: SpendView {
+                window_micro_usd: m.window_micro_usd,
+                month_micro_usd: m.month_micro_usd,
+                cap_micro_usd: m.cap_micro_usd,
+            },
+            slo: SloView {
+                turn_seconds: m.slo.turn_seconds,
+                target_percent: m.slo.target_percent,
+                window_minutes: m.slo.window_minutes,
+                min_turns: m.slo.min_turns,
+                turns_in_window: m.slo_status.turns_in_window,
+                within_percent: m.slo_status.within_percent,
+                breached: m.slo_status.breached,
+            },
+        }
+    }
+}
+
+/// Section 5.16 Alert.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertView {
+    pub id: Uuid,
+    pub rule: String,
+    pub fired_at: String,
+    pub resolved_at: Option<String>,
+    pub value_percent: f64,
+    pub target_percent: u32,
+    pub turn_seconds: u32,
+    pub window_minutes: u32,
+    pub turns_in_window: u64,
+    pub run_id: Uuid,
+    pub notified: bool,
+}
+
+impl AlertView {
+    pub fn new(a: &AlertRecord) -> Self {
+        Self {
+            id: a.id,
+            rule: a.rule.clone(),
+            fired_at: timestamp(a.fired_at),
+            resolved_at: a.resolved_at.map(timestamp),
+            value_percent: a.value_percent,
+            target_percent: a.target_percent,
+            turn_seconds: a.turn_seconds,
+            window_minutes: a.window_minutes,
+            turns_in_window: a.turns_in_window,
+            run_id: a.run_id,
+            notified: a.notified,
+        }
+    }
+}
+
+/// Section 5.17: one planning session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSessionView {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub user_name: Option<String>,
+    pub mode: Option<&'static str>,
+    pub opened_at: String,
+    pub saved_at: Option<String>,
+    pub elapsed_ms: Option<i64>,
+    pub edits: Option<i64>,
+    pub checks_with_violations: i64,
+    pub violations_seen: i64,
+    pub rejected_saves: i64,
+    pub violations_blocked: i64,
+    pub agent_violations_blocked: i64,
+    pub itinerary_id: Option<Uuid>,
+    pub conversation_id: Option<Uuid>,
+}
+
+impl PlanSessionView {
+    pub fn new(l: &ListedSession) -> Self {
+        let s = &l.session;
+        Self {
+            id: s.id,
+            user_id: s.user,
+            user_name: l.user_name.clone(),
+            mode: s.mode.map(crate::sessions::Mode::as_str),
+            opened_at: timestamp(s.opened_at),
+            saved_at: s.saved_at.map(timestamp),
+            elapsed_ms: s.elapsed_ms,
+            edits: s.edits,
+            checks_with_violations: s.checks_with_violations,
+            violations_seen: s.violations_seen,
+            rejected_saves: s.rejected_saves,
+            violations_blocked: s.violations_blocked,
+            agent_violations_blocked: s.agent_violations_blocked,
+            itinerary_id: s.itinerary_id,
+            conversation_id: s.conversation_id,
+        }
+    }
+}
+
+/// Section 5.17 `medianSeconds`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct MedianSecondsView {
+    pub agent: Option<f64>,
+    pub manual: Option<f64>,
+}
+
+/// The `200` of section 5.17.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSessionsView {
+    pub from: String,
+    pub to: String,
+    pub hours: u32,
+    pub sessions: Vec<PlanSessionView>,
+    pub median_seconds: MedianSecondsView,
+    pub agent_to_manual: Option<f64>,
+}
+
+/// The median of `ms` in seconds; `None` when empty.
+fn median_seconds(mut ms: Vec<i64>) -> Option<f64> {
+    ms.sort_unstable();
+    let n = ms.len();
+    let mid = n / 2;
+    // Milliseconds of one session fit an f64 exactly (far below 2^53).
+    let value = if n % 2 == 1 {
+        *ms.get(mid)? as f64
+    } else {
+        let low = *ms.get(mid.checked_sub(1)?)? as f64;
+        let high = *ms.get(mid)? as f64;
+        (low + high) / 2.0
+    };
+    Some(value / 1000.0)
+}
+
+impl PlanSessionsView {
+    pub fn new(from: DateTime<Utc>, to: DateTime<Utc>, hours: u32, list: &[ListedSession]) -> Self {
+        let saved_ms = |mode: crate::sessions::Mode| {
+            list.iter()
+                .filter(|l| l.session.mode == Some(mode))
+                .filter_map(|l| l.session.elapsed_ms)
+                .collect::<Vec<i64>>()
+        };
+        let agent = median_seconds(saved_ms(crate::sessions::Mode::Agent));
+        let manual = median_seconds(saved_ms(crate::sessions::Mode::Manual));
+        Self {
+            from: timestamp(from),
+            to: timestamp(to),
+            hours,
+            sessions: list.iter().map(PlanSessionView::new).collect(),
+            median_seconds: MedianSecondsView { agent, manual },
+            agent_to_manual: match (agent, manual) {
+                (Some(a), Some(m)) if m > 0.0 => Some(a / m),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// A body of `POST /me/business-application` that passed section 4.2 (strings trimmed).
@@ -254,6 +794,11 @@ pub struct ReportReview {
 pub struct NewPlaceReport {
     pub reason: PlaceReportReason,
     pub detail: Option<String>,
+    /// `itineraryId` of the body; the handler checks the caller can read it.
+    pub itinerary_id: Option<Uuid>,
+    /// The agent conversation of that itinerary, filled in by the handler from the stored
+    /// itinerary. The body never sets it.
+    pub conversation_id: Option<Uuid>,
 }
 
 /// A body of 5.12 that passed its rules.
@@ -432,8 +977,25 @@ pub fn parse_place_report(obj: &Map<String, Value>) -> Result<NewPlaceReport, Ve
     if reason == Some(PlaceReportReason::Other) && matches!(detail, Ok(None)) {
         errors.push(field_error("/detail", "is required with \"other\""));
     }
+    let itinerary_id = match obj.get("itineraryId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v
+                .as_str()
+                .and_then(crate::agent::model::parse_conversation_id);
+            if id.is_none() {
+                errors.push(field_error("/itineraryId", "must be null or a UUID"));
+            }
+            id
+        }
+    };
     match (reason, detail) {
-        (Some(reason), Ok(detail)) if errors.is_empty() => Ok(NewPlaceReport { reason, detail }),
+        (Some(reason), Ok(detail)) if errors.is_empty() => Ok(NewPlaceReport {
+            reason,
+            detail,
+            itinerary_id,
+            conversation_id: None,
+        }),
         _ => Err(errors),
     }
 }

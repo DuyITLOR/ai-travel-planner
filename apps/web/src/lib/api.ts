@@ -29,6 +29,8 @@ const KNOWN_SLUGS = new Set<string>([
 /**
  * Lỗi api trả về (RFC 9457): `slug` là phần cuối của `type`, `pointers` là các trường sai,
  * `detail` là câu api viết cho lần lỗi này (chỉ hiện cho lỗi 4xx mà client không biết `type`).
+ * `extra`: các thành viên thêm mà contract đặt tên (`current` của `409 itinerary-conflict`, ...),
+ * chưa parse: người đọc parse bằng schema của nó.
  */
 export class ApiProblem extends Error {
   constructor(
@@ -36,10 +38,14 @@ export class ApiProblem extends Error {
     readonly slug: string,
     readonly pointers: string[] = [],
     readonly detail: string = '',
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(`api ${status} ${slug}`);
   }
 }
+
+/** Thành viên chuẩn của một problem; mọi thành viên khác vào `ApiProblem.extra`. */
+const STANDARD_MEMBERS = new Set(['type', 'title', 'status', 'detail', 'instance', 'errors']);
 
 function readProblem(status: number, body: unknown): ApiProblem {
   const obj: Record<string, unknown> = typeof body === 'object' && body !== null ? { ...body } : {};
@@ -55,7 +61,10 @@ function readProblem(status: number, body: unknown): ApiProblem {
           : [],
       )
     : [];
-  return new ApiProblem(status, slug, pointers, detail);
+  const extra = Object.fromEntries(
+    Object.entries(obj).filter(([key]) => !STANDARD_MEMBERS.has(key)),
+  );
+  return new ApiProblem(status, slug, pointers, detail, extra);
 }
 
 type Schema<T> = { parse: (value: unknown) => T };
@@ -68,6 +77,8 @@ type CallOptions = {
   signal?: AbortSignal;
   /** `Idempotency-Key` header: created once per user action and reused for its retries. */
   idempotencyKey?: string;
+  /** Server only: keep the answer this many seconds (Next's data cache) instead of `no-store`. */
+  revalidate?: number;
 };
 
 /**
@@ -90,7 +101,7 @@ export async function apiCall<T>(
   method: string,
   path: string,
   schema: Schema<T> | null,
-  { token, body, signal, idempotencyKey }: CallOptions = {},
+  { token, body, signal, idempotencyKey, revalidate }: CallOptions = {},
 ): Promise<T | void> {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
@@ -101,7 +112,7 @@ export async function apiCall<T>(
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-    cache: 'no-store',
+    ...(revalidate === undefined ? { cache: 'no-store' as const } : { next: { revalidate } }),
     signal,
   });
   if (!res.ok) {

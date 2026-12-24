@@ -953,6 +953,21 @@ pub struct Violation {
     pub limit_vnd: Option<i64>,
 }
 
+/// Section 4.5 "Ngày lễ": the RuleWarning of a trip day that is a public holiday named `name`.
+/// `day` is `YYYY-MM-DD`; the message shows it as `dd/mm`.
+pub fn public_holiday_warning(day: &str, name: &str) -> Violation {
+    let shown = parse_day(day).map_or_else(|| day.to_string(), |d| d.format("%d/%m").to_string());
+    Violation {
+        rule: "public-holiday",
+        message: format!(
+            "Ngày {shown} là ngày lễ ({name}): nhiều nơi đông hơn, giờ mở có thể khác."
+        ),
+        place_id: None,
+        amount_vnd: None,
+        limit_vnd: None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleReply {

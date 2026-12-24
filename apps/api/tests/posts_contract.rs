@@ -277,7 +277,7 @@ async fn s1_es256_token_from_the_project_keys_signs_in() {
         res.json,
         json!({
             "id": LINH, "displayName": "Linh", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": false, "isAdmin": false
+            "isVerifiedBusiness": false, "isAdmin": false, "isObserver": false
         })
     );
 }
@@ -996,7 +996,7 @@ async fn s4_8_profile() {
         res.json,
         json!({
             "id": SHOP, "displayName": "Phở Hoà", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": true, "isAdmin": false
+            "isVerifiedBusiness": true, "isAdmin": false, "isObserver": false
         })
     );
     let head = send(&app(), Method::HEAD, "/me", Some(SHOP), None).await;
@@ -1026,7 +1026,7 @@ async fn s4_9_changes_only_the_fields_sent() {
         res.json,
         json!({
             "id": LINH, "displayName": "Linh Nguyễn", "bio": null, "avatarPath": null,
-            "isVerifiedBusiness": false, "isAdmin": false
+            "isVerifiedBusiness": false, "isAdmin": false, "isObserver": false
         })
     );
 

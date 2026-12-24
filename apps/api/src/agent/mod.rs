@@ -10,5 +10,8 @@ pub mod prompt_log;
 pub mod run;
 pub mod store;
 pub mod tools;
+pub mod trace;
+pub mod trace_pg;
+pub mod trace_store;
 pub mod turns;
 pub mod validator;

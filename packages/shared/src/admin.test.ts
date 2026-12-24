@@ -191,6 +191,21 @@ describe('Post và Profile sau F9 (docs/contract/posts.md)', () => {
   });
 });
 
+describe('observer chỉ đọc (docs/contract/posts.md mục 3, admin.md 5.13–5.18)', () => {
+  it('Profile của contract có isObserver', () => {
+    const section = posts.slice(posts.indexOf('### Profile'), posts.indexOf('## 4. Endpoint'));
+    expect(section).toContain('"isObserver": false');
+  });
+
+  it('đọc isObserver tách khỏi isAdmin, thiếu là false', () => {
+    const me = Profile.parse({ ...author, bio: null, isAdmin: false, isObserver: true });
+    expect(me.isObserver).toBe(true);
+    expect(me.isAdmin).toBe(false);
+    expect(Profile.parse({ ...author, bio: null, isAdmin: true }).isObserver).toBe(false);
+    expect(Profile.safeParse({ ...author, bio: null, isObserver: 'true' }).success).toBe(false);
+  });
+});
+
 describe('báo sai thông tin địa điểm (mục 4.3, 5.11, 5.12)', () => {
   it('lỗi web gửi khớp bảng của contract', () => {
     const section = admin.slice(admin.indexOf('### 4.3'), admin.indexOf('## 5. Admin'));

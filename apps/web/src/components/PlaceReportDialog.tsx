@@ -10,8 +10,17 @@ import styles from './notebookActions.module.css';
 /**
  * Nút "Báo sai thông tin" và hộp thoại báo một địa điểm sai (docs/contract/admin.md mục 4.3): một
  * lỗi và ghi chú. Admin xem ở /admin/reports rồi tự sửa dữ liệu. Chỉ hiện cho người đã đăng nhập.
+ * `itineraryId`: báo từ một lịch đã lưu ("Báo từ một lịch"), admin lần ra lượt Agent đã dựng lịch.
  */
-export function PlaceReportDialog({ placeId, placeName }: { placeId: string; placeName: string }) {
+export function PlaceReportDialog({
+  placeId,
+  placeName,
+  itineraryId,
+}: {
+  placeId: string;
+  placeName: string;
+  itineraryId?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const errorId = useId();
@@ -61,6 +70,7 @@ export function PlaceReportDialog({ placeId, placeName }: { placeId: string; pla
           className={styles.dialogForm}
         >
           <input type="hidden" name="placeId" value={placeId} />
+          {itineraryId && <input type="hidden" name="itineraryId" value={itineraryId} />}
           <div className={styles.dialogHead}>
             <h2 id={titleId} className={`${styles.dialogTitle} ${lora.className}`}>
               Báo sai thông tin {placeName}

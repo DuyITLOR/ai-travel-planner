@@ -54,15 +54,15 @@ async function AccountCard({ user }: { user: SessionUser }) {
       email={user.email ?? ''}
       name={me?.displayName || accountName(user)}
       avatarSrc={avatarUrl(SUPABASE_URL, me?.avatarPath ?? null)}
-      isAdmin={me?.isAdmin ?? false}
+      isAdmin={(me?.isAdmin ?? false) || (me?.isObserver ?? false)}
     />
   );
 }
 
-/** Mục Quản trị của thanh bên, chỉ cho admin. Cùng `GET /me` (đã cache) với thẻ tài khoản. */
+/** Mục Quản trị của thanh bên, cho admin và người quan sát (họ vào `/admin/agent`). Cùng `GET /me` (đã cache) với thẻ tài khoản. */
 async function AdminNavLink() {
   const me = await fetchMe().catch(() => null);
-  if (!me?.isAdmin) return null;
+  if (!me?.isAdmin && !me?.isObserver) return null;
   return (
     <NavLink href={ADMIN_PATH} className={styles.navLink}>
       <ShieldIcon size={22} />

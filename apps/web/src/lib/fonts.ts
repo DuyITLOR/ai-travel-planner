@@ -1,4 +1,11 @@
-import { Be_Vietnam_Pro, Lora } from 'next/font/google';
+import { Be_Vietnam_Pro, Inter, Lora } from 'next/font/google';
+
+/** Font của khu quản trị: chữ giao diện gọn, số đều cột (`tabular-nums`); đủ dấu tiếng Việt. */
+export const inter = Inter({
+  subsets: ['latin', 'vietnamese'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
+});
 
 /** Font của bản thiết kế UI; đủ dấu tiếng Việt. */
 export const beVietnamPro = Be_Vietnam_Pro({

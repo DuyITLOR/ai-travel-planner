@@ -173,6 +173,7 @@ impl InMemoryPostStore {
                 avatar_path: None,
                 is_verified_business,
                 is_admin: false,
+                is_observer: false,
             },
         );
     }
@@ -181,6 +182,13 @@ impl InMemoryPostStore {
     pub fn set_admin(&self, id: Uuid, is_admin: bool) {
         if let Some(p) = self.lock().profiles.get_mut(&id) {
             p.is_admin = is_admin;
+        }
+    }
+
+    /// What `update public.profiles set is_observer = ...` does in Postgres.
+    pub fn set_observer(&self, id: Uuid, is_observer: bool) {
+        if let Some(p) = self.lock().profiles.get_mut(&id) {
+            p.is_observer = is_observer;
         }
     }
 

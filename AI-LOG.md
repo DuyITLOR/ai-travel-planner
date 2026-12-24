@@ -4,18 +4,21 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 
 ## Tools
 
-| Tool                   | Used for                                                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                                                    |
-| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, the fixes after a trial grading, these hand-in documents |
-| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run                              |
-| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)                                 |
-| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                                                     |
-| Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                            |
-| Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                          |
-| Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                      |
-| Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                           |
-| Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                  |
+| Tool                   | Used for                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code (Opus 5.5) | PA#2: reading the brief and rubric, `CLAUDE.md`, CI, the save-plan contract, its code and tests                                                              |
+| Claude Code (Opus 5.5) | PA#3 (Dâng): groups (F4), its review and fixes, saving an itinerary into a group, merges, the fixes after a trial grading, these hand-in documents           |
+| Claude Code (Opus 5.5) | PA#3 (Đạt): the planning agent, its tools and limits, chat history, saved itineraries, the agent CLI and the eval run                                        |
+| Claude Code            | PA#3 (Duy): harness skills and hooks, the explore map, weather (F6), the sidebar, deploy and CD, the notebook (F3)                                           |
+| ChatGPT                | PA#3 (Duy): the two illustrations of the redesign (sidebar and explore banner)                                                                               |
+| Claude Code (Opus 5.5) | PA#4: own eval requests, the CI eval job, tests of the fixed rules and the human gate, the interest-code filter, PA4.md                                      |
+| Claude Code            | PA#4 (Đạt): CI back on GitHub-hosted runners, CD kept on the VPS (PR #79)                                                                                    |
+| Claude Code (Opus 5.5) | PA#4 (Duy): grading round 2, the bounded ranking retries of the agent command                                                                                |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): F9-01 admin review of promo posts, business applications and companion reports; its review, fixes and checks                                     |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): the admin area's own layout, the agent run trace and the admin agent log (criterion 3); its plan review, fixes and checks                        |
+| Claude Code (Opus 5.5) | PA#5 (Đạt): logs, dashboard, SLO and alert, the remaining scope, stored logs and `/admin/logs`, the observer account, the post-mortem, the comparison script |
+| Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
+| Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                            |
 
 ## Data that leaves our system
 
@@ -1267,6 +1270,81 @@ red-team report against the target's code at its `pa3` tag.
 - **Rejected:** keeping the promo feed readable to everyone while pending (brief scope 9 says approved by an
   admin), and hiding a profile by turning `is_public` off (the user could turn it back on).
 
+## 2026-12-23 — PA#5: agent run trace and the admin agent log (Đạt)
+
+**Tool:** Claude Code (Opus 5.5): plan, contract and review in the main session, an implementer subagent for the
+code, and a fresh reviewer subagent that challenged the plan before any code.
+
+- **Asked for:** a place in `/admin` to read every agent conversation and, per turn, a trace with ids, so that the
+  rubric's criterion 3 ("find every log line for that run by one id; open its trace … each tool call, each model
+  call, each repair round, and the final validator run") can be shown on a page we built. Also: the admin area as
+  its own screen with its own sidebar, not the member sidebar.
+- **Built:** the `(admin)` route group with its own layout and dark sidebar; `docs/contract/agent.md` 4.10 and
+  `admin.md` 5.11, 5.12 (committed alone, `4cc1b48`); the migration `20261223084124_create_agent_runs.sql` (one row
+  per turn, steps in `jsonb`, RLS on with no policy); a `run_id` per turn carried by every log line of the turn
+  (`agent_turn` span), the trace recorder in `agent/run.rs`, the trace store, `GET /admin/agent-conversations` and
+  `/{id}`; the Zod schemas; the pages `/admin/agent` (search by conversation id or run id) and its detail with the
+  step timeline.
+- **Changed after the plan review** (the reviewer read the code, not our reasoning): `run.rs`'s own tests call
+  `schedule` directly, so the signatures were kept and the trace rides in `Stats` (no existing test edited);
+  `save_quietly` threw away the saved message id the trace needs; routes are registered in `routes/mod.rs`, not
+  `lib.rs`; the model name comes from config instead of a new `ChatModel` method; one table instead of two.
+- **Changed after the implementation** (what the assistant got wrong, caught by reading its report against the
+  contract): a schedule tool call was marked "correct structure" whenever its arguments were a JSON object, so
+  `get_menu {"placeId":5}` counted as correct and the share of well-formed calls would have read 100% whatever the
+  model sent. It now uses each tool's own argument check (`ScheduleContext::check_args`); a missing forecast is
+  still a correct call. And the planner's searches each got an equal share of the batch's time, a made-up number;
+  each search is now timed (`aae3018`). New test `s4_10_a_schedule_tool_with_bad_arguments_is_structure_not_ok`
+  fails on the old code.
+- **Checked:** the four CI commands (api tests incl. `admin_agent_trace_contract` 10 and `agent_trace` 7, shared 181,
+  web 389); `s4_10_trace_and_admin_json_carry_no_email` scans the trace and the admin JSON for the caller's email;
+  the log-capture test checks `run_id` on the turn's lines.
+- **Pushed to the cloud database (asked first):** `supabase db push` failed on CLI 3.5.0 (`[inbucket]` in
+  `config.toml` is no longer supported), so the migration ran in the Supabase SQL editor inside one transaction
+  with its row in `supabase_migrations.schema_migrations`; checked afterwards: table present, RLS on, 0 policies,
+  `authenticated` cannot select.
+- **Rejected:** storing the trace inside the chat message `payload` (members could read it through RLS);
+  `structureOk` read from `{"error"}` in a tool's answer (a day without forecast is not a malformed call).
+- **Not done yet (criterion 3):** JSON log lines (a `tracing-subscriber` feature, a dependency change), the
+  dashboard, the SLO and its alert, model spend.
+
+## 2026-12-23 — PA#5: logs, dashboard, SLO and alert (Đạt)
+
+**Tool:** Claude Code (Opus 5.5): gap check against the rubric, plan and contract in the main session, a fresh
+reviewer subagent that challenged the plan, an implementer subagent for the code, then a real run of both services.
+
+- **Asked for:** "is observability enough for PA#5?" It was not: the trace existed, but criterion 3 also asks for
+  structured logs findable by one id, a dashboard (plans per hour, time per plan p50/p90, share of well-formed tool
+  calls, repair rounds, violations blocked, model spend against the cap) and an SLO with an alert that has fired.
+- **Built:** contract `agent.md` 4.10 additions and 4.11, `admin.md` 5.13, 5.14 (committed alone, `4c5381e`); the
+  migration `20261223145154_agent_runs_logs_and_alerts.sql` (`plan_seq`, `limit_hit`, `logs` on `agent_runs`; table
+  `agent_alerts` with one open alert per rule enforced by a unique partial index); JSON log lines on stdout written by
+  our own `tracing` layer (no new crate; `LOG_FORMAT=text` for local reading); each turn's log lines kept with its run
+  (`RunLogLayer`, at most 200 lines of 2 KiB); `limitHit` and `planSeq` per turn; metrics and the SLO computed by pure
+  functions in `observe/`; the alert fired after a turn is recorded, with an optional Discord webhook; spend in
+  integer micro-USD from token counts and configured prices; the page `/admin/metrics` and the run logs in the trace;
+  `docs/observability.md`.
+- **Changed after the plan review:** two turns finishing together could open two alerts (now `insert … on conflict
+do nothing` against the unique index, webhook only when a row comes back); the log-capture wiring was unspecified
+  (now one `RunLogs` handle shared by the layer and `AppState`, `LOG_FORMAT` read before `Config`); `limit_hit` keeps
+  the first cause, so a later `server-schedule` never hides `tool-calls` or `deadline`; one metrics implementation in
+  Rust instead of SQL plus Rust.
+- **Decided:** `ownerName` stays in the admin JSON. The rubric's rule is about a name inside a logged prompt; the
+  admin page is not a log, and removing it meant editing an existing test. The log lines and the trace carry no
+  name, email or typed text, and a test scans for the email.
+- **Checked:** the four CI commands (shared 191, web 389, api all green incl. `admin_observability_contract`,
+  `slo_alert`, `agent_run_logs`). Migration run in the Supabase SQL editor (CLI 3.5.0 still fails on `[inbucket]`),
+  inside one transaction with its `schema_migrations` row; verified: the three columns exist, `agent_alerts` has RLS
+  on, 0 policies, `authenticated` cannot select.
+- **Real run (both services on localhost, api started with `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1`):** one suggest turn
+  from `/itinerary`. stdout showed JSON lines with the same `run_id` and `conversation_id`; `/admin/agent/{id}` showed
+  the run, its model step and its 3 log lines; `/admin/metrics` showed 1 turn, 2.8 s p50/p90, SLO 0% "Vi phạm"; the
+  alert `turn-latency` fired (`WARN slo alert fired`, row in `agent_alerts`, listed under "Lịch sử alert", webhook not
+  sent because none is configured). The turn itself failed: the LLM gateway answered **401 Unauthorized** with the key
+  in the local `apps/api/.env`, so no plan, tool call or repair round could be shown from a live run yet.
+- **Left open:** that test alert is open in the cloud database; it closes on its own once the SLO holds again over a
+  window, or by hand. The gateway key needs replacing before the demo. The api was restarted with the default SLO.
+
 ## 2026-12-23 — PA#5: report wrong information of a place (Dâng)
 
 **Tool:** Claude Code (Opus 5.6).
@@ -1288,7 +1366,7 @@ red-team report against the target's code at its `pa3` tag.
 **Tool:** Claude Code (Opus 5.6): a plan checked by a fresh subagent, an implementer subagent, then two rounds of
 review by subagents that had not written the code.
 
-- **Built:** `docs/contract/companions.md` 4.6, the migration `20261224090000_search_companions.sql`,
+- **Built:** `docs/contract/companions.md` 4.6, the migration `20261224130000_search_companions.sql`,
   `GET /companions/search`, the Zod schemas, and the search box on `/companions`.
 - **Decided by us:** search covers everyone who is public, not only the 20 suggestions. It leaves out blocks in
   either direction and people an admin hid. Results carry no score, so a search never calls the model.
@@ -1306,3 +1384,122 @@ review by subagents that had not written the code.
   the page against a copy of that database with mock people; the page states in headless Chrome at 390 px and
   1280 px against a fake api.
 - **Not checked:** the suggestions scored by the model beside the search, and the page in a browser other than Chrome.
+
+## 2026-12-23 — PA#5: admin console style (Đạt)
+
+**Tool:** Claude Code (Opus 5.5), in the main session; checked in Chrome against the local api and web.
+
+- **Asked for:** an admin area that looks like a professional console and clearly not like the member app.
+- **Built:** `(admin)/admin/admin.module.css` rewritten on the same class names, so no page logic changed: Inter
+  (`lib/fonts.ts`, Vietnamese subset), slate/blue tokens set on the admin `.shell` only, dark sidebar with a side
+  marker for the open item, small radii, KPI cards (label above the number, tabular figures), segmented tabs,
+  uppercase table heads, a dark console for the run logs and payloads; a sticky top bar with the breadcrumb
+  "Bảng quản trị / <mục>" (`AdminCrumb.tsx`) instead of the big serif "Quản trị"; a title on the overview page.
+- **Changed after looking at it in Chrome:** the title sat on the right next to the account card (the app's
+  `.topbar` rule won on load order; now `.topbar.topbar`), and the account name was painted link-blue by the new
+  `.shell[data-sidebar] a` rule (removed; the top bar's links keep the text colour).
+- **Checked:** web typecheck, lint, 397 tests; the overview, metrics, agent trace and reports pages at desktop
+  width. Not checked: phone width (Chrome refused to resize the window below the desktop size).
+
+## 2026-12-24 — PA#5: editing together, report → run log, holidays, version footer, planning sessions (Đạt)
+
+**Tool:** Claude Code (Opus 5.5), as the implementer of `docs/plans/pa5-remaining-scope.md` (its "Challenge" section
+wins where it differs).
+
+- **Asked for:** the remaining PA#5 gaps: members edit a group itinerary with a version check, a place report filed
+  from an itinerary reaches the agent run that built it, a `public-holiday` warning for any date, the api commit in
+  the footer, and planning sessions (time from opening a request to Save) for the admin.
+- **Built:** contracts first (`itineraries.md` 4.5, 4.8, `itinerary-conflict`; `agent.md` 4.5 "Ngày lễ"; `admin.md`
+  4.3, 5.11 `?conversationId=`, 5.17); one migration (`version`, `updated_by` set by a trigger that refuses a
+  non-saver moving the row, member policies, report link columns, two reasons, `plan_sessions`); Rust stores,
+  handlers and 5 new test files; Zod schemas; web: Sửa for members with the 409 warning (Xem bản mới / Giữ bản
+  của tôi), the report dialog sends `itineraryId`, the admin "Phiên lập lịch" page and "Báo cáo từ lịch này",
+  the footer version in `<Suspense>`.
+- **Done differently:** `AdminStore` got a new defaulted method for `?conversationId=` instead of a changed
+  `place_reports` signature (a test file implements the trait); the agent's edits are counted in the wizard
+  ("Chọn lại điểm", "Dựng lại"), `DraftReview` is unchanged; `main.rs` unchanged (`AppState::new` wires the
+  session store).
+- **Checked:** `pnpm format && pnpm lint && pnpm typecheck && pnpm test` green (836 Rust, 205 shared, 416 web tests).
+  The migration and the screens were checked afterwards (next entry).
+
+## 2026-12-24 — PA#5: migration, browser check, post-mortem and the manual-vs-agent tooling (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session; Claude in Chrome for the Supabase SQL editor and the screens.
+
+- **Migration:** `20261223162404_pa5_scope.sql` read in full before running it (additive only; the trigger skips
+  rows changed by a foreign key cascade). Pre-check in the SQL editor: not applied yet, `place_reports_reason_check`
+  and `private.is_trip_member` exist. Run in one transaction with its `schema_migrations` row. Verified: 2 new
+  columns on `itineraries` and on `place_reports`, the trigger, 3 member policies, `plan_sessions` with RLS on,
+  0 policies, `authenticated` cannot select it, every existing itinerary at version 1.
+- **Browser check (local web and api, production database):** `/itinerary` opened → `plan session opened`; a manual
+  plan on 1 Jan 2027 showed the holiday warning before and after Save; Save → `plan session saved` (mode, elapsed,
+  edits); the same plan opened in two tabs, saved in tab A (version 2), then saved from tab B → the conflict
+  warning naming who saved and when, with **Xem bản mới** / **Giữ bản của tôi**, nothing overwritten; a stop of an
+  agent plan reported as `too_far` → `place report filed` line, the admin list's **Xem nhật ký Agent** link, and
+  **Báo cáo từ lịch này (1)** on that run; `/admin/sessions` listed both sessions; footer "Phiên bản local". At
+  390 px no page scrolls sideways (measured in a 390 px frame; Chrome would not shrink the window).
+- **Changed (the assistant got it wrong, caught by a log line):** the implementer counted an edit on every change
+  of the title, request, days or target, i.e. every keystroke, and once more from React's double effect run in
+  development. The first `plan session saved` line said `"edits":27` for one added stop and one ticket. Now only a
+  change of the schedule counts, compared with the previous value; the rerun logged `"edits":2`.
+- **Changed (found by reading the saved row):** a plan started for a group and switched to "Tự nhập" in the manual
+  builder still sent the group's total and lowest cap, so the solo plan was saved with a 1.000đ cap per person.
+  This was older than PA#5. The builder now drops the group fields when a plan opened for a group is switched to
+  solo; the rerun saved the 200.000đ cap typed in the form.
+- **Post-mortem:** `docs/postmortem/2026-12-13-save-skipped-pinned-places.md`, a real production bug (Save accepted a
+  schedule without the pinned places). The timeline was drafted from `git log`, the PRs and the CI and deploy runs,
+  and every entry was checked against them. The impact came from a read-only production query (appendix).
+  Detection says our latency alert would not catch it today: a schedule missing a pin is saved fast.
+- **Manual against agent:** `docs/manual-vs-agent.md` (10 requests from the dev set, alternating order) and
+  `scripts/manual-vs-agent.mjs`. The script reads `GET /admin/plan-sessions` with an admin token from the
+  environment and pairs the 20 saves with the requests in procedure order, stopping on a mode that does not match.
+  It writes the table, the raw `plan session …` lines (from `--log`), the median ratio and the verdict. It was
+  tried on made-up sessions only; the timed runs are still to do.
+- **Docs:** PA5.md filled where the facts exist (footer version, migrations by SQL editor, scope, observability,
+  SLO, the alert that fired, post-mortem link); SELF_ASSESSMENT_REPORT.md for PA#5 (the PA#4 one moved to
+  `docs/pa4/`); container name `travel-api` fixed in `docs/observability.md`.
+- **Checked:** `pnpm format:check`, `lint`, `typecheck`, `test` all green (836 Rust, 205 shared, 416 web tests).
+- **Left open:** the 10 × 2 timed runs; a working model key, then the measured cost of one plan from
+  `/admin/metrics`; tag `pa5`, deploy it and rehearse the rollback on the VM; the recording; close the rehearsal
+  alert; resolve the two `[test PA5]` place reports and delete the `[test PA5]` itinerary.
+
+## 2026-12-24 — PA#5: required version on group plans, stored logs and /admin/logs (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session, the `implementer` subagent for the log store (plan
+`docs/plans/pa5-log-search.md`); Claude in Chrome for the Supabase SQL editor.
+
+- **Changed (a review of 4.5 found it):** a `PUT` without `version` still saved over a group plan, so a client that
+  left the field out could overwrite another member's save silently, which is what part 7 must not do. Contract first
+  (`39a42db`): on a group itinerary a missing or null version is `409 itinerary-conflict`; private plans unchanged.
+  Then `180ace0`: the in-memory store and the SQL `UPDATE` (`case when $15 is null then trip_id is null else
+version = $15 end`). The old test "without version the last save wins" was replaced by two (group → 409 and nothing
+  written; private → saved as before), and three member tests now send `version: 1`.
+- **Changed (caught by CI on PR #99):** the `agent run` line written on a timeout had no `run_id`, so the trace test
+  for a timed-out turn failed in CI (run 51394075678) but not locally, depending on which line was captured
+  first. `55db9b8` adds `run_id` to that line.
+- **Logs outside a turn:** only a turn's lines were kept (with its run); a `plan session …`, `place report filed` or
+  `slo alert fired` line lived only on the container's stdout. Contract `admin.md` 5.18 and `agent.md` 4.10
+  (`0d38359`), migration `20261224090000_api_logs.sql` (`0bc90b0`), a tracing layer that sends every `INFO`+ line
+  with the UUIDs it names to `api_logs` in batches without blocking a request, deletes lines older than 14 days,
+  and `GET /admin/logs?id=&level=` (`bbc64e4`); page **Log hệ thống** linked from sessions and run pages (`46fdade`).
+  The implementer did not add the model name to each trace step in the api because that needed a test edit; the
+  page shows the run's model on each model step instead (`df9d5b2`).
+- **Migration:** read in full, run in the SQL editor in one transaction with its `schema_migrations` row. Verified:
+  applied, RLS on, 0 policies, `authenticated` cannot select, 3 indexes. A local api against the cloud database then
+  stored `plan session opened` for session `c995e7d5-…`, found by `ids @> array[…]`.
+- **Docs:** `deploy/.env.example` lists the log, price, cap, SLO and webhook variables; the post-mortem timeline
+  quotes the CI and deploy log lines it relies on, and the entry whose report was not kept says so;
+  `docs/manual-vs-agent.md` says how to repeat a request on later dates; PA5.md names the model and the cost of one
+  plan and says the rehearsal's `slo alert fired` line was not kept.
+- **Read-only access:** the only way into the observability pages was a full admin, which can also approve posts
+  and hide users. Contract (`32399cd`), migration `20261224120000_profiles_is_observer.sql` (`55c122b`, run in the
+  SQL editor; verified: applied, `authenticated` and `anon` can neither read nor update the column), the six
+  observability `GET`s accept an observer and every other admin endpoint still answers `403 not-admin`
+  (`8b2bc01`, 7 tests in `admin_observer_contract.rs`; three exact `/me` shapes in `posts_contract.rs` gained
+  `"isObserver": false`), the admin area shows an observer its four pages only (`250cdc6`). The implementer found
+  the run page loads the admin-only place reports, which would have turned the whole page into a 404 for an
+  observer; that block is not loaded for one.
+- **Comparison script:** the raw `plan session …` lines now come from `/admin/logs` (kept 14 days) instead of a
+  copy of the container's stdout, and the script stops when a request where the agent lost has no reason.
+- **Left open:** the same as the entry above, and the `[test PA5]` and "Đi chơi Thứ Tư 2026-12-30" itineraries to
+  delete.

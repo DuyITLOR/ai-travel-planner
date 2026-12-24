@@ -189,7 +189,8 @@ macro_rules! profile_json {
         "json_build_object('id', id, 'displayName', display_name, 'bio', bio,
                            'avatarPath', avatar_path,
                            'isVerifiedBusiness', is_verified_business,
-                           'isAdmin', private.is_admin())::text"
+                           'isAdmin', private.is_admin(),
+                           'isObserver', private.is_observer())::text"
     };
 }
 

@@ -25,6 +25,20 @@ export const ADMIN_PATH = '/admin';
 export const ADMIN_POSTS_PATH = `${ADMIN_PATH}/posts`;
 export const ADMIN_BUSINESSES_PATH = `${ADMIN_PATH}/businesses`;
 export const ADMIN_REPORTS_PATH = `${ADMIN_PATH}/reports`;
+/** Nhật ký Agent: cuộc chat Agent của mọi người và trace từng lượt (admin.md 5.13, 5.14). */
+export const ADMIN_AGENT_PATH = `${ADMIN_PATH}/agent`;
+export function adminAgentConversationPath(conversationId: string): string {
+  return `${ADMIN_AGENT_PATH}/${encodeURIComponent(conversationId)}`;
+}
+/** Chỉ số các lượt Agent, SLO và lịch sử alert (admin.md 5.15, 5.16). */
+export const ADMIN_METRICS_PATH = `${ADMIN_PATH}/metrics`;
+/** Phiên lập lịch: thời gian từ lúc mở yêu cầu tới lúc lưu, theo cách lập (admin.md 5.17). */
+export const ADMIN_SESSIONS_PATH = `${ADMIN_PATH}/sessions`;
+/** Dòng log của api, tìm theo một id (admin.md 5.18). */
+export const ADMIN_LOGS_PATH = `${ADMIN_PATH}/logs`;
+export function adminLogsPath(id: string): string {
+  return `${ADMIN_LOGS_PATH}?id=${encodeURIComponent(id)}`;
+}
 /** Báo cáo địa điểm: cùng trang, chọn bằng query. */
 export const ADMIN_PLACE_REPORTS_HREF = `${ADMIN_REPORTS_PATH}?kind=places`;
 /** Khám phá địa điểm, khách xem được. */

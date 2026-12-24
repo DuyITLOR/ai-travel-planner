@@ -78,16 +78,23 @@ export const PLACE_REPORT_REASONS = [
   'wrong_price',
   'wrong_hours',
   'wrong_route',
+  'too_far',
+  'not_a_good_fit',
   'other',
 ] as const;
 export type PlaceReportReason = (typeof PLACE_REPORT_REASONS)[number];
 
-/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. */
+/** Báo sai thông tin địa điểm (mục 4.3): `other` bắt buộc có ghi chú. `itineraryId`: lịch đang
+ * xem khi báo ("Báo từ một lịch"); rỗng, `null` hay thiếu là báo từ trang địa điểm (`undefined`). */
 export const PlaceReportInput = z
   .object({
     placeId: z
       .string({ invalid_type_error: 'Địa điểm không hợp lệ.' })
       .regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.'),
+    itineraryId: z
+      .union([z.literal(''), z.string().uuid('Lịch trình không hợp lệ.'), z.null()])
+      .optional()
+      .transform((v) => v || undefined),
     reason: z.enum(PLACE_REPORT_REASONS, {
       errorMap: () => ({ message: 'Chọn thông tin bị sai.' }),
     }),
@@ -258,6 +265,9 @@ export const AdminPlaceReport = z
     detail: z.string().nullable(),
     place: z.object({ id: z.string(), name: z.string() }).passthrough(),
     reporter: PostAuthor,
+    /** Mục 4.3 "Báo từ một lịch": lịch đã báo từ đó và cuộc chat Agent của nó (5.14). */
+    itineraryId: z.string().uuid().nullable().optional(),
+    conversationId: z.string().uuid().nullable().optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
     resolutionNote: z.string().nullable(),
@@ -283,3 +293,290 @@ export const AdminOverview = z
   })
   .passthrough();
 export type AdminOverview = z.infer<typeof AdminOverview>;
+
+// ---------- Nhật ký Agent (mục 5.13, 5.14; docs/contract/agent.md 4.10) ----------
+
+/** Mục 5.13: `limit` 1–100, mặc định 50 (cũng là `LIST_MAX` của apps/api/src/agent/trace_store.rs). */
+export const AGENT_CONVERSATIONS_LIMIT_MAX = 100;
+export const AGENT_CONVERSATIONS_LIMIT_DEFAULT = 50;
+
+const nonNegativeInt = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** Mục 5.13 AgentConversationSummary. `lastOutcome` là chuỗi mở. */
+export const AdminAgentConversation = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    userId: z.string(),
+    ownerName: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    messageCount: nonNegativeInt,
+    runCount: nonNegativeInt,
+    lastOutcome: z.string().nullable(),
+  })
+  .passthrough();
+export type AdminAgentConversation = z.infer<typeof AdminAgentConversation>;
+
+/** `GET /admin/agent-conversations` (mục 5.13). */
+export const AdminAgentConversations = z
+  .object({ conversations: z.array(AdminAgentConversation) })
+  .passthrough();
+export type AdminAgentConversations = z.infer<typeof AdminAgentConversations>;
+
+/**
+ * Mục 5.14: một tin như agent.md 4.7. Admin chỉ xem, nên `role`, `kind` và `payload` được đọc lỏng: một
+ * tin lạ không làm hỏng cả trang.
+ */
+export const AdminAgentMessage = z
+  .object({
+    id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    role: z.string(),
+    kind: z.string(),
+    text: z.string(),
+    payload: z.unknown(),
+    contextTokens: nonNegativeInt.nullable(),
+    createdAt: z.string(),
+  })
+  .passthrough();
+export type AdminAgentMessage = z.infer<typeof AdminAgentMessage>;
+
+/** Một bước của trace (agent.md 4.10). `kind` là chuỗi mở: web bỏ qua `kind` lạ. */
+export const AgentRunStep = z
+  .object({
+    seq: nonNegativeInt,
+    kind: z.string(),
+    name: z.string(),
+    startMs: nonNegativeInt,
+    durationMs: nonNegativeInt,
+    ok: z.boolean(),
+    detail: z.record(z.unknown()),
+  })
+  .passthrough();
+export type AgentRunStep = z.infer<typeof AgentRunStep>;
+
+/**
+ * Một dòng log của lượt (agent.md 4.10 `logs`): `level` như `INFO`, `WARN`; `fields` là các trường
+ * của dòng, đọc lỏng.
+ */
+export const AgentRunLogLine = z
+  .object({
+    time: z.string(),
+    level: z.string(),
+    target: z.string(),
+    message: z.string(),
+    fields: z.record(z.unknown()),
+  })
+  .passthrough();
+export type AgentRunLogLine = z.infer<typeof AgentRunLogLine>;
+
+/**
+ * Mục 5.14 AgentRun. `outcome` và `limitHit` là chuỗi mở; `messageId` `null` khi tin không lưu được;
+ * `planSeq` `null` với lượt ghi trước khi có kế hoạch. Ví dụ AgentRun của contract không có
+ * `planSeq`, `limitHit`, `logs`, nên ba trường này thiếu thì đọc như lượt cũ.
+ */
+export const AgentRun = z
+  .object({
+    runId: z.string(),
+    turn: z.enum(['suggest', 'schedule']),
+    messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+    startedAt: z.string(),
+    elapsedMs: nonNegativeInt,
+    outcome: z.string(),
+    model: z.string().nullable(),
+    toolCalls: nonNegativeInt,
+    modelCalls: nonNegativeInt,
+    repairRounds: nonNegativeInt,
+    promptTokens: nonNegativeInt,
+    completionTokens: nonNegativeInt,
+    steps: z.array(AgentRunStep),
+    planSeq: nonNegativeInt.nullable().default(null),
+    limitHit: z.string().nullable().default(null),
+    logs: z.array(AgentRunLogLine).default([]),
+  })
+  .passthrough();
+export type AgentRun = z.infer<typeof AgentRun>;
+
+/** `GET /admin/agent-conversations/{conversationId}` (mục 5.14). */
+export const AdminAgentConversationDetail = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    userId: z.string(),
+    ownerName: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    messages: z.array(AdminAgentMessage),
+    runs: z.array(AgentRun),
+  })
+  .passthrough();
+export type AdminAgentConversationDetail = z.infer<typeof AdminAgentConversationDetail>;
+
+// ---------- Chỉ số và alert của Agent (mục 5.15, 5.16; docs/contract/agent.md 4.11) ----------
+
+/** Mục 5.15: cửa sổ `hours` 1–168, mặc định 24 (cũng là `HOURS_*` của apps/api/src/routes/admin.rs). */
+export const AGENT_METRICS_HOURS_DEFAULT = 24;
+export const AGENT_METRICS_HOURS_MAX = 168;
+
+/** Micro-USD: số nguyên, không bao giờ số thực (agent.md 4.11). */
+const microUsd = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+/** Giây và phần trăm: số ≥ 0, có thể lẻ. */
+const nonNegative = z.number().min(0);
+
+const Percentiles = z
+  .object({ p50: nonNegative.nullable(), p90: nonNegative.nullable() })
+  .passthrough();
+
+/** `GET /admin/agent-metrics` (mục 5.15). `outcome` và `rule` là chuỗi mở. */
+export const AgentMetrics = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    turns: nonNegativeInt,
+    plans: nonNegativeInt,
+    plansPerHour: z.array(z.object({ hour: z.string(), plans: nonNegativeInt }).passthrough()),
+    planSeconds: Percentiles,
+    turnSeconds: Percentiles,
+    toolCalls: z.object({ total: nonNegativeInt, wellFormed: nonNegativeInt }).passthrough(),
+    repairRounds: z
+      .object({ total: nonNegativeInt, runsWithRepairs: nonNegativeInt })
+      .passthrough(),
+    violationsBlocked: z
+      .object({
+        total: nonNegativeInt,
+        byRule: z.array(z.object({ rule: z.string(), count: nonNegativeInt }).passthrough()),
+      })
+      .passthrough(),
+    limitStops: z
+      .object({
+        toolCalls: nonNegativeInt,
+        deadline: nonNegativeInt,
+        repairs: nonNegativeInt,
+        planSpent: nonNegativeInt,
+        serverSchedule: nonNegativeInt,
+      })
+      .passthrough(),
+    outcomes: z.array(z.object({ outcome: z.string(), count: nonNegativeInt }).passthrough()),
+    tokens: z.object({ prompt: nonNegativeInt, completion: nonNegativeInt }).passthrough(),
+    spend: z
+      .object({ windowMicroUsd: microUsd, monthMicroUsd: microUsd, capMicroUsd: microUsd })
+      .passthrough(),
+    slo: z
+      .object({
+        turnSeconds: nonNegativeInt,
+        targetPercent: nonNegativeInt,
+        windowMinutes: nonNegativeInt,
+        minTurns: nonNegativeInt,
+        turnsInWindow: nonNegativeInt,
+        withinPercent: nonNegative.max(100).nullable(),
+        breached: z.boolean(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+export type AgentMetrics = z.infer<typeof AgentMetrics>;
+
+/** Mục 5.16 Alert. `rule` là chuỗi mở; `resolvedAt` `null` khi alert còn mở. */
+export const AgentAlert = z
+  .object({
+    id: z.string(),
+    rule: z.string(),
+    firedAt: z.string(),
+    resolvedAt: z.string().nullable(),
+    valuePercent: nonNegative.max(100),
+    targetPercent: nonNegativeInt,
+    turnSeconds: nonNegativeInt,
+    windowMinutes: nonNegativeInt,
+    turnsInWindow: nonNegativeInt,
+    runId: z.string(),
+    notified: z.boolean(),
+  })
+  .passthrough();
+export type AgentAlert = z.infer<typeof AgentAlert>;
+
+/** `GET /admin/alerts` (mục 5.16). */
+export const AgentAlerts = z.object({ alerts: z.array(AgentAlert) }).passthrough();
+export type AgentAlerts = z.infer<typeof AgentAlerts>;
+
+// ---------- Phiên lập lịch (mục 5.17; docs/contract/itineraries.md 4.8) ----------
+
+/** Mục 5.17: tối đa bấy nhiêu phiên (cũng là `PLAN_SESSIONS_MAX` của apps/api/src/routes/admin.rs). */
+export const PLAN_SESSIONS_MAX = 500;
+
+/** Một phiên của mục 5.17. `mode` là chuỗi mở; `null` ở các trường của lúc lưu khi chưa lưu. */
+export const PlanSession = z
+  .object({
+    id: z.string().uuid(),
+    userId: z.string().uuid(),
+    userName: z.string().nullable(),
+    mode: z.string().nullable(),
+    openedAt: z.string(),
+    savedAt: z.string().nullable(),
+    elapsedMs: nonNegativeInt.nullable(),
+    edits: nonNegativeInt.nullable(),
+    checksWithViolations: nonNegativeInt,
+    violationsSeen: nonNegativeInt,
+    rejectedSaves: nonNegativeInt,
+    violationsBlocked: nonNegativeInt,
+    agentViolationsBlocked: nonNegativeInt,
+    itineraryId: z.string().uuid().nullable(),
+    conversationId: z.string().uuid().nullable(),
+  })
+  .passthrough();
+export type PlanSession = z.infer<typeof PlanSession>;
+
+/** `GET /admin/plan-sessions` (mục 5.17). */
+export const PlanSessions = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    sessions: z.array(PlanSession).max(PLAN_SESSIONS_MAX),
+    medianSeconds: z
+      .object({ agent: nonNegative.nullable(), manual: nonNegative.nullable() })
+      .passthrough(),
+    agentToManual: nonNegative.nullable(),
+  })
+  .passthrough();
+export type PlanSessions = z.infer<typeof PlanSessions>;
+
+// ---------- Dòng log của api (mục 5.18; docs/contract/agent.md 4.10 "Dòng log được lưu") ----------
+
+/** Mục 5.18: cửa sổ mặc định (cũng là `LOGS_HOURS_DEFAULT` của apps/api/src/routes/admin.rs). */
+export const ADMIN_LOGS_HOURS_DEFAULT = 168;
+/** Mục 5.18: tối đa bấy nhiêu dòng khi có `id` và khi không (`BY_ID_MAX`, `LATEST_MAX` của apps/api/src/logs/model.rs). */
+export const ADMIN_LOGS_BY_ID_MAX = 500;
+export const ADMIN_LOGS_LATEST_MAX = 200;
+/** Mục 5.18 `?level`. */
+export const ADMIN_LOG_LEVELS = ['WARN', 'ERROR'] as const;
+export type AdminLogLevel = (typeof ADMIN_LOG_LEVELS)[number];
+
+/** Một dòng của mục 5.18. `level` là chuỗi mở; ba id của lượt `null` khi dòng nằm ngoài lượt. */
+export const AdminLogLine = z
+  .object({
+    time: z.string(),
+    level: z.string(),
+    target: z.string(),
+    message: z.string(),
+    fields: z.record(z.unknown()),
+    runId: z.string().nullable(),
+    conversationId: z.string().nullable(),
+    turn: z.string().nullable(),
+    ids: z.array(z.string().uuid()),
+  })
+  .passthrough();
+export type AdminLogLine = z.infer<typeof AdminLogLine>;
+
+/** `GET /admin/logs` (mục 5.18), dòng mới trước. */
+export const AdminLogs = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    hours: z.number().int().min(1).max(AGENT_METRICS_HOURS_MAX),
+    id: z.string().uuid().nullable(),
+    level: z.string().nullable(),
+    lines: z.array(AdminLogLine).max(ADMIN_LOGS_BY_ID_MAX),
+  })
+  .passthrough();
+export type AdminLogs = z.infer<typeof AdminLogs>;

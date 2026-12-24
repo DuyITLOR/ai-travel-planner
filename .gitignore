@@ -36,3 +36,6 @@ __pycache__/
 # The graders' model key file of PA#4, attached beside the zip, never committed
 marking.env
 **/marking.env
+
+# PA#5 marking accounts: in the zip, never committed
+ACCESS.md
