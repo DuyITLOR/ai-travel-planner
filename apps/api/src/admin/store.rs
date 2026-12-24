@@ -61,11 +61,17 @@ pub struct PostQuery {
     pub limit: u32,
 }
 
-/// The caller of every `admin` method has been checked with `is_admin` by the handler; the
+/// The caller of every `admin` method has been checked with `is_admin` by the handler (or with
+/// `can_observe` for the read-only observability endpoints, admin.md 5.13-5.18); the
 /// `user` of `my_application`, `apply` and `report_place` is the caller and only ever acts for themselves.
 pub trait AdminStore: Send + Sync {
     /// `false` also when the account has no `profiles` row (section 2 step 2).
     fn is_admin(&self, user: Uuid) -> StoreFuture<'_, bool>;
+    /// Section 2 step 2 for 5.13-5.18: an admin or an observer. `false` also when the account has
+    /// no `profiles` row. A store that knows no observers answers for its admins only.
+    fn can_observe(&self, user: Uuid) -> StoreFuture<'_, bool> {
+        self.is_admin(user)
+    }
     /// 4.1: the caller's newest application.
     fn my_application(&self, user: Uuid) -> StoreFuture<'_, Option<Application>>;
     /// 4.2.
@@ -491,6 +497,13 @@ impl InMemoryAdminStore {
 impl AdminStore for InMemoryAdminStore {
     fn is_admin(&self, user: Uuid) -> StoreFuture<'_, bool> {
         ready(Ok(self.posts.profile_of(user).is_some_and(|p| p.is_admin)))
+    }
+
+    fn can_observe(&self, user: Uuid) -> StoreFuture<'_, bool> {
+        ready(Ok(self
+            .posts
+            .profile_of(user)
+            .is_some_and(|p| p.is_admin || p.is_observer)))
     }
 
     fn my_application(&self, user: Uuid) -> StoreFuture<'_, Option<Application>> {

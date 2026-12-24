@@ -1,6 +1,7 @@
 //! Admin review and business applications: docs/contract/admin.md. Checks run in the order of
-//! its section 2: sign-in, admin (`/admin/*` only), Content-Type, size, JSON, fields and query,
-//! path id and existence, state. 5.18 searches the stored api log lines.
+//! its section 2: sign-in, admin (`/admin/*` only; an observer also passes for 5.13-5.18),
+//! Content-Type, size, JSON, fields and query, path id and existence, state. 5.18 searches the
+//! stored api log lines.
 //!
 //! A review is logged as `event = "admin.review"` with ids and the decision only: never a name,
 //! an email or an application's `contact` (section 1).
@@ -112,6 +113,19 @@ async fn require_admin(state: &AppState, user: Uuid) -> Result<(), Problem> {
         Ok(false) => Err(Problem::new(
             ProblemType::NotAdmin,
             "Only an admin can use this endpoint.",
+        )),
+        Err(e) => Err(to_problem(e)),
+    }
+}
+
+/// Section 2 step 2 for 5.13-5.18, the read-only observability endpoints: an admin or an
+/// observer. Same refusal as `require_admin`, before the query and the path id.
+async fn require_observer(state: &AppState, user: Uuid) -> Result<(), Problem> {
+    match state.admin.can_observe(user).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Problem::new(
+            ProblemType::NotAdmin,
+            "Only an admin or an observer can use this endpoint.",
         )),
         Err(e) => Err(to_problem(e)),
     }
@@ -622,8 +636,8 @@ async fn handle_agent_conversations(
     user: Uuid,
     params: Params,
 ) -> Result<Response, Problem> {
-    // 2. Admin, before any check of the query.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();
@@ -669,8 +683,8 @@ async fn handle_agent_conversation(
     user: Uuid,
     path: IdPath,
 ) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer.
+    require_observer(&state, user).await?;
     // 7. Path id, then existence.
     let id = parse_id(path).ok_or_else(conversation_not_found)?;
     let conversation = state.traces.get(id).await.map_err(trace_problem)?;
@@ -721,8 +735,8 @@ async fn handle_agent_metrics(
     user: Uuid,
     params: Params,
 ) -> Result<Response, Problem> {
-    // 2. Admin, before any check of the query.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();
@@ -768,8 +782,8 @@ pub async fn alerts(State(state): State<AppState>, AuthUser(user): AuthUser) -> 
 }
 
 async fn handle_alerts(state: AppState, user: Uuid) -> Result<Response, Problem> {
-    // 2. Admin.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer.
+    require_observer(&state, user).await?;
     let list = state
         .traces
         .alerts(ALERTS_MAX)
@@ -850,8 +864,8 @@ async fn handle_plan_sessions(
     user: Uuid,
     params: Params,
 ) -> Result<Response, Problem> {
-    // 2. Admin, before any check of the query.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();
@@ -941,8 +955,8 @@ pub async fn logs(
 }
 
 async fn handle_logs(state: AppState, user: Uuid, params: Params) -> Result<Response, Problem> {
-    // 2. Admin, before any check of the query.
-    require_admin(&state, user).await?;
+    // 2. Admin or observer, before any check of the query.
+    require_observer(&state, user).await?;
     // 6. Query.
     let params = query_params(params)?;
     let mut errors = Vec::new();

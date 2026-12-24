@@ -2,9 +2,9 @@
 //!
 //! `/me/business-application` acts as the caller (`db::begin_as`), so the RLS policies and column
 //! grants of `supabase/migrations/*_create_admin.sql` still decide what a user may file. The admin
-//! calls run as the api's own role: the handler has checked `profiles.is_admin` first, and no user
-//! grant covers the review columns (docs/contract/admin.md, introduction). Each call is one
-//! transaction. `POST /places/{placeId}/reports` also runs as the api's role: users have no grant on
+//! calls run as the api's own role: the handler has checked `profiles.is_admin` (or, for 5.13-5.18,
+//! `is_admin or is_observer`) first, and no user grant covers the review columns
+//! (docs/contract/admin.md, introduction). Each call is one transaction. `POST /places/{placeId}/reports` also runs as the api's role: users have no grant on
 //! `place_reports`, and the reporter is always the signed-in caller.
 
 use serde::de::DeserializeOwned;
@@ -393,6 +393,19 @@ impl AdminStore for PgAdminStore {
                     .fetch_optional(self.pool()?)
                     .await
                     .map_err(db_error)?;
+            Ok(flag == Some(true))
+        })
+    }
+
+    fn can_observe(&self, user: Uuid) -> StoreFuture<'_, bool> {
+        Box::pin(async move {
+            let flag: Option<bool> = sqlx::query_scalar(
+                "select is_admin or is_observer from public.profiles where id = $1::uuid",
+            )
+            .bind(user.to_string())
+            .fetch_optional(self.pool()?)
+            .await
+            .map_err(db_error)?;
             Ok(flag == Some(true))
         })
     }
