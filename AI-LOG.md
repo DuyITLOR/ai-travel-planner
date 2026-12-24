@@ -1401,6 +1401,36 @@ review by subagents that had not written the code.
 - **Checked:** web typecheck, lint, 397 tests; the overview, metrics, agent trace and reports pages at desktop
   width. Not checked: phone width (Chrome refused to resize the window below the desktop size).
 
+## 2026-12-23 — PA#5: accounts for marking and the hand-in kit (Đạt)
+
+**Tool:** Claude Code (Opus 5.5), with Claude in Chrome on the Supabase dashboard of the production project.
+
+- **Asked:** read the PA#5 rubric, list the accounts the graders need, create them on production, write the deploy and
+  rollback section of `PA5.md`, and make a local hand-in kit with scripts that check the documents and build the zip.
+- **Changed:**
+  - The rubric asks for every role plus a second member account (for the invite link and editing together), so four
+    accounts, not three: `pa5.member1`, `pa5.member2` (in no group, so the invite link can be tried), `pa5.business`,
+    `pa5.admin`. The PA#3 accounts could not be reused: all four are already in one group, v1 had no way to leave it,
+    and their password is in the public `PA3.md`.
+  - Đạt created the four users in the dashboard (the assistant does not type passwords into a live site); the
+    assistant then set `profiles.is_verified_business` and `profiles.is_admin` with SQL and checked the result:
+    four rows, all confirmed, each with a profile, the right flag on each, 24 users in total (20 before).
+  - `ACCESS.md` holds the accounts and is in `.gitignore` (`git check-ignore -v ACCESS.md` → `.gitignore:41`).
+- **Assistant got wrong:** its first SQL run typed into the wrong page. The browser tab had moved from the SQL editor to
+  _Authentication → Users_ while Đạt created the users, and the assistant typed and pressed `ctrl+Enter`
+  without a fresh screenshot, so the keystrokes went to the dashboard and it jumped to _Sign In / Providers_. Caught by
+  the screenshot after the run (no result table, a different page). Checked that nothing changed: "Save changes" was
+  disabled, the four switches were as before (sign-ups on, manual linking off, anonymous sign-ins off, confirm email
+  on), and the user count was still 20 + 4. The SQL was then run in a new editor tab after locating the editor
+  element first.
+- **Rejected:** making Đạt's own account (already `is_admin`) the graders' admin, and putting the password
+  in `PA5.md` (the rubric wants `ACCESS.md` in the zip only).
+- **Assistant got wrong (rollback):** the first rollback steps it wrote retagged the old image and ran
+  `docker compose up`, but `/health` takes `commit` from `RENDER_GIT_COMMIT: ${GIT_SHA:-manual}` in
+  `deploy/docker-compose.yml`, so after that rollback `/health` would have said `manual` and nobody could tell
+  which build was running. Caught by reading the compose file while answering whether the image needs a rebuild;
+  `GIT_SHA=<old-sha>` was added to the command before PR #98 was merged.
+
 ## 2026-12-24 — PA#5: editing together, report → run log, holidays, version footer, planning sessions (Đạt)
 
 **Tool:** Claude Code (Opus 5.5), as the implementer of `docs/plans/pa5-remaining-scope.md` (its "Challenge" section

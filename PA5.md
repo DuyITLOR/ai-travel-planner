@@ -1,15 +1,15 @@
 # PA#5 — Final build, running and observed
 
 Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương Thành Đạt (23127344)
-Repository: https://github.com/DuyITLOR/ai-travel-planner · Submitted commit: tag [`pa5`](https://github.com/DuyITLOR/ai-travel-planner/tree/pa5) (<!-- TODO short sha -->)
+Repository: https://github.com/DuyITLOR/ai-travel-planner · Submitted commit: tag [`pa5`](https://github.com/DuyITLOR/ai-travel-planner/tree/pa5); `git rev-parse --short pa5` is the `commit` that `/health` reports
 
 ## Public deployment
 
-| What    | URL                                                                                      |
-| ------- | ---------------------------------------------------------------------------------------- |
-| Web app | https://ai-travel-planner.duyitlor.dev                                                   |
-| API     | https://ai-travel-api.duyitlor.dev                                                       |
-| Version | https://ai-travel-api.duyitlor.dev/health → `"commit": "<!-- TODO short sha of pa5 -->"` |
+| What    | URL                                                                                 |
+| ------- | ----------------------------------------------------------------------------------- |
+| Web app | https://ai-travel-planner.duyitlor.dev                                              |
+| API     | https://ai-travel-api.duyitlor.dev                                                  |
+| Version | https://ai-travel-api.duyitlor.dev/health → `"commit"` = short sha of the `pa5` tag |
 
 The web footer (member and admin pages) also shows the api's short commit hash, read from `/health` ("Phiên bản …"). Accounts for every role (two members, a business account, an admin) and read-only observability access are in `ACCESS.md` (in the zip, never in git).
 
@@ -20,7 +20,7 @@ The app runs on an always-on VM, so there is no cold start.
 Both apps run as Docker containers (compose project `travel`, `deploy/docker-compose.yml`) on our own VM. The VM's Caddy terminates HTTPS and proxies to `travel-web:3000` and `travel-api:4000` (`deploy/Caddyfile.travel`). The database and auth are Supabase cloud.
 
 - **Automatic:** merge to `main` → CI passes → `.github/workflows/cd.yml` runs on the self-hosted runner on the VM: it checks out the tested commit and runs `deploy/scripts/deploy.sh`, which builds the images, tags them `travel-<api|web>:<sha>`, exports `GIT_SHA` (reported by `/health` as `commit`), restarts the containers and runs `deploy/scripts/health-check.sh`. Each run is listed under the repo's _Deployments → production_.
-- **The `pa5` tag** is the commit CD built last and `/health` reports. Order: merge PR #99, do the runs and rehearsals, merge the final fills of PA5.md, AI-LOG and the self-assessment, wait for that CD run, then `git tag pa5 <the sha /health shows>` and push the tag. Nothing is merged to `main` after that until marking ends (every merge redeploys). Before submitting, `git rev-parse --short pa5` must equal `/health`'s `commit` and the footer.
+- **The `pa5` tag** is the commit CD built last and `/health` reports. Order: PR #99 (the PA#5 features) was merged on 24 Dec as `382c40e`; the hand-in documents are merged last, and after that CD run `git tag pa5 <the sha /health shows>` is pushed. Nothing is merged to `main` after that until marking ends (every merge redeploys). Before submitting, `git rev-parse --short pa5` must equal `/health`'s `commit` and the footer.
 - **By hand:** Actions → CD → _Run workflow_ (component `all|api|web`), or on the VM: `deploy/scripts/deploy.sh [api|web|all]`.
 - **Database migrations:** `supabase/migrations`, applied to the cloud project by hand, never from CI. Supabase CLI 3.5.0 `db push` fails on our config (`[inbucket]`), so each file is run in the dashboard SQL editor inside one transaction together with its `supabase_migrations.schema_migrations` row (AI-LOG 2026-12-23). Migrations only add columns, tables and policies, so the release before still runs on the new schema.
 
@@ -46,6 +46,8 @@ GIT_SHA=<old-sha> docker compose up -d --no-deps --no-build travel-api travel-we
 scripts/health-check.sh
 curl -s https://ai-travel-api.duyitlor.dev/health      # "commit" must be <old-sha>
 ```
+
+The same steps as one command, which also refuses a build that is not on the host and checks that `/health` reports the build it switched to: `deploy/scripts/rollback.sh` (the release before) or `deploy/scripts/rollback.sh <sha>` (a given kept build, e.g. forward again to `pa5`). It prints the time the switch took.
 
 Alternative through git: `git revert <bad-sha>` → PR → merge; CD deploys the revert.
 
@@ -105,7 +107,9 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result: median agent ÷ 
 
 ## Walkthrough recording
 
-<!-- TODO: unlisted video link, ≤ 12 min, one continuous recording, made after tagging pa5. Write the link in the zipped working copy only, never merged to main: a merge after the tag redeploys and /health stops showing pa5. -->
+https://youtu.be/dGGeJJGuutw (unlisted, one continuous recording on the public URL: the ten parts of the scope, one agent run, then that run's log and trace and the metrics page).
+
+Recorded on 24 Dec 2026 at about 09:30 (UTC+7), while the deployment ran `382c40e` (the merge of PR #99; its CD run finished at 07:44). That was **before** the `pa5` tag: the commits between `382c40e` and `pa5` are the companion search by name (PR #97, merged 09:56) and the hand-in documents, and change none of the parts shown in the recording. So the version on screen is `382c40e`, not `pa5`.
 
 <!-- TODO after the 20 timed runs: an AI-LOG entry "PA#5: manual against agent, 20 runs" with who ran them, what the script refused or stopped on and what was changed, and the result. -->
 
