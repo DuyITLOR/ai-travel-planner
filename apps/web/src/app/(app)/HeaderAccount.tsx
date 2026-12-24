@@ -19,7 +19,7 @@ export function HeaderAccount({
   name: string;
   /** URL ảnh đại diện, `null` khi chưa có. */
   avatarSrc: string | null;
-  /** `GET /me` có `isAdmin`: thêm mục Quản trị. */
+  /** `GET /me` có `isAdmin` hoặc `isObserver`: thêm mục Quản trị. */
   isAdmin?: boolean;
 }) {
   const [open, setOpen] = useState(false);

@@ -45,8 +45,9 @@ export const metadata: Metadata = { title: 'Quản trị · AI Travel Planner' }
  * Khu quản trị là một màn riêng: thanh bên riêng (các mục quản trị và lối về app), không dùng thanh
  * bên của người dùng. Khung, nút thu gọn và thẻ tài khoản dùng lại của `(app)`.
  *
- * Chỉ admin (`GET /me` có `isAdmin`) thấy các trang này; người khác nhận 404 như trang không có,
- * giống `403 not-admin` của api không cho biết gì thêm (docs/contract/admin.md mục 2).
+ * Chỉ admin (`GET /me` có `isAdmin`) và observer (`isObserver`) thấy các trang này; người khác nhận 404
+ * như trang không có, giống `403 not-admin` của api không cho biết gì thêm (docs/contract/admin.md mục 2).
+ * Observer chỉ đọc 5.13–5.18: thanh bên chỉ có các trang quan sát, các trang khác tự trả 404 (`requireAdmin`).
  */
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   if (!isSupabaseConfigured) notFound();
@@ -56,7 +57,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     unstable_rethrow(e);
     return null;
   });
-  if (!me?.isAdmin) notFound();
+  if (!me || !(me.isAdmin || me.isObserver)) notFound();
+  const admin = me.isAdmin;
 
   const sidebar = parseSidebarState((await cookies()).get(SIDEBAR_COOKIE)?.value);
   const name = me.displayName || user.email?.split('@')[0] || 'Admin';
@@ -65,7 +67,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     <AppShell initial={sidebar} className={`${appStyles.shell} ${styles.shell} ${inter.className}`}>
       <aside id="app-sidebar" className={appStyles.sidebar}>
         <div className={appStyles.sideHead}>
-          <Link href={ADMIN_PATH} className={appStyles.brand}>
+          <Link href={admin ? ADMIN_PATH : ADMIN_AGENT_PATH} className={appStyles.brand}>
             <LogoMark size={32} className={appStyles.brandMark} />
             <span className={`${appStyles.brandText} ${styles.brandText}`}>
               AI Travel Planner
@@ -75,34 +77,38 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <SidebarToggle className={appStyles.sideToggle} />
         </div>
         <nav aria-label="Mục quản trị" className={appStyles.nav}>
-          <NavLink
-            href={ADMIN_PATH}
-            exclude={[
-              ADMIN_POSTS_PATH,
-              ADMIN_BUSINESSES_PATH,
-              ADMIN_REPORTS_PATH,
-              ADMIN_AGENT_PATH,
-              ADMIN_METRICS_PATH,
-              ADMIN_SESSIONS_PATH,
-              ADMIN_LOGS_PATH,
-            ]}
-            className={appStyles.navLink}
-          >
-            <GridIcon size={22} />
-            <span className={appStyles.navLabel}>Tổng quan</span>
-          </NavLink>
-          <NavLink href={ADMIN_POSTS_PATH} className={appStyles.navLink}>
-            <TagIcon size={22} />
-            <span className={appStyles.navLabel}>Bài quảng bá</span>
-          </NavLink>
-          <NavLink href={ADMIN_BUSINESSES_PATH} className={appStyles.navLink}>
-            <BuildingIcon size={22} />
-            <span className={appStyles.navLabel}>Doanh nghiệp</span>
-          </NavLink>
-          <NavLink href={ADMIN_REPORTS_PATH} className={appStyles.navLink}>
-            <FlagIcon size={22} />
-            <span className={appStyles.navLabel}>Báo cáo</span>
-          </NavLink>
+          {admin && (
+            <>
+              <NavLink
+                href={ADMIN_PATH}
+                exclude={[
+                  ADMIN_POSTS_PATH,
+                  ADMIN_BUSINESSES_PATH,
+                  ADMIN_REPORTS_PATH,
+                  ADMIN_AGENT_PATH,
+                  ADMIN_METRICS_PATH,
+                  ADMIN_SESSIONS_PATH,
+                  ADMIN_LOGS_PATH,
+                ]}
+                className={appStyles.navLink}
+              >
+                <GridIcon size={22} />
+                <span className={appStyles.navLabel}>Tổng quan</span>
+              </NavLink>
+              <NavLink href={ADMIN_POSTS_PATH} className={appStyles.navLink}>
+                <TagIcon size={22} />
+                <span className={appStyles.navLabel}>Bài quảng bá</span>
+              </NavLink>
+              <NavLink href={ADMIN_BUSINESSES_PATH} className={appStyles.navLink}>
+                <BuildingIcon size={22} />
+                <span className={appStyles.navLabel}>Doanh nghiệp</span>
+              </NavLink>
+              <NavLink href={ADMIN_REPORTS_PATH} className={appStyles.navLink}>
+                <FlagIcon size={22} />
+                <span className={appStyles.navLabel}>Báo cáo</span>
+              </NavLink>
+            </>
+          )}
           <NavLink href={ADMIN_AGENT_PATH} className={appStyles.navLink}>
             <SparkleIcon size={22} />
             <span className={appStyles.navLabel}>Nhật ký Agent</span>

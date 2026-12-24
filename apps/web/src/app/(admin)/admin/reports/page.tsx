@@ -4,7 +4,7 @@ import { fetchAdminPlaceReports, fetchAdminReports } from '@/lib/admin/api';
 import { ADMIN_REPORTS_PATH } from '@/lib/auth/routes';
 import { REPORT_REASON_LABEL } from '@/lib/companions/reasons';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load } from '../load';
+import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
 import { Decision, PlaceReportItem } from '../PlaceReportItem';
 import { ReportReviewForm } from '../ReportReviewForm';
 import { UnhideForm } from '../UnhideForm';
@@ -42,6 +42,7 @@ type SearchParams = Promise<{ kind?: string; status?: string }>;
 
 /** Báo cáo người dùng (docs/contract/admin.md mục 5.8–5.10) và địa điểm (mục 5.11, 5.12). */
 export default async function AdminReportsPage({ searchParams }: { searchParams: SearchParams }) {
+  await requireAdmin();
   const params = await searchParams;
   const kind = KINDS.find((k) => k === params.kind) ?? 'users';
   const status = REPORT_STATUSES.find((s) => s === params.status) ?? 'open';

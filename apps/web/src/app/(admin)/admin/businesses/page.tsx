@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { fetchAdminApplications, fetchBusinesses } from '@/lib/admin/api';
 import styles from '../admin.module.css';
-import { LOAD_FAILED, formatTime, load } from '../load';
+import { LOAD_FAILED, formatTime, load, requireAdmin } from '../load';
 import { ReviewForm } from '../ReviewForm';
 import { RevokeForm } from '../RevokeForm';
 
 /** Đơn doanh nghiệp chờ duyệt và doanh nghiệp hiện có (docs/contract/admin.md mục 5.4–5.7). */
 export default async function AdminBusinessesPage() {
+  await requireAdmin();
   const [applications, businesses] = await Promise.all([
     load('applications', fetchAdminApplications('pending')),
     load('businesses', fetchBusinesses()),
