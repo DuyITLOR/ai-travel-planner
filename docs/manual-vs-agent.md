@@ -27,7 +27,9 @@ account in `ACCESS.md`.
   agent mode adds the violations the agent's repair rounds sent back (`agent_runs` repair steps of the
   conversation).
 - **Edits:** the web counts every change the person makes to the draft before Save (add, remove, move a stop,
-  change a time or an item). In agent mode that is the number of edits made to the agent's schedule.
+  change a time or an item). In agent mode that is the number of edits made to the agent's schedule, and
+  **Chọn lại điểm** (back to choosing the places) and **Dựng lại** (ask the agent for a new schedule) count as
+  one edit each, because each throws away the schedule the agent gave.
 
 ## The ten requests
 
