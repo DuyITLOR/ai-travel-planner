@@ -1623,7 +1623,8 @@ fired` line is on `/admin/logs` by the alert id with the same time as the row in
 Requests` for most requests (run 51526890976, 5 attempts; the tag run 51532895369 the same). The automatic CD was
   skipped, so `pa5` was deployed by _Run workflow_ (run 51532732863). The PR head `a8699b5` had passed all six jobs
   three minutes earlier, and the merge has the same tree. The hand-in documents had said "CI passes → CD", which was
-  not what happened; PA5.md "How it is deployed" now says it.
+  not what happened; PA5.md "How it is deployed" now says it. Once the quota recovered, the PR with these fixes (#106)
+  passed all six jobs including `eval` (run 51568947539).
 - **Changed after the review:** the impact query of the post-mortem now counts plans edited after the window and
   their length (2 plans, both one day, 0 pins missing, so the conclusion holds); a gap of the same kind found by
   reading the code (a member editing a multi-day group plan is checked against day 1's pins only) is a follow-up with
