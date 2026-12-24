@@ -1466,5 +1466,15 @@ version = $15 end`). The old test "without version the last save wins" was repla
   quotes the CI and deploy log lines it relies on, and the entry whose report was not kept says so;
   `docs/manual-vs-agent.md` says how to repeat a request on later dates; PA5.md names the model and the cost of one
   plan and says the rehearsal's `slo alert fired` line was not kept.
+- **Read-only access:** the only way into the observability pages was a full admin, which can also approve posts
+  and hide users. Contract (`32399cd`), migration `20261224120000_profiles_is_observer.sql` (`55c122b`, run in the
+  SQL editor; verified: applied, `authenticated` and `anon` can neither read nor update the column), the six
+  observability `GET`s accept an observer and every other admin endpoint still answers `403 not-admin`
+  (`8b2bc01`, 7 tests in `admin_observer_contract.rs`; three exact `/me` shapes in `posts_contract.rs` gained
+  `"isObserver": false`), the admin area shows an observer its four pages only (`250cdc6`). The implementer found
+  the run page loads the admin-only place reports, which would have turned the whole page into a 404 for an
+  observer; that block is not loaded for one.
+- **Comparison script:** the raw `plan session …` lines now come from `/admin/logs` (kept 14 days) instead of a
+  copy of the container's stdout, and the script stops when a request where the agent lost has no reason.
 - **Left open:** the same as the entry above, and the `[test PA5]` and "Đi chơi Thứ Tư 2026-12-30" itineraries to
   delete.
