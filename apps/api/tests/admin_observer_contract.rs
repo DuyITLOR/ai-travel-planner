@@ -1,5 +1,6 @@
 //! Contract tests for the read-only observer, docs/contract/admin.md (introduction, section 2 step
-//! 2, section 5) and posts.md section 3 (`isObserver` of Profile). Section numbers in the test
+//! 2, section 5: every `GET /admin/*` accepts an observer, every write stays admin-only) and
+//! posts.md section 3 (`isObserver` of Profile). Section numbers in the test
 //! names point at admin.md. Profiles and both flags live in `InMemoryPostStore` (read by
 //! `InMemoryAdminStore`), conversations in `InMemoryTraceStore`, sessions and log lines in their
 //! in-memory stores; tokens are checked against a fixed secret. No network, no database, no LLM.
@@ -166,45 +167,67 @@ fn observability() -> Vec<String> {
     ]
 }
 
-/// Admin-only endpoints of 5.1-5.12, each with a body that is valid where it takes one.
-fn admin_only() -> Vec<(Method, String, Option<Value>)> {
+/// The read-only endpoints of 5.1-5.12 (each `GET`), with the query values the admin pages use.
+fn review_reads() -> Vec<String> {
+    vec![
+        "/admin/overview".into(),
+        "/admin/posts".into(),
+        "/admin/posts?status=approved".into(),
+        "/admin/posts?status=rejected".into(),
+        "/admin/business-applications".into(),
+        "/admin/business-applications?status=approved".into(),
+        "/admin/business-applications?status=rejected".into(),
+        "/admin/businesses".into(),
+        "/admin/reports".into(),
+        "/admin/reports?status=resolved".into(),
+        "/admin/reports?status=dismissed".into(),
+        "/admin/place-reports".into(),
+        "/admin/place-reports?status=resolved".into(),
+        format!("/admin/place-reports?conversationId={CONVERSATION}"),
+    ]
+}
+
+/// Every `GET /admin/*` of section 5: an admin or an observer.
+fn every_read() -> Vec<String> {
+    let mut all = review_reads();
+    all.extend(observability());
+    all
+}
+
+/// Every write of section 5 (5.3, 5.5, 5.7, 5.9, 5.10, 5.12): admin only. Each with a body that
+/// is valid, so only step 2 can refuse it.
+fn every_write() -> Vec<(Method, String, Value)> {
     let id = Uuid::new_v4();
     vec![
-        (Method::GET, "/admin/overview".into(), None),
-        (Method::GET, "/admin/posts".into(), None),
         (
             Method::POST,
             format!("/admin/posts/{id}/review"),
-            Some(json!({ "decision": "approve" })),
+            json!({ "decision": "approve" }),
         ),
-        (Method::GET, "/admin/business-applications".into(), None),
-        (Method::GET, "/admin/businesses".into(), None),
+        (
+            Method::POST,
+            format!("/admin/business-applications/{id}/review"),
+            json!({ "decision": "approve" }),
+        ),
         (
             Method::PUT,
             format!("/admin/users/{LINH}/business"),
-            Some(json!({ "isVerifiedBusiness": true })),
+            json!({ "isVerifiedBusiness": true }),
         ),
         (
             Method::PUT,
             format!("/admin/users/{LINH}/companion-visibility"),
-            Some(json!({ "hidden": true })),
+            json!({ "hidden": true }),
         ),
-        (Method::GET, "/admin/reports".into(), None),
         (
             Method::POST,
             format!("/admin/reports/{id}/review"),
-            Some(json!({ "decision": "dismiss" })),
-        ),
-        (Method::GET, "/admin/place-reports".into(), None),
-        (
-            Method::GET,
-            format!("/admin/place-reports?conversationId={CONVERSATION}"),
-            None,
+            json!({ "decision": "dismiss" }),
         ),
         (
             Method::POST,
             format!("/admin/place-reports/{id}/review"),
-            Some(json!({ "decision": "dismiss" })),
+            json!({ "decision": "dismiss" }),
         ),
     ]
 }
@@ -212,9 +235,9 @@ fn admin_only() -> Vec<(Method, String, Option<Value>)> {
 // ---------- section 5: who may call ----------
 
 #[tokio::test]
-async fn s5_an_observer_reads_the_six_observability_endpoints() {
+async fn s5_an_observer_reads_every_admin_get() {
     let app = app();
-    for path in observability() {
+    for path in every_read() {
         for user in [OBSERVER, ADMIN, BOTH] {
             let res = get(&app, &path, user).await;
             assert_eq!(res.status, StatusCode::OK, "{path} as {user}: {}", res.json);
@@ -223,10 +246,44 @@ async fn s5_an_observer_reads_the_six_observability_endpoints() {
 }
 
 #[tokio::test]
-async fn s5_an_observer_gets_not_admin_from_every_other_admin_endpoint() {
+async fn s5_an_observer_sees_what_an_admin_sees() {
     let app = app();
-    for (method, path, body) in admin_only() {
-        let res = send(&app, method.clone(), &path, OBSERVER, body).await;
+    // A pending application, so the lists are not empty; `contact` shows to an observer too.
+    let filed = send(
+        &app,
+        Method::POST,
+        "/me/business-application",
+        LINH,
+        Some(json!({ "businessName": "Cà phê Phố Cũ", "contact": "0901 234 567" })),
+    )
+    .await;
+    assert_eq!(filed.status, StatusCode::CREATED, "{}", filed.json);
+    for path in review_reads() {
+        let as_admin = get(&app, &path, ADMIN).await;
+        let as_observer = get(&app, &path, OBSERVER).await;
+        assert_eq!(
+            as_observer.status,
+            StatusCode::OK,
+            "{path}: {}",
+            as_observer.json
+        );
+        assert_eq!(as_observer.json, as_admin.json, "{path}");
+    }
+    let list = get(&app, "/admin/business-applications", OBSERVER)
+        .await
+        .json;
+    assert_eq!(list["applications"][0]["contact"], "0901 234 567");
+    assert_eq!(
+        get(&app, "/admin/overview", OBSERVER).await.json["pendingApplications"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn s5_an_observer_gets_not_admin_from_every_admin_write() {
+    let app = app();
+    for (method, path, body) in every_write() {
+        let res = send(&app, method.clone(), &path, OBSERVER, Some(body)).await;
         assert_problem(&res, ProblemType::NotAdmin, &format!("{method} {path}"));
     }
 }
@@ -234,30 +291,107 @@ async fn s5_an_observer_gets_not_admin_from_every_other_admin_endpoint() {
 #[tokio::test]
 async fn s5_an_observer_changes_nothing() {
     let app = app();
-    let before = get(&app, "/admin/businesses", ADMIN).await.json;
-    let res = send(
+    let filed = send(
         &app,
-        Method::PUT,
-        &format!("/admin/users/{LINH}/business"),
-        OBSERVER,
-        Some(json!({ "isVerifiedBusiness": true })),
+        Method::POST,
+        "/me/business-application",
+        LINH,
+        Some(json!({ "businessName": "Quán", "contact": "0901" })),
     )
     .await;
-    assert_problem(&res, ProblemType::NotAdmin, "set business");
-    assert_eq!(get(&app, "/admin/businesses", ADMIN).await.json, before);
+    assert_eq!(filed.status, StatusCode::CREATED, "{}", filed.json);
+    let application = filed.json["id"].as_str().unwrap().to_string();
+
+    let before: Vec<Value> = {
+        let mut v = Vec::new();
+        for path in review_reads() {
+            v.push(get(&app, &path, ADMIN).await.json);
+        }
+        v
+    };
+
+    // An existing pending application: still refused at step 2, before the id and the state.
+    let res = send(
+        &app,
+        Method::POST,
+        &format!("/admin/business-applications/{application}/review"),
+        OBSERVER,
+        Some(json!({ "decision": "approve" })),
+    )
+    .await;
+    assert_problem(&res, ProblemType::NotAdmin, "review an application");
+    for (method, path, body) in every_write() {
+        let res = send(&app, method.clone(), &path, OBSERVER, Some(body)).await;
+        assert_problem(&res, ProblemType::NotAdmin, &format!("{method} {path}"));
+    }
+
+    let mut after = Vec::new();
+    for path in review_reads() {
+        after.push(get(&app, &path, ADMIN).await.json);
+    }
+    assert_eq!(after, before);
+    let me = get(&app, "/me", LINH).await.json;
+    assert_eq!(me["isVerifiedBusiness"], false);
+}
+
+#[tokio::test]
+async fn s5_an_admin_keeps_every_write() {
+    let app = app();
+    let filed = send(
+        &app,
+        Method::POST,
+        "/me/business-application",
+        LINH,
+        Some(json!({ "businessName": "Quán", "contact": "0901" })),
+    )
+    .await;
+    let application = filed.json["id"].as_str().unwrap().to_string();
+    for user in [ADMIN, BOTH] {
+        let res = send(
+            &app,
+            Method::PUT,
+            &format!("/admin/users/{LINH}/business"),
+            user,
+            Some(json!({ "isVerifiedBusiness": false })),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::OK, "as {user}: {}", res.json);
+    }
+    let res = send(
+        &app,
+        Method::POST,
+        &format!("/admin/business-applications/{application}/review"),
+        ADMIN,
+        Some(json!({ "decision": "approve" })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json["status"], "approved");
     assert_eq!(
         get(&app, "/me", LINH).await.json["isVerifiedBusiness"],
-        false
+        true
     );
 }
 
 #[tokio::test]
-async fn s2_2_neither_admin_nor_observer_gets_not_admin_from_the_six() {
+async fn s2_2_neither_admin_nor_observer_gets_not_admin_from_every_admin_endpoint() {
     let app = app();
-    for path in observability() {
-        for user in [LINH, NOBODY] {
+    for user in [LINH, NOBODY] {
+        for path in every_read() {
             let res = get(&app, &path, user).await;
-            assert_problem(&res, ProblemType::NotAdmin, &format!("{path} as {user}"));
+            assert_problem(
+                &res,
+                ProblemType::NotAdmin,
+                &format!("GET {path} as {user}"),
+            );
+        }
+        for (method, path, body) in every_write() {
+            let res = send(&app, method.clone(), &path, user, Some(body)).await;
+            assert_problem(
+                &res,
+                ProblemType::NotAdmin,
+                &format!("{method} {path} as {user}"),
+            );
         }
     }
 }
@@ -272,6 +406,10 @@ async fn s2_2_comes_before_the_query_and_the_path_id() {
         "/admin/agent-metrics?hours=0".to_string(),
         "/admin/plan-sessions?hours=0".to_string(),
         "/admin/logs?level=DEBUG".to_string(),
+        "/admin/posts?status=bogus".to_string(),
+        "/admin/business-applications?status=bogus".to_string(),
+        "/admin/reports?status=bogus".to_string(),
+        "/admin/place-reports?conversationId=not-a-uuid".to_string(),
     ] {
         assert_problem(
             &get(&app, &path, LINH).await,
@@ -280,11 +418,19 @@ async fn s2_2_comes_before_the_query_and_the_path_id() {
         );
     }
     // The observer passes step 2 and reaches the checks after it.
-    assert_problem(
-        &get(&app, "/admin/agent-metrics?hours=0", OBSERVER).await,
-        ProblemType::Validation,
-        "bad query as the observer",
-    );
+    for path in [
+        "/admin/agent-metrics?hours=0",
+        "/admin/posts?status=bogus",
+        "/admin/business-applications?status=bogus",
+        "/admin/reports?status=bogus",
+        "/admin/place-reports?conversationId=not-a-uuid",
+    ] {
+        assert_problem(
+            &get(&app, path, OBSERVER).await,
+            ProblemType::Validation,
+            &format!("{path} as the observer"),
+        );
+    }
     assert_problem(
         &get(
             &app,
