@@ -6,11 +6,13 @@ dùng xin làm doanh nghiệp qua `/me/business-application` và báo sai thông
 `docs/contract/posts.md` mục 3 và 4.
 
 Admin là người có `profiles.is_admin = true`. Cờ này chỉ đặt được bằng SQL, không endpoint nào đổi nó.
-Observer là người có `profiles.is_observer = true`, cũng chỉ đặt được bằng SQL: quyền **chỉ đọc** các trang
-quan sát hệ thống, tức đúng sáu endpoint 5.13–5.18 (nhật ký Agent, trace, chỉ số, alert, phiên lập lịch, log của
-api). Mọi endpoint `/admin/*` khác vẫn chỉ admin gọi được; observer gọi chúng nhận `403 not-admin` như người
-thường. Admin gọi được cả 5.13–5.18, có hay không có `is_observer`.
-Endpoint `/admin/*` kiểm `is_admin` của người gọi rồi mới chạy truy vấn bằng vai trò của api, nên người dùng
+Observer là người có `profiles.is_observer = true`, cũng chỉ đặt được bằng SQL: quyền **chỉ đọc** cả khu quản trị.
+Observer gọi được mọi endpoint `GET` (và `HEAD`) dưới `/admin/*`: 5.1, 5.2, 5.4, 5.6, 5.8, 5.11 và 5.13–5.18, thấy
+đúng dữ liệu admin thấy. Mọi endpoint `/admin/*` ghi (`POST`, `PUT`, `PATCH`, `DELETE`: 5.3, 5.5, 5.7, 5.9, 5.10,
+5.12) vẫn chỉ admin gọi được; observer gọi chúng nhận `403 not-admin` như người thường, và không có gì đổi. Admin gọi
+được mọi endpoint, có hay không có `is_observer`.
+Endpoint `/admin/*` kiểm `is_admin` (hay, với endpoint đọc, `is_admin or is_observer`) của người gọi rồi mới chạy
+truy vấn bằng vai trò của api, nên người dùng
 không có quyền ghi nào trên `posts`, `profiles`, `user_reports` hay `travel_profiles` cho việc duyệt.
 `/me/business-application` chạy dưới quyền của người gọi như `docs/contract/posts.md`. Bảng báo cáo địa điểm không
 cấp quyền nào cho người dùng: api ghi bằng vai trò của mình, người báo luôn là người gọi.
@@ -26,7 +28,7 @@ Test: `apps/api/tests/admin_contract.rs` đọc bảng lỗi ở mục 2 của f
 - Id trên đường dẫn là UUID dạng 36 ký tự có gạch nối, trừ `placeId` là `p` và 3 chữ số. Dạng khác là `404` của tài nguyên đó.
 - Ghi chú (`note`, `detail`): chuỗi, bỏ khoảng trắng hai đầu, tối đa 500 ký tự, không chứa ký tự điều khiển
   nào ngoài xuống dòng (`\n`) và tab (`\t`). Thiếu, `null` hay rỗng sau khi bỏ khoảng trắng là không có ghi chú.
-- `contact` của đơn doanh nghiệp chỉ người nộp và admin đọc được. api không ghi nó (hay tên, email) vào log.
+- `contact` của đơn doanh nghiệp chỉ người nộp, admin và observer đọc được. api không ghi nó (hay tên, email) vào log.
 
 ## 2. Lỗi
 
@@ -39,7 +41,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `invalid-json`              | 400    | Malformed JSON                 | body không phải JSON hợp lệ (kể cả body rỗng)                                                           |                                                                                                |
 | `validation`                | 400    | Invalid request                | body hoặc query sai luật ở mục 4, 5                                                                     | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer vào body (`""` = cả body), hoặc `?<tên>` cho query |
 | `unauthenticated`           | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`          |                                                                                                |
-| `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`); 5.13–5.18 khi người gọi không phải admin cũng không phải observer |                                                                                                |
+| `not-admin`                 | 403    | Admin only                     | `/admin/*` ghi (5.3, 5.5, 5.7, 5.9, 5.10, 5.12) khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`); `GET /admin/*` khi người gọi không phải admin cũng không phải observer |                                                                                                |
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
 | `report-not-found`          | 404    | Report not found               | 5.9, 5.12: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
@@ -58,7 +60,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 
 1. Đăng nhập → `401 unauthenticated`
-2. Admin (chỉ `/admin/*`; 5.13–5.18 nhận cả observer) → `403 not-admin`
+2. Admin (chỉ `/admin/*`; endpoint `GET` nhận cả observer) → `403 not-admin`
 3. `Content-Type` → `415 unsupported-media-type`
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
@@ -66,7 +68,7 @@ Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 7. Id trên đường dẫn đúng dạng, rồi sự tồn tại → `404` của tài nguyên đó
 8. Trạng thái → `409`
 
-Người không phải admin (hay observer, với 5.13–5.18) không bao giờ biết một id có tồn tại hay không: bước 2 đứng
+Người không phải admin (hay observer, với endpoint `GET`) không bao giờ biết một id có tồn tại hay không: bước 2 đứng
 trước bước 7.
 
 ## 3. Đường dẫn
@@ -177,8 +179,9 @@ kết cũ. Server ghi một dòng log JSON `place report filed` với `report_id
 
 ## 5. Admin
 
-Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2), trừ 5.13–5.18 nhận cả observer
-(chỉ đọc). Observer gọi 5.1–5.12 → `403 not-admin`.
+Endpoint `GET` ở đây (5.1, 5.2, 5.4, 5.6, 5.8, 5.11, 5.13–5.18): admin hoặc observer; người khác → `403 not-admin`
+(mục 2 bước 2). Endpoint ghi (5.3, 5.5, 5.7, 5.9, 5.10, 5.12): chỉ admin; observer hay người khác → `403 not-admin`,
+không đổi gì.
 
 ### 5.0 Tài nguyên
 
@@ -243,10 +246,14 @@ từ trang địa điểm hoặc khi lịch đã bị xoá; `conversationId` là
 
 ### 5.1 `GET /admin/overview`
 
+Quyền: admin hoặc observer.
+
 `200`: `{ "pendingPosts": int, "pendingApplications": int, "openReports": int, "openPlaceReports": int }`, mỗi số ≥ 0.
 `openReports` là báo cáo người dùng (5.8), `openPlaceReports` là báo cáo địa điểm (5.11).
 
 ### 5.2 `GET /admin/posts` — bài quảng bá theo trạng thái
+
+Quyền: admin hoặc observer.
 
 | Query    | Luật                                                                                  |
 | -------- | ------------------------------------------------------------------------------------- |
@@ -259,6 +266,8 @@ bài mới trước, `nextBefore` như `GET /posts`. Giá trị sai luật → `
 
 ### 5.3 `POST /admin/posts/{postId}/review` — duyệt bài quảng bá
 
+Quyền: chỉ admin; observer → `403 not-admin`.
+
 | Trường     | Luật                                                       | `pointer` khi sai |
 | ---------- | ---------------------------------------------------------- | ----------------- |
 | `decision` | bắt buộc; `"approve"` hoặc `"reject"`                      | `/decision`       |
@@ -270,10 +279,14 @@ bài mới trước, `nextBefore` như `GET /posts`. Giá trị sai luật → `
 
 ### 5.4 `GET /admin/business-applications`
 
+Quyền: admin hoặc observer.
+
 Query `status`: `pending` (mặc định), `approved`, `rejected`. `200`: `{ "applications": [AdminApplication] }`, tối
 đa 100 đơn: `pending` cũ trước (ai nộp trước được xem trước), hai trạng thái kia mới xử lý trước.
 
 ### 5.5 `POST /admin/business-applications/{applicationId}/review` — duyệt đơn
+
+Quyền: chỉ admin; observer → `403 not-admin`.
 
 Body như 5.3. `200`: AdminApplication sau khi duyệt. `approve` đặt `isVerifiedBusiness` của người nộp thành
 `true` **cùng một transaction** với đổi trạng thái đơn: không bao giờ có đơn `approved` mà người nộp chưa là
@@ -282,9 +295,13 @@ application-not-found`; đơn không còn `pending` → `409 already-reviewed`.
 
 ### 5.6 `GET /admin/businesses` — doanh nghiệp hiện có
 
+Quyền: admin hoặc observer.
+
 `200`: `{ "businesses": [Business] }`, các tài khoản có `isVerifiedBusiness`, theo tên rồi theo `id`, tối đa 200.
 
 ### 5.7 `PUT /admin/users/{userId}/business` — cấp hoặc thu hồi doanh nghiệp
+
+Quyền: chỉ admin; observer → `403 not-admin`.
 
 Body `{ "isVerifiedBusiness": bool }` (bắt buộc, `pointer` `/isVerifiedBusiness`). `200`:
 `{ "userId": "…", "isVerifiedBusiness": bool }`. Gửi lại cùng giá trị không đổi gì. Thu hồi không xoá hay ẩn bài
@@ -293,10 +310,14 @@ cũ; bài quảng bá còn `pending` vẫn chờ duyệt, và người đó khô
 
 ### 5.8 `GET /admin/reports`
 
+Quyền: admin hoặc observer.
+
 Query `status`: `open` (mặc định), `resolved`, `dismissed`. `200`: `{ "reports": [AdminReport] }`, tối đa 100,
 `updatedAt` mới trước. Báo cáo địa điểm ở 5.11.
 
 ### 5.9 `POST /admin/reports/{reportId}/review` — xử lý báo cáo
+
+Quyền: chỉ admin; observer → `403 not-admin`.
 
 | Trường        | Luật                                                                                       | `pointer` khi sai |
 | ------------- | ------------------------------------------------------------------------------------------ | ----------------- |
@@ -311,11 +332,15 @@ already-reviewed`. Bỏ ẩn: 5.10.
 
 ### 5.10 `PUT /admin/users/{userId}/companion-visibility` — ẩn hoặc bỏ ẩn khỏi gợi ý và tìm kiếm
 
+Quyền: chỉ admin; observer → `403 not-admin`.
+
 Body `{ "hidden": bool }` (bắt buộc, `pointer` `/hidden`). `200`: `{ "userId": "…", "hidden": bool }`. `hidden: true`
 có tác dụng như `hideProfile` của 5.9; `false` cho người đó hiện lại trong gợi ý và tìm kiếm nếu họ đang công khai. Gửi lại cùng
 giá trị không đổi gì, không đổi báo cáo nào. Không có tài khoản → `404 profile-not-found`.
 
 ### 5.11 `GET /admin/place-reports` — báo cáo địa điểm
+
+Quyền: admin hoặc observer.
 
 | Query            | Luật                                                                                                     |
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
@@ -326,6 +351,8 @@ Giá trị sai luật → `400 validation` (`?status`, `?conversationId`). `200`
 100, `updatedAt` mới trước. Trang của một cuộc chat (5.14) đọc báo cáo của nó bằng `?conversationId=`.
 
 ### 5.12 `POST /admin/place-reports/{reportId}/review` — xử lý báo cáo địa điểm
+
+Quyền: chỉ admin; observer → `403 not-admin`.
 
 | Trường     | Luật                                        | `pointer` khi sai |
 | ---------- | ------------------------------------------- | ----------------- |
@@ -338,7 +365,7 @@ Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` �
 ### 5.13 `GET /admin/agent-conversations` — cuộc chat Agent của mọi người
 
 Nhật ký các lần chạy Agent (`docs/contract/agent.md` 4.10) để admin tra lại một lượt. Admin và observer đọc được
-chữ người dùng đã gõ cho Agent; chỉ admin và observer, và bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
+chữ người dùng đã gõ cho Agent. Quyền: admin hoặc observer; bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
 
 | Query   | Luật                                                                                                      |
 | ------- | --------------------------------------------------------------------------------------------------------- |
@@ -370,6 +397,8 @@ Giá trị sai luật → `400 validation` (`?limit`, `?id`). `200`: `{ "convers
 | `lastOutcome`  | `outcome` của lượt mới nhất, `null` khi chưa có lượt nào. Chuỗi mở (có thể thêm giá trị) |
 
 ### 5.14 `GET /admin/agent-conversations/{conversationId}` — một cuộc chat và trace
+
+Quyền: admin hoặc observer.
 
 `200`: AgentConversationSummary (5.13) không có `messageCount`, `runCount`, `lastOutcome`, cộng:
 
@@ -417,8 +446,8 @@ Không có cuộc với id đó, hoặc id không phải UUID → `404 conversat
 
 ### 5.15 `GET /admin/agent-metrics` — chỉ số các lượt Agent
 
-Dashboard của nhật ký Agent, tính từ các lượt đã ghi (agent.md 4.10) có `startedAt` trong cửa sổ. Bước 2 (admin)
-đứng trước kiểm tra query.
+Dashboard của nhật ký Agent, tính từ các lượt đã ghi (agent.md 4.10) có `startedAt` trong cửa sổ. Quyền: admin hoặc
+observer; bước 2 đứng trước kiểm tra query.
 
 | Query   | Luật                                  |
 | ------- | ------------------------------------- |
@@ -472,6 +501,8 @@ Số đếm, token và micro-USD là số nguyên ≥ 0; giây và phần trăm 
 
 ### 5.16 `GET /admin/alerts` — lịch sử alert
 
+Quyền: admin hoặc observer.
+
 `200`: `{ "alerts": [Alert] }`, `firedAt` mới trước, tối đa 100.
 
 ```json
@@ -496,7 +527,7 @@ alert đang mở (`resolvedAt` `null`).
 ### 5.17 `GET /admin/plan-sessions` — phiên lập lịch và thời gian
 
 Các phiên lập lịch (`docs/contract/itineraries.md` 4.8) **mở** trong cửa sổ, để đọc thời gian từ lúc mở yêu cầu tới
-lúc bấm Lưu của từng lần lập lịch, theo cách lập. Bước 2 (admin) đứng trước kiểm tra query.
+lúc bấm Lưu của từng lần lập lịch, theo cách lập. Quyền: admin hoặc observer; bước 2 đứng trước kiểm tra query.
 
 | Query   | Luật                                  |
 | ------- | ------------------------------------- |
@@ -558,7 +589,7 @@ của span `agent_turn`, và mọi UUID dạng 36 ký tự có gạch nằm tron
 lưu là dòng stdout, mỗi `message` và mỗi giá trị của `fields` tối đa 2 KiB (cắt bớt): không tên, email hay chữ người
 dùng gõ. Dòng của chính bộ ghi `api_logs` và của `sqlx` không được lưu. Ghi không bao giờ chặn hay làm lỗi một
 request: khi hàng đợi đầy (10 000 dòng) dòng chỉ còn ở stdout. Không cấu hình database thì không lưu gì. Chỉ api đọc
-và ghi bảng này (RLS bật, không policy nào). Bước 2 (admin) đứng trước kiểm tra query.
+và ghi bảng này (RLS bật, không policy nào). Quyền: admin hoặc observer; bước 2 đứng trước kiểm tra query.
 
 | Query   | Luật                                                                                                                       |
 | ------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -617,3 +648,4 @@ xử lý `type` lạ theo `status`.
 | 23 Dec 2026 | 4.3: `itineraryId` trong body (báo từ một lịch; báo cáo lưu `itineraryId`, `conversationId` của lịch, dòng log `place report filed`), lý do `too_far`, `not_a_good_fit`. AdminPlaceReport thêm `itineraryId`, `conversationId`. 5.11 thêm `?conversationId=`. Thêm 5.17 (phiên lập lịch). Không breaking: trường, giá trị và query mới. |
 | 24 Dec 2026 | Thêm 5.18 (`GET /admin/logs`): mọi dòng log của api lưu 14 ngày ở `api_logs`, tìm theo một id. Không breaking: endpoint mới, không problem type mới. |
 | 24 Dec 2026 | Observer (`profiles.is_observer`, chỉ đặt bằng SQL): gọi được 5.13–5.18 (chỉ đọc), mọi endpoint admin khác vẫn `403 not-admin`. Thứ tự kiểm tra của mục 2 giữ nguyên. Không breaking: không problem type mới, admin không đổi gì. |
+| 24 Dec 2026 | Observer đọc được **mọi** endpoint `GET /admin/*` (thêm 5.1, 5.2, 5.4, 5.6, 5.8, 5.11; `contact` của đơn doanh nghiệp cũng hiện cho observer). Mọi endpoint ghi (5.3, 5.5, 5.7, 5.9, 5.10, 5.12) vẫn chỉ admin, observer nhận `403 not-admin`. Thứ tự kiểm tra của mục 2 giữ nguyên. Không breaking: không problem type mới, admin không đổi gì. |
