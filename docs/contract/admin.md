@@ -6,6 +6,10 @@ dùng xin làm doanh nghiệp qua `/me/business-application` và báo sai thông
 `docs/contract/posts.md` mục 3 và 4.
 
 Admin là người có `profiles.is_admin = true`. Cờ này chỉ đặt được bằng SQL, không endpoint nào đổi nó.
+Observer là người có `profiles.is_observer = true`, cũng chỉ đặt được bằng SQL: quyền **chỉ đọc** các trang
+quan sát hệ thống, tức đúng sáu endpoint 5.13–5.18 (nhật ký Agent, trace, chỉ số, alert, phiên lập lịch, log của
+api). Mọi endpoint `/admin/*` khác vẫn chỉ admin gọi được; observer gọi chúng nhận `403 not-admin` như người
+thường. Admin gọi được cả 5.13–5.18, có hay không có `is_observer`.
 Endpoint `/admin/*` kiểm `is_admin` của người gọi rồi mới chạy truy vấn bằng vai trò của api, nên người dùng
 không có quyền ghi nào trên `posts`, `profiles`, `user_reports` hay `travel_profiles` cho việc duyệt.
 `/me/business-application` chạy dưới quyền của người gọi như `docs/contract/posts.md`. Bảng báo cáo địa điểm không
@@ -35,7 +39,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 | `invalid-json`              | 400    | Malformed JSON                 | body không phải JSON hợp lệ (kể cả body rỗng)                                                           |                                                                                                |
 | `validation`                | 400    | Invalid request                | body hoặc query sai luật ở mục 4, 5                                                                     | `errors`: mỗi chỗ sai một `{ "pointer", "detail" }`; `pointer` là JSON Pointer vào body (`""` = cả body), hoặc `?<tên>` cho query |
 | `unauthenticated`           | 401    | Authentication required        | thiếu token, hoặc token sai/hết hạn/không thuộc project. Kèm header `WWW-Authenticate: Bearer`          |                                                                                                |
-| `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`)                            |                                                                                                |
+| `not-admin`                 | 403    | Admin only                     | `/admin/*` khi người gọi không phải admin (kể cả khi chưa có dòng `profiles`); 5.13–5.18 khi người gọi không phải admin cũng không phải observer |                                                                                                |
 | `post-not-found`            | 404    | Post not found                 | 5.3: không có bài quảng bá với id đó, hoặc id không phải UUID                                            |                                                                                                |
 | `application-not-found`     | 404    | Business application not found | 5.5: không có đơn với id đó, hoặc id không phải UUID                                                     |                                                                                                |
 | `report-not-found`          | 404    | Report not found               | 5.9, 5.12: không có báo cáo với id đó, hoặc id không phải UUID                                                 |                                                                                                |
@@ -54,7 +58,7 @@ không bao giờ chứa câu SQL, tên bảng hay token). Thành viên thêm: ch
 Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 
 1. Đăng nhập → `401 unauthenticated`
-2. Admin (chỉ `/admin/*`) → `403 not-admin`
+2. Admin (chỉ `/admin/*`; 5.13–5.18 nhận cả observer) → `403 not-admin`
 3. `Content-Type` → `415 unsupported-media-type`
 4. Kích thước → `413 body-too-large`
 5. JSON → `400 invalid-json`; JSON không phải object → `400 validation` với `pointer` `""`
@@ -62,7 +66,8 @@ Thứ tự kiểm tra, mỗi endpoint chỉ dùng các bước nó có:
 7. Id trên đường dẫn đúng dạng, rồi sự tồn tại → `404` của tài nguyên đó
 8. Trạng thái → `409`
 
-Người không phải admin không bao giờ biết một id có tồn tại hay không: bước 2 đứng trước bước 7.
+Người không phải admin (hay observer, với 5.13–5.18) không bao giờ biết một id có tồn tại hay không: bước 2 đứng
+trước bước 7.
 
 ## 3. Đường dẫn
 
@@ -172,7 +177,8 @@ kết cũ. Server ghi một dòng log JSON `place report filed` với `report_id
 
 ## 5. Admin
 
-Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2).
+Mọi endpoint ở đây: người gọi không phải admin → `403 not-admin` (mục 2 bước 2), trừ 5.13–5.18 nhận cả observer
+(chỉ đọc). Observer gọi 5.1–5.12 → `403 not-admin`.
 
 ### 5.0 Tài nguyên
 
@@ -331,8 +337,8 @@ Không có báo cáo → `404 report-not-found`; báo cáo không còn `open` �
 
 ### 5.13 `GET /admin/agent-conversations` — cuộc chat Agent của mọi người
 
-Nhật ký các lần chạy Agent (`docs/contract/agent.md` 4.10) để admin tra lại một lượt. Admin đọc được chữ người
-dùng đã gõ cho Agent; chỉ admin, và bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
+Nhật ký các lần chạy Agent (`docs/contract/agent.md` 4.10) để admin tra lại một lượt. Admin và observer đọc được
+chữ người dùng đã gõ cho Agent; chỉ admin và observer, và bước 2 (`403 not-admin`) đứng trước mọi kiểm tra query.
 
 | Query   | Luật                                                                                                      |
 | ------- | --------------------------------------------------------------------------------------------------------- |
@@ -609,3 +615,4 @@ xử lý `type` lạ theo `status`.
 | 23 Dec 2026 | 5.14: AgentRun thêm `planSeq`, `limitHit`, `logs`. Thêm 5.15 (chỉ số), 5.16 (lịch sử alert). |
 | 23 Dec 2026 | 4.3: `itineraryId` trong body (báo từ một lịch; báo cáo lưu `itineraryId`, `conversationId` của lịch, dòng log `place report filed`), lý do `too_far`, `not_a_good_fit`. AdminPlaceReport thêm `itineraryId`, `conversationId`. 5.11 thêm `?conversationId=`. Thêm 5.17 (phiên lập lịch). Không breaking: trường, giá trị và query mới. |
 | 24 Dec 2026 | Thêm 5.18 (`GET /admin/logs`): mọi dòng log của api lưu 14 ngày ở `api_logs`, tìm theo một id. Không breaking: endpoint mới, không problem type mới. |
+| 24 Dec 2026 | Observer (`profiles.is_observer`, chỉ đặt bằng SQL): gọi được 5.13–5.18 (chỉ đọc), mọi endpoint admin khác vẫn `403 not-admin`. Thứ tự kiểm tra của mục 2 giữ nguyên. Không breaking: không problem type mới, admin không đổi gì. |
