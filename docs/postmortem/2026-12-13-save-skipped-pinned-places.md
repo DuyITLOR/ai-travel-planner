@@ -14,7 +14,7 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 
 - **Who could be affected:** any member who pinned a place in step 3 ("Chọn điểm"), got a draft with a red
   `pinned-missing` violation, and pressed Save; and the members of a group that plan was saved into.
-- **For how long:** 39 h 29 min, from the deployment of PR #48 (13 Dec 12:53:36Z) to the deployment of
+- **For how long:** 39 h 29 min, from the CD deploy of `ee35289` (13 Dec 12:53:36Z; the merge of PR #49, which contains PR #48's merge `a5a0519`, which had no CD run of its own) to the deployment of
   PR #70 (15 Dec 04:22:53Z).
 - **How many, and did a group see a wrong schedule:** no. A read-only query on the production database
   (23 Dec 2026, Supabase SQL editor; query in the appendix) found **2** itineraries with an agent
@@ -33,7 +33,7 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | 13 Dec 15:34 | The rule in the agent: `agent/run.rs`, `agent/tools.rs`, `routes/agent.rs`. No change to `routes/itineraries.rs`. | commit `3cbb109` |
 | 13 Dec 19:23 | PR #48 merged. | [PR #48](https://github.com/DuyITLOR/ai-travel-planner/pull/48), merge `a5a0519` |
 | 13 Dec 19:53 | CD deploys `ee35289` (contains PR #48) to production: **start of exposure**. | [deployment run 49111227426](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49111227426/job/151071212475), log line `2026-12-13T12:53:28.7540208Z [health] api {"status":"ok","uptimeSec":3,"commit":"ee35289","db":"connected"}`; status `success` 12:53:36Z |
-| 15 Dec morning | A trial grading of the deployment (88/100) reports that Save does not re-check pins. The report itself was a chat message and was not kept; its exact time is not known. | `AI-LOG.md`, entry "2026-12-15 — three findings of a grading", written up in commit `522ccf7` at 09:39, five minutes after the contract fix below had started |
+| 15 Dec, between 00:00 and 09:32 | A trial grading of the deployment (88/100) reports that Save does not re-check pins. The report itself was a chat message and was not kept, so its exact time is not known; it falls after the last commit of 14 Dec (`29c50c7`, 23:40) and before the first commits of the session that fixed it (`bec75f3`, `7ad5580`, 09:32). | `AI-LOG.md`, entry "2026-12-15 — three findings of a grading", written up in commit `522ccf7` at 09:39, five minutes after the contract fix below had started |
 | 15 Dec 09:34 | Contract: Save re-reads the pins of the plan's conversation; a missing one is `422 plan-rejected`. | commit `dde2273` |
 | 15 Dec 09:35 | Failing test: 3 of its 5 cases answered 201/200 instead of 422. | commit `852a49b` (`apps/api/tests/itineraries_pins_contract.rs`) |
 | 15 Dec 09:38 | Fix: Save reads `pinnedIds` from the caller's conversation (`PINNED_SQL`). | commit `39ef3b6` |
@@ -94,8 +94,8 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | Save re-checks the pins of the plan's conversation | Lê Nhựt Duy | Done, `39ef3b6` |
 | Save re-checks the pins of every day's conversation | Lê Nhựt Duy | Done, `fe893ec` |
 | **Detection:** contract tests that fail when Save ignores pins (`itineraries_pins_contract.rs`, `itineraries_day_pins_contract.rs`) | Lê Nhựt Duy | Done, `852a49b`, `7926dcc` |
-| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99), released with `pa5`; test `apps/api/tests/plan_sessions_contract.rs` |
-| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99), released with `pa5` (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
+| **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (merge `382c40e`, deployed 24 Dec 07:44 UTC+7), released with `pa5`; test `apps/api/tests/plan_sessions_contract.rs` |
+| A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (merge `382c40e`, deployed 24 Dec 07:44 UTC+7), released with `pa5` (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
 | Review habit: a rule added to `agent.md` names every endpoint that must run it, or says why not | Whole team | Open |
 
 ## Appendix: impact query (read-only, run 23 Dec 2026)

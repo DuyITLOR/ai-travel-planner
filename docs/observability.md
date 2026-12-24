@@ -20,7 +20,9 @@ cost); `docs/contract/admin.md` 5.13–5.16 (the admin endpoints).
 | Planning sessions          | `/admin/sessions` (`GET /admin/plan-sessions?hours=1..168`); table `plan_sessions`        |
 | Place reports of one run   | **Báo cáo từ lịch này** on `/admin/agent/<conversationId>` (`?conversationId=` of 5.11)   |
 
-Only admins (`profiles.is_admin`) see `/admin`. `agent_runs` and `agent_alerts` have RLS on and no
+Admins (`profiles.is_admin`) see all of `/admin`; an observer (`profiles.is_observer`) sees only the four
+observability pages (Nhật ký Agent, Chỉ số, Phiên lập lịch, Log hệ thống) and every other admin endpoint answers
+it `403 not-admin`. `agent_runs` and `agent_alerts` have RLS on and no
 policy: only the api reads and writes them.
 
 ## Log lines
@@ -205,9 +207,11 @@ webhook message are from real turns.
 
 ## What graders need (ACCESS.md)
 
-ACCESS.md is private and written by the team. For this part it needs:
+`ACCESS.md` (in the zip, never in git) gives:
 
-- an admin account (email and password) to open `/admin/agent` and `/admin/metrics`;
-- how to read the api's stdout (the command, or the host's log view) to find a `run_id`;
-- the time and run id of an alert that fired, if it was a rehearsal, and the thresholds used;
-- where the webhook messages arrive (e.g. a Discord channel invite), if one is set.
+- the read-only **observer** account `pa5.observer@example.com`, which opens `/admin/agent`, `/admin/metrics`,
+  `/admin/sessions` and `/admin/logs` and nothing else (the admin account opens them too);
+- no shell access is needed: every `INFO`+ api line is kept 14 days and found on `/admin/logs` by any id it
+  names (run, conversation, planning session, alert);
+- the alert, its thresholds and the time and ids of its firing are in `PA5.md` "SLO and alert"; the alert
+  history is the bottom table of `/admin/metrics`.
