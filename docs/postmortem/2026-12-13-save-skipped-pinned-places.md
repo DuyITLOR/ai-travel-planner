@@ -14,7 +14,7 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 
 - **Who could be affected:** any member who pinned a place in step 3 ("Chọn điểm"), got a draft with a red
   `pinned-missing` violation, and pressed Save; and the members of a group that plan was saved into.
-- **For how long:** 39 h 29 min, from the deployment of PR #48 (13 Dec 12:53:36Z) to the deployment of
+- **For how long:** 39 h 29 min, from the CD deploy of `ee35289` (13 Dec 12:53:36Z; the merge of PR #49, which contains PR #48's merge `a5a0519`, which had no CD run of its own) to the deployment of
   PR #70 (15 Dec 04:22:53Z).
 - **How many, and did a group see a wrong schedule:** no. A read-only query on the production database
   (23 Dec 2026, Supabase SQL editor; query in the appendix) found **2** itineraries with an agent

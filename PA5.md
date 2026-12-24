@@ -102,8 +102,9 @@ Everything is in our own admin area. The read-only access is the **observer** ac
 ## SLO and alert
 
 - **SLO:** 90% of agent turns finish within 60 seconds, over the turns started in the last 60 minutes, judged once that window holds at least 5 turns (`SLO_TURN_SECONDS`, `SLO_TARGET_PERCENT`, `SLO_WINDOW_MINUTES`, `SLO_MIN_TURNS`; `docs/contract/agent.md` 4.11).
+- **Per turn, not per plan:** a plan takes 2–3 agent turns (suggest, schedule, sometimes a question), so the SLO is stricter than "a plan within 60 s" per step; the dashboard shows both turn time and plan time (p50/p90).
 - **Alert `turn-latency`:** judged after every recorded turn. Breached with no open alert → a row in `agent_alerts`, a `WARN` line `slo alert fired` (`alert_id`, `run_id`) and, when `ALERT_WEBHOOK_URL` is set, a Discord message; back within the SLO → `resolved_at` and `slo alert resolved`. At most one open alert per rule (unique partial index). History: bottom table of `/admin/metrics`.
-- **Fired on the deployment:** 2026-12-24 12:17:48 UTC+7 (`fired_at` 05:17:48Z), alert `5807fba6-c8a6-442a-9a5b-c45224f044dc`, run `2f9adde1-9848-40b9-9e28-e120f067ba21` (conversation `52121c0f-5dfb-4670-a591-d9e33dd089f4`). A rehearsal on the VM: `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1` added to `deploy/.env` at 12:08:10, `travel-api` recreated with the same `GIT_SHA`, one real agent turn (a suggest turn: the turn stopped at choosing places, no plan was saved), then the two lines removed and `travel-api` recreated at 12:18:27 with `/health` still `185a777`. The line on the api's stdout; the same line (12:17:48,141 24-12, `WARN`, `atp_api::observe`) is on **Log hệ thống** (`/admin/logs`) when searched by the alert id:
+- **Fired on the deployment:** 2026-12-24 12:17:48 UTC+7 (`fired_at` 05:17:48Z), alert `5807fba6-c8a6-442a-9a5b-c45224f044dc`, run `2f9adde1-9848-40b9-9e28-e120f067ba21` (conversation `52121c0f-5dfb-4670-a591-d9e33dd089f4`). A rehearsal on the VM: `SLO_TURN_SECONDS=1 SLO_MIN_TURNS=1` added to `deploy/.env` at 12:08:10, `travel-api` recreated with the same `GIT_SHA`, one real agent turn (a suggest turn: the turn stopped at choosing places, no plan was saved), then the two lines removed and `travel-api` recreated at 12:18:27 with `/health` still `185a777`. The line on the api's stdout; the same line (12:17:48,141 24-12, `WARN`, `atp_api::observe`) is on **Log hệ thống** (`/admin/logs`) when searched by the alert id (the stored copy keeps every field but `service`, which is the same on every line):
 
   ```json
   {
@@ -143,7 +144,7 @@ See [docs/manual-vs-agent.md](docs/manual-vs-agent.md). Result (20 runs on the d
 
 https://youtu.be/dGGeJJGuutw (unlisted, one continuous recording on the public URL: the ten parts of the scope, one agent run, then that run's log and trace and the metrics page).
 
-Recorded on 24 Dec 2026 at about 09:30 (UTC+7), while the deployment ran `382c40e` (the merge of PR #99; its CD run finished at 07:44). That was **before** the `pa5` tag: the commits between `382c40e` and `pa5` are the companion search by name (PR #97, merged 09:56) and the hand-in documents, and change none of the parts shown in the recording. So the version on screen is `382c40e`, not `pa5`.
+Recorded on 24 Dec 2026 at about 09:30 (UTC+7), while the deployment ran `382c40e` (the merge of PR #99; its CD run finished at 07:44). That was **before** the `pa5` tag, and the version on screen is `382c40e`. Between `382c40e` and `pa5` the app changed in two places: PR #97 added a search by name to **Bạn đồng hành** (part 10; the parts shown for it, opt in, match score, block and report, are unchanged) and PR #102 added the role badge to the admin header; the rest are the hand-in documents and `deploy/scripts/rollback.sh`.
 
 ## Also in this submission
 

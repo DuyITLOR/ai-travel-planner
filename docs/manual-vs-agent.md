@@ -19,8 +19,8 @@ A **planning session** starts when `/itinerary` is opened for a new request and 
   `edits`, `violations_blocked`, `itinerary_id`, `conversation_id`).
 
 `elapsed_ms` is computed by the server from its own two timestamps (opened → saved). The same rows are on the
-admin page **Phiên lập lịch** (`/admin/sessions`, admin.md 5.17), which the graders can open with the admin
-account in `ACCESS.md`.
+admin page **Phiên lập lịch** (`/admin/sessions`, admin.md 5.17), which the graders can open with the observer
+(or admin) account in `ACCESS.md`.
 
 - **Violations blocked on the way:** manual mode counts the violations in refused saves and in live checks;
   agent mode adds the violations the agent's repair rounds sent back (`agent_runs` repair steps of the
@@ -70,7 +70,7 @@ falls on a public holiday (1 Jan), so part 5 of the scope is exercised too.
   lines, kept 14 days.
 - **After the 20 runs:** write down, for every request where the agent was slower than half the manual time or
   needed more edits, why (what the agent asked, what it got wrong, what was edited), in a JSON file
-  `{"r04": "…"}`. Then `node scripts/manual-vs-agent.mjs --from <start> --to <end> --runner <name> --seen no
+  `{"r04": "…"}`. Then `node scripts/manual-vs-agent.mjs --from <start> --to <end> --runner <name> --seen <yes|no>
   --why why.json` reads the sessions of that window (token from the environment, never committed) and their
   `plan session …` lines from `/admin/logs`, and writes the two sections below: both times per request,
   violations blocked, edits, the raw lines, the median of agent ÷ manual, the verdict against 0.5, and where
@@ -87,7 +87,11 @@ ids, times and edits match the `public.plan_sessions` rows of the production dat
 
 **Limits of this run:** one person ran all twenty, had written the request table (seen: yes) and knew each manual
 plan beforehand, so the manual times are a lower bound for a new user; the agent's time includes waiting for the
-model (2–3 turns, 4–9 model calls per plan, token counts on each run's page).
+model (2–3 turns, 4–9 model calls per plan, token counts on each run's page). PR #100 was merged at 10:52 during the runs; its CD run
+restarted the api from 03:55:15Z to 03:55:45Z (10:55:15–10:55:45 UTC+7), while r09's manual session (opened
+03:55:16Z, saved 03:56:12Z) was open. Sessions live in the database, so its opened and saved times are intact; the
+restart can only have made that one manual run slower. All other runs were on `b5e3399` (before 03:55:15Z) or
+`0246119` (r10, after).
 
 | Id | Agent (s) | Manual (s) | Agent ÷ manual | Blocked agent / manual | Edits agent / manual | Agent session | Manual session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
