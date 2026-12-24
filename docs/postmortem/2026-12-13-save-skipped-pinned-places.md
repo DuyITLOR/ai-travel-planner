@@ -19,8 +19,14 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 - **How many, and did a group see a wrong schedule:** no. A read-only query on the production database
   (23 Dec 2026, Supabase SQL editor; query in the appendix) found **2** itineraries with an agent
   conversation saved or edited in that window, and **0** of them miss a place pinned in their
-  conversation's latest `selection` message; so 0 were in a group. Limit: an itinerary deleted since then
-  is not counted.
+  conversation's latest `selection` message; so 0 were in a group. Checked again on 24 Dec 2026 with a wider
+  query (appendix, query 2): every agent itinerary whose life overlaps the window (created before its end and
+  last changed after its start, so a plan saved in the window and edited later is counted too). It returns the
+  same 2 plans, `65df6665` (alone) and `dda799b7` (in a group), saved 14 Dec 09:08 and 14:31 UTC+7 and never
+  changed since, both **one day** long, both with their conversation, 0 pins missing. The query can only read
+  the conversation stored with a plan, which is day 1's (`itineraries.conversation_id`; the chats of day 2 and
+  later are not stored, `itineraries/pg.rs`), so it could miss a multi-day plan; there was none, so the result
+  holds: **0 plans affected**. Limit: an itinerary deleted since then is not counted.
 - The rule was in the brief (section 3: the user confirms the places; the plan keeps them), so the exposure
   was a broken guarantee, not a crash: nothing alerted, nothing failed.
 
@@ -44,6 +50,7 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | 15 Dec 11:07 | PR #70 merged. | [PR #70](https://github.com/DuyITLOR/ai-travel-planner/pull/70), merge `d22f1fd` |
 | 15 Dec 11:22 | CD deploys `d22f1fd`: **resolved**. | [deployment run 49461807130](https://github.com/DuyITLOR/ai-travel-planner/actions/runs/49461807130/job/152260441208), log line `2026-12-15T04:22:47.5487704Z [health] api {"status":"ok","uptimeSec":3,"commit":"d22f1fd","db":"connected"}`; status `success` 04:22:53Z |
 | 23 Dec | Impact measured on the production database: 2 saved, 0 without a pin. | query in the appendix |
+| 24 Dec | Impact checked again with plans edited after the window and their length: the same 2, both one day, 0 without a pin. A related gap for members editing multi-day plans found by reading the code (follow-up). | appendix, query 2 |
 
 ## 4. Detection
 
@@ -96,7 +103,8 @@ confirmation was missing, but after its 2 repair rounds it returned that schedul
 | **Detection:** contract tests that fail when Save ignores pins (`itineraries_pins_contract.rs`, `itineraries_day_pins_contract.rs`) | Lê Nhựt Duy | Done, `852a49b`, `7926dcc` |
 | **Detection:** each refused save logs `plan session rejected` with its rule codes, and the admin pages show sessions and violations by rule | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (merge `382c40e`, deployed 24 Dec 07:44 UTC+7), released with `pa5`; test `apps/api/tests/plan_sessions_contract.rs` |
 | A trip member editing a saved group plan is checked against the pins of the plan's stored conversation, not the editor's | Trương Thành Đạt | Done, `c42f26d` in [PR #99](https://github.com/DuyITLOR/ai-travel-planner/pull/99) (merge `382c40e`, deployed 24 Dec 07:44 UTC+7), released with `pa5` (`apps/api/src/routes/itineraries.rs`, the saver's pins; `docs/contract/itineraries.md` 4.5) |
-| Review habit: a rule added to `agent.md` names every endpoint that must run it, or says why not | Whole team | Open |
+| **Detection, same class of gap:** a trip member (not the saver) editing a multi-day group plan is checked against day 1's pins only: the edit keeps the stored conversation and drops `day_conversations` (`apps/api/src/routes/itineraries.rs`, step 7), and day 2+ chats are not stored. Found by reading the code on 24 Dec during the hand-in review, not seen on production (the impact query above found no multi-day agent plan in the window). Fix contract first (`itineraries.md` 4.5: store each day's conversation with the plan), then a failing test, then the code | Trương Thành Đạt | Open, due 7 Jan 2027 (no merge to `main` during marking, 25–31 Dec) |
+| Review habit: a rule added to `agent.md` names every endpoint that must run it, or says why not; a line for it in the PR template | Lê Nhựt Duy | Open, due 7 Jan 2027 |
 
 ## Appendix: impact query (read-only, run 23 Dec 2026)
 
@@ -120,4 +128,22 @@ select count(*) as saved_agent_plans_in_window,
        count(*) filter (where missing_pins > 0 and trip_id is not null) as in_a_group
 from missing;
 -- 2 | 0 | 0
+```
+
+Query 2 (read-only, run 24 Dec 2026): agent plans whose life overlaps the window, with their length.
+
+```sql
+with w as (select '2026-12-13 12:53:36+00'::timestamptz s, '2026-12-15 04:22:53+00'::timestamptz e)
+select left(i.id::text, 8) as id, i.day_count, i.trip_id is not null as in_group,
+  i.conversation_id is not null as has_conv, i.created_at, i.updated_at,
+  (select count(*) from jsonb_array_elements_text(coalesce((select m.payload -> 'pinnedIds'
+     from public.agent_messages m where m.conversation_id = i.conversation_id and m.kind = 'selection'
+     order by m.id desc limit 1), '[]'::jsonb)) p
+   where not (p = any(coalesce((select array_agg(s.place_id) from public.itinerary_stops s
+     where s.itinerary_id = i.id), '{}')))) as missing_pins
+from public.itineraries i, w
+where i.source = 'agent' and i.created_at <= w.e and i.updated_at >= w.s
+order by i.created_at;
+-- 65df6665 | 1 | false | true | 2026-12-14 02:08:38Z | 2026-12-14 02:08:38Z | 0
+-- dda799b7 | 1 | true  | true | 2026-12-14 07:31:50Z | 2026-12-14 07:31:50Z | 0
 ```

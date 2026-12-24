@@ -199,7 +199,7 @@ cargo build --manifest-path apps/api/Cargo.toml --release --locked --bin agent_e
   trong `apps/api/.env`). Model của bản eval PA#3 đang commit (`runs/dev/`, 15/12/2026): **`gemini-3.5-flash-lite`** qua endpoint
   OpenAI-compatible của Google (`https://generativelanguage.googleapis.com/v1beta/openai`), free tier; tối 14/12
   `gemini-3.5-flash` trả `503` (quá tải) ở mọi lần thử. Bản deploy đọc model từ `LLM_GATEWAY_MODEL` trong env của server, đặt là
-  `gemini-3.5-flash-lite` (cùng model với bản eval); token và chi phí đo trên Agent CLI và trên Agent của web chạy **local** (không đo trên bản deploy, xem dưới). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
+  `gemini-3.5-flash-lite` (cùng model với bản eval); token và chi phí của PA#3–PA#4 đo trên Agent CLI và trên Agent của web chạy **local**; chi phí một lịch trên **bản deploy** đo ở PA#5 (10 lịch của phần so sánh ngày 24/12/2026, trung vị US$0,0080; xem `PA5.md` và `docs/manual-vs-agent.md`). Gateway tự host (đã chạy thử `qwen3.6-27b`) dùng
   được với cùng code.
 - Với Google phải để `LLM_GATEWAY_SEND_TIMEOUT` tắt: Google trả `400` cho trường `timeout` trong body.
 - `AGENT_PROMPT_LOG` (tuỳ chọn, mặc định tắt): đường dẫn một file; khi đặt, api và Agent CLI nối mỗi request gửi tới

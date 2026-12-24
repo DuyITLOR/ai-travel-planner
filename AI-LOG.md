@@ -1344,6 +1344,9 @@ do nothing` against the unique index, webhook only when a row comes back); the l
   in the local `apps/api/.env`, so no plan, tool call or repair round could be shown from a live run yet.
 - **Left open:** that test alert is open in the cloud database; it closes on its own once the SLO holds again over a
   window, or by hand. The gateway key needs replacing before the demo. The api was restarted with the default SLO.
+- **Rejected:** computing the metrics in SQL and again in Rust (one Rust implementation in `observe/`); a new
+  logging crate (our own `tracing` layer); dropping `ownerName` from the admin JSON, which meant editing an
+  existing test, for a rule that is about names in logged prompts.
 
 ## 2026-12-23 — PA#5: report wrong information of a place (Dâng)
 
@@ -1360,6 +1363,8 @@ do nothing` against the unique index, webhook only when a row comes back); the l
   for the Supabase schemas; the report and review flow in headless Chrome against that database. The itinerary
   page was checked there with a sample itinerary, not one read from a database.
 - **Pushed to the cloud database (asked first):** this migration only.
+- **Rejected:** an endpoint that changes `places`, `menu_items` or `travel_times` from a report (an admin fixes
+  the data by hand); submitting the dialog through the form action, which cleared the chosen reason on failure.
 
 ## 2026-12-23 — PA#5: search public companions by name (Duy)
 
@@ -1384,6 +1389,8 @@ review by subagents that had not written the code.
   the page against a copy of that database with mock people; the page states in headless Chrome at 390 px and
   1280 px against a fake api.
 - **Not checked:** the suggestions scored by the model beside the search, and the page in a browser other than Chrome.
+- **Rejected:** searching only the 20 suggestions (search covers everyone public); a match score on search results,
+  which would call the model on every search; folding each name again for every query word (3.5 s on a padded name).
 
 ## 2026-12-23 — PA#5: admin console style (Đạt)
 
@@ -1400,6 +1407,8 @@ review by subagents that had not written the code.
   `.shell[data-sidebar] a` rule (removed; the top bar's links keep the text colour).
 - **Checked:** web typecheck, lint, 397 tests; the overview, metrics, agent trace and reports pages at desktop
   width. Not checked: phone width (Chrome refused to resize the window below the desktop size).
+- **Rejected:** new class names and page changes for the restyle (the same class names, so no page logic moved);
+  keeping the member app's big serif "Quản trị" title in the admin area.
 
 ## 2026-12-23 — PA#5: accounts for marking and the hand-in kit (Đạt)
 
@@ -1451,6 +1460,8 @@ wins where it differs).
   session store).
 - **Checked:** `pnpm format && pnpm lint && pnpm typecheck && pnpm test` green (836 Rust, 205 shared, 416 web tests).
   The migration and the screens were checked afterwards (next entry).
+- **Rejected:** changing the `place_reports` signature of `AdminStore`, which a test file implements (a new defaulted
+  method instead); counting edits inside `DraftReview` (counted in the wizard, `DraftReview` unchanged).
 
 ## 2026-12-24 — PA#5: migration, browser check, post-mortem and the manual-vs-agent tooling (Đạt)
 
@@ -1492,6 +1503,9 @@ wins where it differs).
 - **Left open:** the 10 × 2 timed runs; a working model key, then the measured cost of one plan from
   `/admin/metrics`; tag `pa5`, deploy it and rehearse the rollback on the VM; the recording; close the rehearsal
   alert; resolve the two `[test PA5]` place reports and delete the `[test PA5]` itinerary.
+- **Rejected:** the implementer's edit counter (every keystroke, `"edits":27` for two changes); a solo plan keeping
+  the group's total and cap; reporting the comparison script's output on made-up sessions as results (it was a dry
+  run, the timed runs came later).
 
 ## 2026-12-24 — PA#5: required version on group plans, stored logs and /admin/logs (Đạt)
 
@@ -1533,6 +1547,9 @@ version = $15 end`). The old test "without version the last save wins" was repla
   copy of the container's stdout, and the script stops when a request where the agent lost has no reason.
 - **Left open:** the same as the entry above, and the `[test PA5]` and "Đi chơi Thứ Tư 2026-12-30" itineraries to
   delete.
+- **Rejected:** "without version the last save wins" on a group plan (now `409`); editing a test so the api could
+  put the model name on each trace step (the page shows the run's model instead); reading the comparison's raw
+  lines from a copy of the container's stdout (they come from `/admin/logs`).
 
 ## 2026-12-24 — PA#5: manual against agent, 20 runs, cost of one plan, observer account (Đạt)
 
@@ -1596,3 +1613,27 @@ fired` line is on `/admin/logs` by the alert id with the same time as the row in
   5 turns meets the SLO, which is what the alert is for.
 - **Note:** to take the admin screenshots Duy set `profiles.is_admin = true` on his own account with SQL; the graders
   use the `pa5.*` accounts in `ACCESS.md`.
+
+## 2026-12-24 — PA#5: hand-in review, CI red from the model quota, fixes before the deadline (Đạt)
+
+**Tool:** Claude Code (Opus 5.5) in the main session; three grader subagents on the zip, an outside review (PDF,
+15 items); Claude in Chrome for a read-only query in the Supabase SQL editor.
+
+- **Found:** CI on the merge of PR #104 (`9050de6`) failed in `eval` only: the model gateway answered `429 Too Many
+Requests` for most requests (run 51526890976, 5 attempts; the tag run 51532895369 the same). The automatic CD was
+  skipped, so `pa5` was deployed by _Run workflow_ (run 51532732863). The PR head `a8699b5` had passed all six jobs
+  three minutes earlier, and the merge has the same tree. The hand-in documents had said "CI passes → CD", which was
+  not what happened; PA5.md "How it is deployed" now says it.
+- **Changed after the review:** the impact query of the post-mortem now counts plans edited after the window and
+  their length (2 plans, both one day, 0 pins missing, so the conclusion holds); a gap of the same kind found by
+  reading the code (a member editing a multi-day group plan is checked against day 1's pins only) is a follow-up with
+  an owner and a date, as is the review habit that had "Whole team"; seven PA#5 entries above gained the Rejected line
+  they lacked, written from what each entry already records; the agent faults of the comparison (r03 asks again for
+  the hours, thin plans on r02 and r04) are issue #105; criterion 3 of the self-assessment states each alert once,
+  and criterion 1 drops a point for the red CI.
+- **Rejected:** `continue-on-error` on `eval`, or retrying it until the rate limit let it through, to turn CI green
+  (the gate checks the model answered; it stays as it is); claiming 95 without new evidence (the graders gave 89–90);
+  fixing the multi-day pin gap now, which needs a contract and test change and a redeploy hours before the deadline.
+- **Left open, needs people:** a walkthrough recorded on `pa5`, editing together with two accounts on production, a
+  second runner who has not seen the requests, the webhook message of a fired alert, and a CI key in a separate
+  Google Cloud project.
