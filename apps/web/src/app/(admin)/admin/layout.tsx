@@ -71,7 +71,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             <LogoMark size={32} className={appStyles.brandMark} />
             <span className={`${appStyles.brandText} ${styles.brandText}`}>
               AI Travel Planner
-              <span className={styles.brandSub}>Quản trị hệ thống</span>
+              <span className={styles.brandSub}>
+                {admin ? 'Quản trị hệ thống' : 'Chế độ chỉ xem'}
+              </span>
             </span>
           </Link>
           <SidebarToggle className={appStyles.sideToggle} />
@@ -134,11 +136,23 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       <div className={appStyles.content}>
         <div className={`${appStyles.topbar} ${styles.topbar}`}>
           <AdminCrumb />
-          <HeaderAccount
-            email={user.email ?? ''}
-            name={name}
-            avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath ?? null)}
-          />
+          <div className={styles.topRight}>
+            <span
+              className={`${styles.roleBadge} ${admin ? '' : styles.roleObserver}`}
+              title={
+                admin
+                  ? 'Admin: đọc và thao tác mọi thứ'
+                  : 'Observer: chỉ đọc log, trace, chỉ số và phiên lập lịch; không đổi được gì'
+              }
+            >
+              {admin ? 'Admin' : 'Observer · chỉ xem'}
+            </span>
+            <HeaderAccount
+              email={user.email ?? ''}
+              name={name}
+              avatarSrc={avatarUrl(SUPABASE_URL, me.avatarPath ?? null)}
+            />
+          </div>
         </div>
         <main className={`${appStyles.main} ${styles.main}`}>{children}</main>
         <div className={styles.credits}>
