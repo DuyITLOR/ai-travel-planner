@@ -35,22 +35,25 @@ account in `ACCESS.md`.
 
 Taken from the course dev set (`eval/dev-set/requests.jsonl`, ids `d01`–`d12`), with three changes so that a
 person can run them on the deployment: the dates are moved to the marking week (the forecast only covers 16
-days and the form does not accept past days); groups use the marking group of `ACCESS.md` (2 members), so
-`d03` is reduced to 2 members and kept as `r10`; `d04` and `d08` (4–5 members) are left out. `r08` falls on
-a public holiday (1 Jan), so part 5 of the scope is exercised too.
+days and the form does not accept past days); every request is planned by one person, alone, because the
+question here is whether one person plans faster and with fewer broken rules by hand or with the agent, and a
+group would add the time spent inviting and waiting for a second account to both arms without changing that.
+So `d06`, `d11` and `d03` keep their date, hours, start and the first member's interests, with that member's
+cap (or, with no caps, half the group total) as the budget; `d04` and `d08` (4–5 members) are left out. `r08`
+falls on a public holiday (1 Jan), so part 5 of the scope is exercised too.
 
 | Id | From | Dates | Hours | Starting point | Budget | Group | Interests |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | r01 | d01 | 2026-12-28 | 08:00–18:00 | p014 Bưu điện Trung tâm Sài Gòn | 300.000đ, one person | alone | history, culture |
 | r02 | d02 | 2026-12-29 | 09:00–21:00 | p079 Chợ Bến Thành | 150.000đ, one person | alone | food, street food |
 | r03 | d05 | 2026-12-29 | 17:00–23:30 | p017 Phố đi bộ Nguyễn Huệ | 600.000đ, one person | alone | nightlife, view |
-| r04 | d06 | 2026-12-30 | 07:00–12:00 | p020 Hồ Con Rùa | group total 500.000đ, caps 250.000đ / 250.000đ | 2 members | cafe / religion |
+| r04 | d06 | 2026-12-30 | 07:00–12:00 | p020 Hồ Con Rùa | 250.000đ, one person | alone | cafe |
 | r05 | d07 | 2026-12-30 | 09:00–17:00 | p016 Nhà hát Thành phố | 500.000đ, one person | alone | nature, photography |
 | r06 | d09 | 2026-12-31 | 13:00–22:00 | p099 Phố ẩm thực Vĩnh Khánh | 350.000đ, one person | alone | street food, local life |
 | r07 | d10 | 2026-12-31 → 2027-01-01 (2 days) | 08:00–17:00 | p004 Bảo tàng Thành phố | 700.000đ, one person | alone | art, history |
-| r08 | d11 | 2027-01-01 (public holiday) | 17:00–22:00 | p017 Phố đi bộ Nguyễn Huệ | group total 2.000.000đ, no caps | 2 members | art, culture / music, food |
+| r08 | d11 | 2027-01-01 (public holiday) | 17:00–22:00 | p017 Phố đi bộ Nguyễn Huệ | 1.000.000đ, one person | alone | art, culture |
 | r09 | d12 | 2027-01-02 | 07:30–11:30 | p030 Chùa Bà Thiên Hậu | 100.000đ, one person | alone | religion, history |
-| r10 | d03 | 2027-01-02 | 09:00–20:00 | p017 Phố đi bộ Nguyễn Huệ | group total 900.000đ, caps 200.000đ / 400.000đ | 2 members | art / food |
+| r10 | d03 | 2027-01-02 | 09:00–20:00 | p017 Phố đi bộ Nguyễn Huệ | 200.000đ, one person | alone | art |
 
 ## Procedure
 
@@ -62,7 +65,7 @@ a public holiday (1 Jan), so part 5 of the scope is exercised too.
   Save. Nothing else in between; a run that is abandoned is left unsaved and is not in the table.
 - **Repeating a request later (graders):** the form refuses a past day and the forecast covers 16 days, so
   move a date that has passed to the next day of the same weekday (r08: any public holiday still ahead, or
-  drop the holiday); keep hours, start, budget and group. Both runs are recorded the same way: they appear on
+  drop the holiday); keep hours, start and budget, alone. Both runs are recorded the same way: they appear on
   `/admin/sessions` (observer or admin account in `ACCESS.md`) with their own session ids, opened and saved
   times and `elapsedMs`; pasting a session id into **Log hệ thống** (`/admin/logs`) shows its `plan session …`
   lines, kept 14 days.
