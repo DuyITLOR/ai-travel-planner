@@ -53,9 +53,9 @@ export function InviteDialog({
 
   return (
     <>
-      <button type="button" className={styles.outlineButton} onClick={open}>
+      <button type="button" className={styles.inviteButton} onClick={open}>
         <UserPlusIcon size={20} />
-        Mời vào nhóm
+        <span className={styles.inviteButtonText}>Mời vào nhóm</span>
       </button>
       <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId}>
         <form action={action} className={styles.dialogForm}>
