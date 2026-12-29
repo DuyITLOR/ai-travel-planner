@@ -335,6 +335,14 @@
   }
 }
 
+/* Điện thoại đang mở một cuộc trò chuyện: khung chat chiếm cả màn hình. */
+@media (max-width: 900px) {
+  .shell:has([data-messages] [data-thread]) .sidebar,
+  .content:has([data-messages] [data-thread]) > .topbar {
+    display: none;
+  }
+}
+
 /* Trang có banner (Khám phá): thẻ tài khoản nổi ở góc phải trên banner như mockup. */
 .content:has(.exploreHero) > .topbar {
   position: absolute;
