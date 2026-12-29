@@ -16,6 +16,22 @@ export function watchThread(
   onMessage: (message: DirectMessage) => void,
   onSubscribed?: () => void,
 ): () => void {
+  return watchInserts(
+    `direct-messages:${otherId}`,
+    `sender_id=eq.${otherId}`,
+    meId,
+    onMessage,
+    onSubscribed,
+  );
+}
+
+function watchInserts(
+  name: string,
+  filter: string,
+  meId: string,
+  onMessage: (message: DirectMessage) => void,
+  onSubscribed?: () => void,
+): () => void {
   const client = supabaseBrowser();
   let channel: RealtimeChannel | null = null;
   let stopped = false;
@@ -31,14 +47,14 @@ export function watchThread(
     }
     if (stopped) return;
     channel = client
-      .channel(`direct-messages:${otherId}`)
+      .channel(name)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'direct_messages',
-          filter: `sender_id=eq.${otherId}`,
+          filter,
         },
         (change) => {
           const message = rowToDirectMessage(change.new, meId);
