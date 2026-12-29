@@ -1024,6 +1024,27 @@ không bao giờ làm lượt hay tin của nó lỗi; lỗi chỉ được log.
 US$0.30), `LLM_PRICE_OUTPUT_MICROUSD_PER_M` (2500000 = US$2.50), so với `LLM_SPEND_CAP_MICROUSD` mỗi tháng (5000000 =
 US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project không gắn billing (README).
 
+### 4.12 Trace gửi tới Phoenix (tuỳ chọn, mặc định tắt)
+
+Khi `HERMES_PHOENIX_ENDPOINT` (URL OTLP/HTTP, kết thúc bằng `/v1/traces`) được đặt trong env của api, mỗi lượt 4.1
+hay 4.2 chạy nền, kể cả lượt lỗi hay `timeout`, được gửi tới server Arize Phoenix đó thành **một trace**. Để trống
+thì không gửi gì. Các lời gọi model khác (Agent CLI, gợi ý bạn đồng hành) không được gửi.
+
+- Trace id là `runId` của 4.10 bỏ dấu gạch; session là id cuộc chat. Span gốc là lượt; mỗi bước của `steps` (4.10)
+  là một span con.
+- `HERMES_PHOENIX_API_KEY` gửi dạng `Authorization: Bearer`, không bao giờ được log. `HERMES_PHOENIX_PROJECT` là tên
+  project, mặc định `claw-tracing`.
+- `HERMES_PHOENIX_CAPTURE` quyết định chữ nào rời server:
+  - `metadata`: chỉ id của lượt và cuộc, tên bước, thời gian, token, tên model, `outcome`, giới hạn, mã luật và
+    `detail` của bước;
+  - `sanitized` (mặc định, cũng là khi giá trị lạ): thêm yêu cầu của người dùng, câu trả lời họ nhận, `messages` gửi
+    tới model (4.9) và câu trả lời của model, sau khi thay email, số điện thoại Việt Nam và chuỗi giống key. Tên
+    người do người dùng tự gõ **không** được nhận ra;
+  - `full`: như trên, nguyên văn.
+- Không bao giờ gửi id người dùng hay `logs` của lượt.
+- Gửi ở task nền sau khi tin của lượt đã lưu, tối đa 5 giây, không gửi lại. Lỗi chỉ được log cảnh báo: lượt, tin và
+  `agent_runs` không bị ảnh hưởng.
+
 ## 5. Thay đổi
 
 - Trong version 1 chỉ có thay đổi **thêm**: trường mới trong response, trường tuỳ chọn mới trong request,
@@ -1077,3 +1098,4 @@ US$5). Chỉ để hiển thị (admin.md 5.15): cap cứng vẫn là project kh
 | 23 Dec 2026 | 4.10: `limitHit`, `planSeq`, `logs` của lượt, log stdout dạng JSON. Thêm 4.11 (SLO, alert, chi phí model). Response 4.1–4.9 không đổi. |
 | 23 Dec 2026 | Thêm mã cảnh báo `public-holiday` (4.5 "Ngày lễ"): ngày đi là ngày lễ thì `ruleWarnings` có một cảnh báo không chặn; prompt của 4.1, 4.2 dặn Agent nói về ngày lễ. Không breaking: mã cảnh báo mới, client đã phải chấp nhận mã lạ. |
 | 24 Dec 2026 | 4.10: mọi dòng log `INFO` trở lên của api được lưu 14 ngày ở `api_logs`, tìm theo id qua `admin.md` 5.18. Response không đổi. |
+| 29 Dec 2026 | Thêm 4.12: gửi trace mỗi lượt 4.1, 4.2 tới Phoenix khi `HERMES_PHOENIX_ENDPOINT` được đặt (mặc định tắt); `HERMES_PHOENIX_CAPTURE` chọn chữ nào rời server. Response không đổi. |
