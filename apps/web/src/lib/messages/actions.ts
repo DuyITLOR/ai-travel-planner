@@ -1,6 +1,7 @@
 'use server';
 
 import {
+  type DirectConversations,
   type DirectMessage,
   DirectMessageInput,
   type DirectThread,
@@ -9,7 +10,13 @@ import {
 } from '@atp/shared';
 import { revalidatePath } from 'next/cache';
 import { MESSAGES_PATH } from '@/lib/auth/routes';
-import { ApiProblem, fetchThread, sendMessageApi, sendTripInviteApi } from '@/lib/messages/api';
+import {
+  ApiProblem,
+  fetchConversations,
+  fetchThread,
+  sendMessageApi,
+  sendTripInviteApi,
+} from '@/lib/messages/api';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
 
@@ -117,6 +124,17 @@ export async function reloadThread(userId: string, before?: number): Promise<Dir
     return await fetchThread(id.data, before);
   } catch (e) {
     log('reload', e);
+    return null;
+  }
+}
+
+/** Đọc lại danh sách cuộc trò chuyện (mục 4.1) khi có tin mới; `null` khi không đọc được. */
+export async function reloadConversations(): Promise<DirectConversations | null> {
+  if (!(await signedIn())) return null;
+  try {
+    return await fetchConversations();
+  } catch (e) {
+    log('reload conversations', e);
     return null;
   }
 }
