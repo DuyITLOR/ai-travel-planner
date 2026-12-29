@@ -4,6 +4,7 @@
 //! what goes wrong: it never fails a turn or its message.
 
 pub mod metrics;
+pub mod phoenix;
 pub mod slo;
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};

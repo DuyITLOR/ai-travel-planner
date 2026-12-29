@@ -62,7 +62,10 @@ use crate::{
     logs::{pg::PgLogStore, store::LogStore},
     messages::{pg::PgMessageStore, store::MessageStore},
     notebook::{pg::PgNotebookStore, store::NotebookStore},
-    observe::{Notifier, Pricing, Slo},
+    observe::{
+        Notifier, Pricing, Slo,
+        phoenix::{Phoenix, PhoenixConfig},
+    },
     plans::store::{InMemoryPlanStore, PlanStore},
     posts::{pg::PgPostStore, store::PostStore},
     sessions::{pg::PgSessionStore, store::SessionStore},
@@ -145,6 +148,9 @@ pub struct AppState {
     pub slo: Slo,
     /// Where a fired alert is posted (`ALERT_WEBHOOK_URL`); `None` here: nothing is sent.
     pub notifier: Option<Arc<dyn Notifier>>,
+    /// Where finished turns are sent as traces (`HERMES_PHOENIX_ENDPOINT`); `None` here: nothing is
+    /// sent.
+    pub phoenix: Option<Arc<Phoenix>>,
     /// The time of the dashboard's window and of the SLO's checks; tests fix it.
     pub clock: Clock,
 }
@@ -197,6 +203,7 @@ impl AppState {
             pricing: Pricing::default(),
             slo: Slo::default(),
             notifier: None,
+            phoenix: None,
             clock: system_clock(),
         }
     }
@@ -377,6 +384,12 @@ impl AppState {
     /// The clock of the dashboard and the SLO checks; the turns keep their own start times.
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
+        self
+    }
+
+    /// Sends every finished agent turn to Phoenix.
+    pub fn with_phoenix(mut self, config: PhoenixConfig) -> Self {
+        self.phoenix = Some(Arc::new(Phoenix::new(config)));
         self
     }
 

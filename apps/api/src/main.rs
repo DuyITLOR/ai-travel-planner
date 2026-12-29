@@ -8,7 +8,7 @@ use atp_api::{
     config::{
         Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env,
         agent_prompt_log_from_env, alert_webhook_from_env, log_format_from_env, osrm_url_from_env,
-        pricing_from_env, slo_from_env,
+        phoenix_from_env, pricing_from_env, slo_from_env,
     },
     db::Db,
     directions::{source::OsrmSource, store::PgPlaceCoords},
@@ -112,6 +112,14 @@ async fn main() -> anyhow::Result<()> {
         // The URL holds the webhook's secret: only that it is set is logged.
         tracing::info!("ALERT_WEBHOOK_URL is set: a fired SLO alert is posted to it");
         state = state.with_notifier(Arc::new(WebhookNotifier::new(url)));
+    }
+    if let Some(phoenix) = phoenix_from_env() {
+        tracing::info!(
+            project = %phoenix.project,
+            capture = ?phoenix.capture,
+            "HERMES_PHOENIX_ENDPOINT is set: every agent turn is sent to it as a trace"
+        );
+        state = state.with_phoenix(phoenix);
     }
     let app = build_app(&config, state);
 

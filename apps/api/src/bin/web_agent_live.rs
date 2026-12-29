@@ -16,6 +16,8 @@
 //! and `conversation.json` (the conversation as `GET /agent/conversations/{id}` answers it) to
 //! `--out`. Model: `LLM_GATEWAY_*` as for the api (`apps/api/.env` is loaded when present).
 //!
+//! With `HERMES_PHOENIX_ENDPOINT` set, both turns are also sent to Phoenix, as the api does.
+//!
 //! `--group` makes it a group plan instead (`runs/web/group/`): a trip of 3 members in the in-memory
 //! trip store, each with a cap and the interests of their travel profile, the turns sent with its
 //! `tripId`, and the frozen forecast of `data/weather.json` behind `get_weather` and the rain rule,
@@ -52,7 +54,7 @@ use atp_api::{
     build_app,
     config::{
         Config, LlmGatewayConfig, agent_context_tokens_from_env, agent_planner_from_env,
-        agent_prompt_log_from_env,
+        agent_prompt_log_from_env, phoenix_from_env,
     },
     db::Db,
     travel_profile::store::InMemoryTravelProfileStore,
@@ -318,6 +320,12 @@ async fn main() -> anyhow::Result<()> {
     if let Some(path) = agent_prompt_log_from_env() {
         state = state.with_prompt_log(path);
     }
+    let phoenix = phoenix_from_env();
+    if let Some(config) = phoenix.clone() {
+        state = state
+            .with_model_name(model_name.clone())
+            .with_phoenix(config);
+    }
     // The group plan: a trip of `MEMBERS`, the caller its owner, and the frozen forecast.
     let mut trip_id: Option<Uuid> = None;
     if group {
@@ -519,5 +527,9 @@ async fn main() -> anyhow::Result<()> {
         serde_json::to_string_pretty(&client.conversation(&conv).await?)? + "\n",
     )?;
     println!("{}", serde_json::to_string_pretty(&summary)?);
+    if phoenix.is_some() {
+        // The last turn is exported after its message is saved: do not exit before that.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
     Ok(())
 }

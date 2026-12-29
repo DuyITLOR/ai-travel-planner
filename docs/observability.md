@@ -1,7 +1,8 @@
 # Observability: logs, traces, metrics, SLO and alert
 
 How to see what the planning agent did, how fast and how well it does it, and when it gets too
-slow. Everything is in our own admin area (`/admin`); no third-party log service is used.
+slow. Everything is in our own admin area (`/admin`). Traces can also go to an Arize Phoenix server
+(below); that is off unless configured.
 
 Specs: `docs/contract/agent.md` 4.10 (traces, run logs, log format) and 4.11 (SLO, alert, model
 cost); `docs/contract/admin.md` 5.13–5.16 (the admin endpoints).
@@ -24,6 +25,18 @@ Admins (`profiles.is_admin`) see all of `/admin`; an observer (`profiles.is_obse
 observability pages (Nhật ký Agent, Chỉ số, Phiên lập lịch, Log hệ thống) and every other admin endpoint answers
 it `403 not-admin`. `agent_runs` and `agent_alerts` have RLS on and no
 policy: only the api reads and writes them.
+
+## Phoenix (optional)
+
+With `HERMES_PHOENIX_ENDPOINT` set in the api's env, every finished `suggest` and `schedule` turn is
+also sent to that Phoenix (`apps/api/src/observe/phoenix.rs`), project `claw-tracing`:
+
+- one trace per turn, its trace id the `run_id` without dashes, its session the conversation id;
+- one span per step of `agent_runs.steps`: model calls (tokens), tools, validator runs, repair rounds;
+- on each model call, the messages sent and the answer, unless `HERMES_PHOENIX_CAPTURE=metadata`.
+
+It is sent in the background after the reply is saved. If Phoenix is down, the trace is lost with a
+`WARN` line and the turn is not affected.
 
 ## Log lines
 
@@ -202,6 +215,9 @@ webhook message are from real turns.
   writes a file, never a log line, and a prompt holds places, interests, times and amounts only.
 - The observer account in `ACCESS.md` reads the observability pages only; it cannot review, hide or change
   anything.
+- `HERMES_PHOENIX_*` is unset by default. When set with `sanitized` (the default) or `full`, prompts, the text
+  users typed included, leave for that server. `sanitized` removes emails, phone numbers and key-like strings,
+  not names; `metadata` sends no message at all. The caller's id is never sent.
 - `ALERT_WEBHOOK_URL` holds the webhook's secret: it lives only in the api's env (`deploy/.env` on
   the VPS) and is never logged.
 

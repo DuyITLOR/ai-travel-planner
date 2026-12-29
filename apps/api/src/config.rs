@@ -222,6 +222,24 @@ pub fn slo_from_env() -> crate::observe::Slo {
     }
 }
 
+/// `HERMES_PHOENIX_*`: where finished agent turns are sent as traces (`observe::phoenix`). `None`,
+/// the default, when `HERMES_PHOENIX_ENDPOINT` is unset or empty: nothing is sent.
+pub fn phoenix_from_env() -> Option<crate::observe::phoenix::PhoenixConfig> {
+    use crate::observe::phoenix::{Capture, DEFAULT_PROJECT, PhoenixConfig};
+    let var = |name: &str| {
+        env::var(name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    Some(PhoenixConfig {
+        endpoint: var("HERMES_PHOENIX_ENDPOINT")?,
+        api_key: var("HERMES_PHOENIX_API_KEY"),
+        project: var("HERMES_PHOENIX_PROJECT").unwrap_or_else(|| DEFAULT_PROJECT.into()),
+        capture: Capture::parse(&var("HERMES_PHOENIX_CAPTURE").unwrap_or_default()),
+    })
+}
+
 /// `ALERT_WEBHOOK_URL` (docs/contract/agent.md section 4.11): where a fired alert is posted.
 /// Unset or empty is `None`, the default: no request is ever sent. Never logged.
 pub fn alert_webhook_from_env() -> Option<String> {
