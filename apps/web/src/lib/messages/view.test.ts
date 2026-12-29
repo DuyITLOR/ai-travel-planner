@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayLabel, inboxTime } from './view';
+import { dayLabel, inboxTime, matchesName } from './view';
 
 const NOW = new Date('2026-12-28T10:00:00Z');
 
@@ -13,5 +13,15 @@ describe('dayLabel, inboxTime', () => {
 
   it('khác năm thì kèm năm', () => {
     expect(inboxTime('2025-12-28T03:00:00.000Z', NOW)).toBe('28-12-2025');
+  });
+});
+
+describe('matchesName', () => {
+  it('không phân biệt dấu và chữ hoa', () => {
+    expect(matchesName('Tuấn Kiệt', ' tuan ki')).toBe(true);
+    expect(matchesName('Đạt', 'dat')).toBe(true);
+    expect(matchesName('Dat', 'đạt')).toBe(true);
+    expect(matchesName('Tuấn Kiệt', 'ha')).toBe(false);
+    expect(matchesName('Tuấn Kiệt', '')).toBe(true);
   });
 });

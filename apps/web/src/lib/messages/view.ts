@@ -1,4 +1,4 @@
-// Phần tính toán để vẽ trang /messages: nhãn ngày giờ.
+// Phần tính toán để vẽ trang /messages: nhãn ngày giờ, tìm theo tên.
 
 const partsFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -34,4 +34,13 @@ export function dayLabel(createdAt: string, now: Date): string {
 export function inboxTime(createdAt: string, now: Date): string {
   const day = dayLabel(createdAt, now);
   return day === 'Hôm nay' ? saigon(new Date(createdAt)).time : day;
+}
+
+/** Bỏ dấu và chữ hoa, để "tuan kiet" tìm được "Tuấn Kiệt". */
+function plain(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
+}
+
+export function matchesName(name: string, query: string): boolean {
+  return plain(name).includes(plain(query.trim()));
 }
