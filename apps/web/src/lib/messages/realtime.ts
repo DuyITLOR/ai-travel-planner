@@ -25,6 +25,21 @@ export function watchThread(
   );
 }
 
+/** Nghe tin của bất kỳ ai gửi tới người đang đăng nhập, để danh sách cuộc trò chuyện đọc lại 4.1. */
+export function watchInbox(
+  meId: string,
+  onMessage: (message: DirectMessage) => void,
+  onSubscribed?: () => void,
+): () => void {
+  return watchInserts(
+    `direct-messages-inbox:${meId}`,
+    `recipient_id=eq.${meId}`,
+    meId,
+    onMessage,
+    onSubscribed,
+  );
+}
+
 function watchInserts(
   name: string,
   filter: string,
