@@ -1031,7 +1031,7 @@ hay 4.2 chạy nền, kể cả lượt lỗi hay `timeout`, được gửi tớ
 thì không gửi gì. Các lời gọi model khác (Agent CLI, gợi ý bạn đồng hành) không được gửi.
 
 - Trace id là `runId` của 4.10 bỏ dấu gạch; session là id cuộc chat. Span gốc là lượt; mỗi bước của `steps` (4.10)
-  là một span con.
+  là một span con. Tham số và kết quả của một lần gọi tool nằm ở span của tool đó, không lặp lại trong span của model.
 - `HERMES_PHOENIX_API_KEY` gửi dạng `Authorization: Bearer`, không bao giờ được log. `HERMES_PHOENIX_PROJECT` là tên
   project, mặc định `claw-tracing`.
 - `HERMES_PHOENIX_CAPTURE` quyết định chữ nào rời server:
