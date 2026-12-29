@@ -22,16 +22,11 @@ import { UsersIcon } from '@/components/icons/UsersIcon';
 import { MESSAGES_PATH } from '@/lib/auth/routes';
 import { type SendState, reloadThread, sendMessage } from '@/lib/messages/actions';
 import { mergeMessages, watchThread } from '@/lib/messages/realtime';
+import { messageRows } from '@/lib/messages/view';
 import styles from '../messages.module.css';
 import { InviteDialog, type TripOption } from './InviteDialog';
 
 export type Peer = { userId: string; name: string; initial: string; avatarSrc: string | null };
-
-const timeFormat = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  hour: '2-digit',
-  minute: '2-digit',
-});
 
 const fullFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -160,7 +155,7 @@ export function Thread({
     }
   }
 
-  const shown = messages.filter(isKnownMessage);
+  const rows = messageRows(messages.filter(isKnownMessage), new Date());
   const length = [...draft.trim()].length;
 
   return (
@@ -204,25 +199,41 @@ export function Thread({
             )}
           </li>
         )}
-        {shown.length === 0 && (
+        {rows.length === 0 && (
           <li className={styles.threadEmpty}>
             Chưa có tin nào. Gửi lời chào tới {peer.name}, hoặc mời vào một nhóm đi chơi.
           </li>
         )}
-        {shown.map((m) => (
-          <li key={m.id} className={styles.row} data-mine={m.isMine}>
-            {m.kind === 'trip_invite' && m.tripInvite ? (
-              <InviteCard invite={m.tripInvite} isMine={m.isMine} />
-            ) : (
-              <p className={styles.bubble}>{m.body}</p>
+        {rows.map(({ message: m, day, time, first, last }) => (
+          <li key={m.id} className={styles.row} data-mine={m.isMine} data-first={first}>
+            {day && <p className={styles.day}>{day}</p>}
+            <div className={styles.line}>
+              {!m.isMine && (
+                <span className={styles.smallAvatar} data-hidden={!last} aria-hidden="true">
+                  {peer.avatarSrc ? (
+                    <img src={peer.avatarSrc} alt="" loading="lazy" decoding="async" />
+                  ) : (
+                    peer.initial
+                  )}
+                </span>
+              )}
+              {m.kind === 'trip_invite' && m.tripInvite ? (
+                <InviteCard invite={m.tripInvite} isMine={m.isMine} />
+              ) : (
+                <p className={styles.bubble} data-first={first} data-last={last}>
+                  {m.body}
+                </p>
+              )}
+            </div>
+            {last && (
+              <time
+                className={styles.time}
+                dateTime={m.createdAt}
+                title={fullFormat.format(new Date(m.createdAt))}
+              >
+                {time}
+              </time>
             )}
-            <time
-              className={styles.time}
-              dateTime={m.createdAt}
-              title={fullFormat.format(new Date(m.createdAt))}
-            >
-              {timeFormat.format(new Date(m.createdAt))}
-            </time>
           </li>
         ))}
       </ol>
