@@ -81,7 +81,7 @@ export async function sendMessage(_prev: SendState, form: FormData): Promise<Sen
   }
   try {
     const message = await sendMessageApi(parsed.data.userId, parsed.data.body);
-    revalidatePath(MESSAGES_PATH);
+    revalidatePath(MESSAGES_PATH, 'layout');
     return { message, at: Date.now() };
   } catch (e) {
     log('send', e);
@@ -102,7 +102,7 @@ export async function inviteToTrip(_prev: SendState, form: FormData): Promise<Se
   }
   try {
     const message = await sendTripInviteApi(parsed.data.userId, parsed.data.tripId);
-    revalidatePath(MESSAGES_PATH);
+    revalidatePath(MESSAGES_PATH, 'layout');
     const name = message.tripInvite?.tripName ?? 'nhóm';
     return { message, at: Date.now(), notice: `Đã gửi lời mời vào ${name}.` };
   } catch (e) {
