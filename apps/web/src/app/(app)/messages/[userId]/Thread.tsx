@@ -18,6 +18,7 @@ import {
   useState,
 } from 'react';
 import { ArrowLeftIcon } from '@/components/icons/ArrowLeftIcon';
+import { ArrowUpIcon } from '@/components/icons/ArrowUpIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
 import { MESSAGES_PATH } from '@/lib/auth/routes';
 import { type SendState, reloadThread, sendMessage } from '@/lib/messages/actions';
@@ -261,10 +262,11 @@ export function Thread({
         />
         <button
           type="submit"
-          className={styles.pillButton}
+          className={styles.sendButton}
+          aria-label={pending ? 'Đang gửi' : 'Gửi'}
           disabled={pending || length === 0 || length > DIRECT_MESSAGE_MAX}
         >
-          {pending ? 'Đang gửi…' : 'Gửi'}
+          <ArrowUpIcon size={22} />
         </button>
         {length > DIRECT_MESSAGE_MAX - 100 && (
           <span className={styles.counter} data-over={length > DIRECT_MESSAGE_MAX}>
