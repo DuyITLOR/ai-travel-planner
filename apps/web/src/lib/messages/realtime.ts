@@ -16,6 +16,37 @@ export function watchThread(
   onMessage: (message: DirectMessage) => void,
   onSubscribed?: () => void,
 ): () => void {
+  return watchInserts(
+    `direct-messages:${otherId}`,
+    `sender_id=eq.${otherId}`,
+    meId,
+    onMessage,
+    onSubscribed,
+  );
+}
+
+/** Nghe tin của bất kỳ ai gửi tới người đang đăng nhập, để danh sách cuộc trò chuyện đọc lại 4.1. */
+export function watchInbox(
+  meId: string,
+  onMessage: (message: DirectMessage) => void,
+  onSubscribed?: () => void,
+): () => void {
+  return watchInserts(
+    `direct-messages-inbox:${meId}`,
+    `recipient_id=eq.${meId}`,
+    meId,
+    onMessage,
+    onSubscribed,
+  );
+}
+
+function watchInserts(
+  name: string,
+  filter: string,
+  meId: string,
+  onMessage: (message: DirectMessage) => void,
+  onSubscribed?: () => void,
+): () => void {
   const client = supabaseBrowser();
   let channel: RealtimeChannel | null = null;
   let stopped = false;
@@ -31,14 +62,14 @@ export function watchThread(
     }
     if (stopped) return;
     channel = client
-      .channel(`direct-messages:${otherId}`)
+      .channel(name)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'direct_messages',
-          filter: `sender_id=eq.${otherId}`,
+          filter,
         },
         (change) => {
           const message = rowToDirectMessage(change.new, meId);
