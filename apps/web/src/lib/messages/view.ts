@@ -1,4 +1,6 @@
-// Phần tính toán để vẽ trang /messages: nhãn ngày giờ, tìm theo tên.
+import { type DirectMessage, isKnownMessage } from '@atp/shared';
+
+// Phần tính toán để vẽ trang /messages: nhãn ngày giờ, câu xem trước, tìm theo tên.
 
 const partsFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -34,6 +36,14 @@ export function dayLabel(createdAt: string, now: Date): string {
 export function inboxTime(createdAt: string, now: Date): string {
   const day = dayLabel(createdAt, now);
   return day === 'Hôm nay' ? saigon(new Date(createdAt)).time : day;
+}
+
+/** Một dòng xem trước của tin cuối. */
+export function preview(m: DirectMessage): string {
+  if (!isKnownMessage(m)) return 'Tin nhắn';
+  const prefix = m.isMine ? 'Bạn: ' : '';
+  if (m.kind === 'trip_invite') return `${prefix}Lời mời vào nhóm ${m.tripInvite?.tripName ?? ''}`;
+  return `${prefix}${m.body ?? ''}`;
 }
 
 /** Bỏ dấu và chữ hoa, để "tuan kiet" tìm được "Tuấn Kiệt". */

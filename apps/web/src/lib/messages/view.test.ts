@@ -1,7 +1,18 @@
+import type { DirectMessage } from '@atp/shared';
 import { describe, expect, it } from 'vitest';
-import { dayLabel, inboxTime, matchesName } from './view';
+import { dayLabel, inboxTime, matchesName, preview } from './view';
 
 const NOW = new Date('2026-12-28T10:00:00Z');
+
+const text = (id: number, createdAt: string, isMine = false): DirectMessage => ({
+  id,
+  kind: 'text',
+  isMine,
+  senderId: '0b7e1d2c-1111-4222-8333-944455556666',
+  body: `tin ${id}`,
+  tripInvite: null,
+  createdAt,
+});
 
 describe('dayLabel, inboxTime', () => {
   it('tính ngày theo giờ Việt Nam, không theo UTC', () => {
@@ -23,5 +34,12 @@ describe('matchesName', () => {
     expect(matchesName('Dat', 'đạt')).toBe(true);
     expect(matchesName('Tuấn Kiệt', 'ha')).toBe(false);
     expect(matchesName('Tuấn Kiệt', '')).toBe(true);
+  });
+});
+
+describe('preview', () => {
+  it('ghi rõ tin của mình và lời mời', () => {
+    expect(preview(text(1, '2026-12-28T03:00:00.000Z', true))).toBe('Bạn: tin 1');
+    expect(preview(text(1, '2026-12-28T03:00:00.000Z'))).toBe('tin 1');
   });
 });
