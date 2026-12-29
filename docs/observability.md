@@ -33,7 +33,8 @@ also sent to that Phoenix (`apps/api/src/observe/phoenix.rs`), project `claw-tra
 
 - one trace per turn, its trace id the `run_id` without dashes, its session the conversation id;
 - one span per step of `agent_runs.steps`: model calls (tokens), tools, validator runs, repair rounds;
-- on each model call, the messages sent and the answer, unless `HERMES_PHOENIX_CAPTURE=metadata`.
+- on each tool span its arguments and result, and on each model call the prompt and the answer, unless
+  `HERMES_PHOENIX_CAPTURE=metadata`. The model gets the tool results too; they are shown on the tool spans only.
 
 It is sent in the background after the reply is saved. If Phoenix is down, the trace is lost with a
 `WARN` line and the turn is not affected.

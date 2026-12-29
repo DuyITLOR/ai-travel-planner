@@ -13,6 +13,7 @@
 //! few fields used are encoded at the end of this file.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -22,6 +23,7 @@ use uuid::Uuid;
 
 use crate::agent::{
     llm::{ChatModel, Message, ModelError, ModelFuture, Reply, ToolChoice, messages_json},
+    planner::{Plan, parse_plan},
     trace::{MODEL, REPAIR, Step, TOOL, TracedRun, VALIDATOR},
 };
 
@@ -138,6 +140,8 @@ impl Phoenix {
 #[derive(Debug)]
 struct Call {
     messages: Vec<Value>,
+    /// Whether tools were declared; only the planning call of a suggest turn has none.
+    has_tools: bool,
     /// `None` when the deadline dropped the call.
     answer: Option<Result<Reply, ModelError>>,
 }
@@ -206,6 +210,7 @@ impl ChatModel for Observed<'_> {
             let mut texts = texts.lock();
             texts.calls.push(Call {
                 messages: messages_json(messages),
+                has_tools: !tools.is_empty(),
                 answer: None,
             });
             texts.calls.len() - 1
@@ -291,7 +296,7 @@ fn turn_spans(run: &TracedRun, texts: &Texts, capture: Capture) -> Vec<Span> {
 
     let mut calls = texts.calls.iter();
     let mut spans = vec![root];
-    for step in &r.steps {
+    for (step, tool) in r.steps.iter().zip(tool_texts(&r.steps, &texts.calls)) {
         let call = if step.kind == MODEL {
             calls.next()
         } else {
@@ -301,9 +306,181 @@ fn turn_spans(run: &TracedRun, texts: &Texts, capture: Capture) -> Vec<Span> {
         if step.kind == MODEL {
             model_attrs(&mut span, step, r.model.as_deref(), call, capture);
         }
+        if let Some(tool) = tool {
+            tool_attrs(&mut span, &tool, capture);
+        }
         spans.push(span);
     }
     spans
+}
+
+/// What one tool call was asked and answered.
+#[derive(Debug, Clone, PartialEq)]
+struct ToolText {
+    name: String,
+    arguments: String,
+    result: Option<String>,
+}
+
+/// The result shown on a planned search that found too few places (`Progress::run_plan`): the
+/// model only ever gets the wider search's.
+const WIDENED: &str = "Too few places: searched again with wider filters, see the next span.";
+
+/// The last assistant message with tool calls and the results after it.
+fn last_tool_turn(messages: &[Value]) -> VecDeque<ToolText> {
+    let Some(at) = messages.iter().rposition(|m| m["tool_calls"].is_array()) else {
+        return VecDeque::new();
+    };
+    let mut results = messages[at + 1..].iter().filter(|m| m["role"] == "tool");
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    messages[at]["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| ToolText {
+            name: text(&c["function"]["name"]),
+            arguments: text(&c["function"]["arguments"]),
+            result: results.next().map(|m| text(&m["content"])),
+        })
+        .collect()
+}
+
+/// The calls the model asked for in `calls[at]`, their results read from the next request.
+fn asked_tools(calls: &[Call], at: usize) -> VecDeque<ToolText> {
+    let Some(Ok(reply)) = calls.get(at).and_then(|c| c.answer.as_ref()) else {
+        return VecDeque::new();
+    };
+    let mut answered = calls
+        .get(at + 1)
+        .map(|next| last_tool_turn(&next.messages))
+        .unwrap_or_default();
+    reply
+        .tool_calls
+        .iter()
+        .map(|c| ToolText {
+            name: c.name.clone(),
+            arguments: c.arguments.clone(),
+            result: answered
+                .pop_front()
+                .filter(|a| a.name == c.name && a.arguments == c.arguments)
+                .and_then(|a| a.result),
+        })
+        .collect()
+}
+
+/// The calls the server ran before `calls[next]`, which carries them. A planned search that was
+/// widened is two steps but one call there; the plan says which.
+fn seeded_tools(calls: &[Call], next: usize) -> VecDeque<ToolText> {
+    let ran = calls
+        .get(next)
+        .map(|c| last_tool_turn(&c.messages))
+        .unwrap_or_default();
+    let plan = next
+        .checked_sub(1)
+        .and_then(|i| {
+            calls
+                .get(i)?
+                .answer
+                .as_ref()?
+                .as_ref()
+                .ok()?
+                .content
+                .as_deref()
+        })
+        .and_then(|text| parse_plan(text).ok());
+    let Some(Plan::Search { searches, .. }) = plan else {
+        return ran;
+    };
+    let mut out = VecDeque::new();
+    for (i, tool) in ran.into_iter().enumerate() {
+        if let Some(planned) = searches.get(i)
+            && serde_json::from_str::<Value>(&tool.arguments).is_ok_and(|a| a != *planned)
+        {
+            out.push_back(ToolText {
+                name: tool.name.clone(),
+                arguments: planned.to_string(),
+                result: Some(WIDENED.into()),
+            });
+        }
+        out.push_back(tool);
+    }
+    out
+}
+
+/// For each step, the texts of its tool call when the turn's model calls hold them.
+fn tool_texts(steps: &[Step], calls: &[Call]) -> Vec<Option<ToolText>> {
+    let mut next = 0;
+    let mut asked = VecDeque::new();
+    let mut seeded = None;
+    let mut out = Vec::with_capacity(steps.len());
+    for step in steps {
+        let is = |key: &str| step.detail[key] == true;
+        let tool = match step.kind.as_str() {
+            MODEL => {
+                asked = asked_tools(calls, next);
+                seeded = None;
+                next += 1;
+                None
+            }
+            // A call of the server past the limit was not run, so no message holds it.
+            TOOL if is("seeded") && is("refused") => None,
+            TOOL if is("seeded") => seeded
+                .get_or_insert_with(|| seeded_tools(calls, next))
+                .pop_front(),
+            TOOL => asked.pop_front(),
+            _ => None,
+        };
+        out.push(tool.filter(|t| t.name == step.name));
+    }
+    out
+}
+
+/// The most characters of a tool's arguments its span name shows.
+const NAME_MAX: usize = 60;
+
+fn tool_attrs(span: &mut Span, tool: &ToolText, capture: Capture) {
+    let arguments = capture.text(&tool.arguments);
+    // `search_places: cafe, Quận 1` tells the searches of a turn apart in the list.
+    if let Ok(Value::Object(args)) = serde_json::from_str(&arguments) {
+        let mut words: Vec<&str> = Vec::new();
+        for (key, value) in &args {
+            if let Some(word) = value.as_str()
+                && key != "day"
+                && !words.contains(&word)
+            {
+                words.push(word);
+            }
+        }
+        if !words.is_empty() {
+            let words: String = words.join(", ").chars().take(NAME_MAX).collect();
+            span.name = format!("{}: {words}", span.name);
+        }
+    }
+    span.set("input.value", arguments);
+    span.set("input.mime_type", "application/json");
+    if let Some(result) = &tool.result {
+        span.set("output.value", capture.text(result));
+        if result != WIDENED {
+            span.set("output.mime_type", "application/json");
+        }
+    }
+}
+
+/// What the model decided, for its span's name.
+fn decision(call: &Call) -> Option<String> {
+    let reply = call.answer.as_ref()?.as_ref().ok()?;
+    if !reply.tool_calls.is_empty() {
+        let names: Vec<&str> = reply.tool_calls.iter().map(|c| c.name.as_str()).collect();
+        return Some(format!("model → {}", names.join(", ")));
+    }
+    Some(
+        if call.has_tools {
+            "model → answer"
+        } else {
+            "model → search plan"
+        }
+        .into(),
+    )
 }
 
 fn step_span(step: &Step, start: u64) -> Span {
@@ -351,8 +528,38 @@ fn model_attrs(
     let Some(call) = call else {
         return;
     };
-    for (i, message) in call.messages.iter().enumerate() {
-        message_attrs(span, &format!("llm.input_messages.{i}"), message, capture);
+    if let Some(name) = decision(call) {
+        span.name = name;
+    }
+    // Tool calls and their results are on the tool spans; repeating them here would bury the
+    // prompt. The count says that the model did get them.
+    let mut shown = 0;
+    let mut on_tool_spans: u64 = 0;
+    for message in &call.messages {
+        let mut message = message.clone();
+        if message["role"] == "tool" {
+            on_tool_spans += 1;
+            continue;
+        }
+        if let Some(obj) = message.as_object_mut()
+            && obj.remove("tool_calls").is_some()
+            && obj
+                .get("content")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        message_attrs(
+            span,
+            &format!("llm.input_messages.{shown}"),
+            &message,
+            capture,
+        );
+        shown += 1;
+    }
+    if on_tool_spans > 0 {
+        span.count("tool_results_on_tool_spans", on_tool_spans);
     }
     match &call.answer {
         Some(Ok(reply)) => {
@@ -378,9 +585,6 @@ fn message_attrs(span: &mut Span, prefix: &str, message: &Value, capture: Captur
     }
     if let Some(content) = message["content"].as_str() {
         span.set(format!("{prefix}.message.content"), capture.text(content));
-    }
-    if let Some(id) = message["tool_call_id"].as_str() {
-        span.set(format!("{prefix}.message.tool_call_id"), id);
     }
     for (i, call) in message["tool_calls"]
         .as_array()
@@ -590,7 +794,10 @@ mod tests {
     use chrono::{DateTime, Utc};
 
     use super::*;
-    use crate::agent::trace::{RunRecord, Turn};
+    use crate::agent::{
+        llm::ToolCall,
+        trace::{RunRecord, Turn},
+    };
 
     fn step(seq: u32, kind: &str, name: &str, ok: bool, detail: Value) -> Step {
         Step {
@@ -651,6 +858,7 @@ mod tests {
         let ask = |t: &str| messages_json(&[Message::System("s".into()), Message::User(t.into())]);
         let calls = vec![
             Call {
+                has_tools: true,
                 messages: ask("Mai đi bảo tàng, mail linh@example.com"),
                 answer: Some(Ok(Reply {
                     content: Some("Được".into()),
@@ -658,6 +866,7 @@ mod tests {
                 })),
             },
             Call {
+                has_tools: true,
                 messages: ask("x"),
                 answer: Some(Err(ModelError::Unavailable("gateway answered 503".into()))),
             },
@@ -703,6 +912,125 @@ mod tests {
                 .contains(&("llm.token_count.total".into(), Attr::Int(10)))
         );
         assert_eq!(spans[3].error.as_deref(), Some("gateway answered 503"));
+    }
+
+    fn asks(id: &str, name: &str, args: Value) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: args.to_string(),
+        }
+    }
+
+    fn turn(calls: &[ToolCall], results: &[&str]) -> Vec<Message> {
+        let mut out = vec![Message::Assistant {
+            content: None,
+            tool_calls: calls.to_vec(),
+        }];
+        out.extend(calls.iter().zip(results).map(|(c, r)| Message::Tool {
+            call_id: c.id.clone(),
+            content: (*r).into(),
+        }));
+        out
+    }
+
+    fn call(messages: &[Message], has_tools: bool, reply: Reply) -> Call {
+        Call {
+            messages: messages_json(messages),
+            has_tools,
+            answer: Some(Ok(reply)),
+        }
+    }
+
+    #[test]
+    fn each_tool_span_has_its_own_arguments_and_result() {
+        let day = "2026-12-05";
+        let plan = json!({
+            "kind": "plan",
+            "request": {
+                "day": day, "start": "09:00", "end": "21:00", "people": 4,
+                "budgetPerPersonVnd": 500_000, "interests": ["bảo tàng"]
+            },
+            "searches": [{ "category": "museum", "district": "Quận 1" }, { "category": "cafe" }],
+        })
+        .to_string();
+        let Ok(Plan::Search { searches, .. }) = parse_plan(&plan) else {
+            panic!("not a plan");
+        };
+        // The first search was widened: what ran last is not what was planned.
+        let wide = json!({ "category": "museum" });
+        let ran = [
+            asks("plan_0", "search_places", wide),
+            asks("plan_1", "search_places", searches[1].clone()),
+        ];
+        let mut history = vec![Message::System("s".into())];
+        history.extend(turn(&ran, &["r-wide", "r-cafe"]));
+        // Both of the model's calls carry the same id, as some gateways send them.
+        let own = [
+            asks("c", "get_weather", json!({})),
+            asks("c", "get_menu", json!({ "placeIds": ["p1"] })),
+        ];
+        let first = call(
+            &history,
+            true,
+            Reply {
+                tool_calls: own.to_vec(),
+                ..Reply::default()
+            },
+        );
+        history.extend(turn(&own, &["r-weather", "r-menu"]));
+        let text = |t: &str| Reply {
+            content: Some(t.into()),
+            ..Reply::default()
+        };
+        let texts = Texts {
+            calls: vec![
+                call(&[Message::User("u".into())], false, text(&plan)),
+                first,
+                call(&history, true, text("xong")),
+            ],
+            ..Texts::default()
+        };
+        let seeded = || json!({ "seeded": true });
+        let model = |seq| step(seq, MODEL, "model call", true, json!({ "outcome": "text" }));
+        let steps = vec![
+            model(0),
+            step(1, TOOL, "search_places", true, seeded()),
+            step(2, TOOL, "search_places", true, seeded()),
+            step(3, TOOL, "search_places", true, seeded()),
+            model(4),
+            step(5, TOOL, "get_weather", true, json!({})),
+            step(6, TOOL, "get_menu", true, json!({})),
+            model(7),
+        ];
+        let spans = turn_spans(
+            &run("candidates", steps.clone()),
+            &texts,
+            Capture::Sanitized,
+        );
+        let names: Vec<&str> = spans.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names[1], "model → search plan");
+        assert_eq!(names[2], "search_places: museum, Quận 1");
+        assert_eq!(names[3], "search_places: museum");
+        assert_eq!(names[4], "search_places: cafe");
+        assert_eq!(names[5], "model → get_weather, get_menu");
+        assert_eq!(names[8], "model → answer");
+        let out = |i: usize| super::tests::text(&spans[i], "output.value");
+        assert_eq!(out(2), Some(WIDENED));
+        assert_eq!((out(3), out(4)), (Some("r-wide"), Some("r-cafe")));
+        assert_eq!((out(6), out(7)), (Some("r-weather"), Some("r-menu")));
+        // The results are on the tool spans only.
+        for model in [&spans[5], &spans[8]] {
+            assert!(!format!("{model:?}").contains("r-cafe"));
+        }
+        // No text at all when none may leave.
+        let bare = turn_spans(
+            &run("candidates", steps),
+            &Texts::default(),
+            Capture::Metadata,
+        );
+        assert_eq!(bare[2].name, "search_places");
+        assert!(super::tests::text(&bare[2], "input.value").is_none());
     }
 
     #[test]
