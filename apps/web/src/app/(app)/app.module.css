@@ -308,6 +308,29 @@
   }
 }
 
+/* Trang tin nhắn liền một mặt phẳng: thẻ tài khoản nằm phẳng trên đầu khung chat, thanh bên không
+   đổ bóng. */
+.shell:has([data-messages]) .sidebar,
+.shell:has([data-messages]) .navLink {
+  box-shadow: none;
+}
+
+.content:has([data-messages]) .accountCard {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (min-width: 901px) {
+  .content:has([data-messages]) > .topbar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 5;
+    padding: 9px 12px 0 0;
+  }
+}
+
 /* Trang có banner (Khám phá): thẻ tài khoản nổi ở góc phải trên banner như mockup. */
 .content:has(.exploreHero) > .topbar {
   position: absolute;
