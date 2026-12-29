@@ -24,6 +24,17 @@ async function AppVersion() {
 export function DataCredits() {
   return (
     <footer className={styles.credits} aria-label="Nguồn dữ liệu">
+      <Sources />
+      <Suspense fallback={null}>
+        <AppVersion />
+      </Suspense>
+    </footer>
+  );
+}
+
+function Sources() {
+  return (
+    <>
       <span>
         Bản đồ ©{' '}
         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
@@ -46,9 +57,6 @@ export function DataCredits() {
           Open-Meteo
         </a>
       </span>
-      <Suspense fallback={null}>
-        <AppVersion />
-      </Suspense>
-    </footer>
+    </>
   );
 }
