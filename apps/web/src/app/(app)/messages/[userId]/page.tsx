@@ -8,8 +8,7 @@ import { avatarUrl } from '@/lib/posts/image';
 import { SUPABASE_URL, isSupabaseConfigured } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
 import { listTrips } from '@/lib/trips/api';
-import styles from '../../app.module.css';
-import messageStyles from '../messages.module.css';
+import styles from '../messages.module.css';
 import type { TripOption } from './InviteDialog';
 import { Thread } from './Thread';
 
@@ -24,23 +23,18 @@ function tripOption(trip: Trip, otherId: string): TripOption {
   return { id: trip.id, name: trip.name, memberCount: trip.members.length, blocked };
 }
 
-function BackLink() {
-  return (
-    <Link href={MESSAGES_PATH} className={messageStyles.back}>
-      <ArrowLeftIcon size={20} />
-      Tất cả tin nhắn
-    </Link>
-  );
-}
-
 function Unavailable({ text }: { text: string }) {
   return (
-    <main className={styles.main}>
-      <BackLink />
-      <p className={styles.empty} role="alert">
+    <div className={styles.thread} data-thread>
+      <div className={styles.threadHead}>
+        <Link href={MESSAGES_PATH} className={styles.back} aria-label="Tất cả tin nhắn">
+          <ArrowLeftIcon size={22} />
+        </Link>
+      </div>
+      <p className={styles.threadEmpty} role="alert">
         {text}
       </p>
-    </main>
+    </div>
   );
 }
 
@@ -77,21 +71,18 @@ export default async function ThreadPage({ params }: { params: Promise<{ userId:
 
   const { user, messages, hasMore } = loaded.thread;
   return (
-    <main className={`${styles.main} ${messageStyles.threadMain}`}>
-      <BackLink />
-      <Thread
-        key={user.userId}
-        meId={me.id}
-        peer={{
-          userId: user.userId,
-          name: user.displayName,
-          initial: user.displayName.trim().charAt(0).toUpperCase() || '?',
-          avatarSrc: avatarUrl(SUPABASE_URL, user.avatarPath),
-        }}
-        initialMessages={messages}
-        initialHasMore={hasMore}
-        trips={trips ? trips.trips.map((t) => tripOption(t, user.userId)) : null}
-      />
-    </main>
+    <Thread
+      key={user.userId}
+      meId={me.id}
+      peer={{
+        userId: user.userId,
+        name: user.displayName,
+        initial: user.displayName.trim().charAt(0).toUpperCase() || '?',
+        avatarSrc: avatarUrl(SUPABASE_URL, user.avatarPath),
+      }}
+      initialMessages={messages}
+      initialHasMore={hasMore}
+      trips={trips ? trips.trips.map((t) => tripOption(t, user.userId)) : null}
+    />
   );
 }

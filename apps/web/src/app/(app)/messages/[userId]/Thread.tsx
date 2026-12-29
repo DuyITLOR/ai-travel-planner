@@ -17,7 +17,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ArrowLeftIcon } from '@/components/icons/ArrowLeftIcon';
 import { UsersIcon } from '@/components/icons/UsersIcon';
+import { MESSAGES_PATH } from '@/lib/auth/routes';
 import { type SendState, reloadThread, sendMessage } from '@/lib/messages/actions';
 import { mergeMessages, watchThread } from '@/lib/messages/realtime';
 import styles from '../messages.module.css';
@@ -162,8 +164,11 @@ export function Thread({
   const length = [...draft.trim()].length;
 
   return (
-    <section className={styles.thread} aria-label={`Trò chuyện với ${peer.name}`}>
+    <section className={styles.thread} aria-label={`Trò chuyện với ${peer.name}`} data-thread>
       <header className={styles.threadHead}>
+        <Link href={MESSAGES_PATH} className={styles.back} aria-label="Tất cả tin nhắn">
+          <ArrowLeftIcon size={22} />
+        </Link>
         <span className={styles.avatar} aria-hidden="true">
           {peer.avatarSrc ? (
             // Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>.
@@ -172,7 +177,7 @@ export function Thread({
             peer.initial
           )}
         </span>
-        <h1 className={styles.threadName}>{peer.name}</h1>
+        <h2 className={styles.threadName}>{peer.name}</h2>
         <InviteDialog
           userId={peer.userId}
           peerName={peer.name}
