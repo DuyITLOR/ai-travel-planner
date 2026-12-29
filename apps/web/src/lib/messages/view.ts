@@ -1,6 +1,6 @@
 import { type DirectMessage, isKnownMessage } from '@atp/shared';
 
-// Phần tính toán để vẽ trang /messages: nhãn ngày giờ, câu xem trước, tìm theo tên.
+// Phần tính toán để vẽ trang /messages: nhãn ngày giờ, gom cụm tin, câu xem trước, tìm theo tên.
 
 const partsFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -53,4 +53,30 @@ function plain(text: string): string {
 
 export function matchesName(name: string, query: string): boolean {
   return plain(name).includes(plain(query.trim()));
+}
+
+export type MessageRow = {
+  message: DirectMessage;
+  /** Nhãn ngày đặt trước tin đầu tiên của mỗi ngày. */
+  day: string | null;
+  time: string;
+  /** Đầu và cuối một cụm: các tin liền nhau của một người trong cùng một phút. */
+  first: boolean;
+  last: boolean;
+};
+
+/** Các tin (cũ → mới) kèm chỗ ngắt ngày và ngắt cụm. */
+export function messageRows(messages: DirectMessage[], now: Date): MessageRow[] {
+  const at = messages.map((m) => saigon(new Date(m.createdAt)));
+  const joined = (i: number, j: number) => {
+    const [a, b, p, q] = [messages[i], messages[j], at[i], at[j]];
+    return !!a && !!b && a.isMine === b.isMine && p?.date === q?.date && p?.time === q?.time;
+  };
+  return messages.map((message, i) => ({
+    message,
+    day: at[i - 1]?.date === at[i]?.date ? null : dayLabel(message.createdAt, now),
+    time: at[i]?.time ?? '',
+    first: !joined(i - 1, i),
+    last: !joined(i, i + 1),
+  }));
 }
