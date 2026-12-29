@@ -3,12 +3,12 @@ import { apiVersion } from '@/lib/version';
 import styles from './DataCredits.module.css';
 
 /** "Phiên bản <commit>" của api đang chạy; không đọc được thì không hiện gì. */
-async function AppVersion() {
+async function AppVersion({ dot = true }: { dot?: boolean }) {
   const commit = await apiVersion();
   if (!commit) return null;
   return (
     <>
-      <span aria-hidden="true">·</span>
+      {dot && <span aria-hidden="true">·</span>}
       <span>
         Phiên bản <code>{commit}</code>
       </span>
@@ -20,8 +20,25 @@ async function AppVersion() {
  * Ghi nguồn dữ liệu cho mọi trang trong app (brief mục 6, rubric PA#3 tiêu chí 1): bản đồ và toạ độ
  * từ OpenStreetMap, ảnh từ Wikimedia Commons (tác giả và giấy phép ghi dưới từng ảnh), thời tiết từ
  * Open-Meteo; và commit của api đang chạy, đọc sau (Suspense) để không chặn trang.
+ *
+ * `compact`: cho cột hẹp (danh sách tin nhắn), nguồn gập trong "Nguồn dữ liệu", phiên bản luôn hiện.
  */
-export function DataCredits() {
+export function DataCredits({ compact = false }: { compact?: boolean }) {
+  if (compact) {
+    return (
+      <footer className={styles.compact} aria-label="Nguồn dữ liệu">
+        <details>
+          <summary>Nguồn dữ liệu</summary>
+          <p>
+            <Sources />
+          </p>
+        </details>
+        <Suspense fallback={null}>
+          <AppVersion dot={false} />
+        </Suspense>
+      </footer>
+    );
+  }
   return (
     <footer className={styles.credits} aria-label="Nguồn dữ liệu">
       <Sources />
