@@ -10,7 +10,8 @@
 //! Each background turn has a run id (section 4.10): every log line of the turn is inside the
 //! `agent_turn` span that carries it, and the turn's trace is saved with it once the reply is,
 //! with its plan, its limit and its captured log lines. The SLO of section 4.11 is then checked
-//! in a task of its own, so the turn never waits on it.
+//! in a task of its own, so the turn never waits on it; so is the export to Phoenix, when one is set
+//! (`observe::phoenix`).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -54,7 +55,10 @@ use crate::{
     auth::AuthUser,
     itineraries::model::tighten_to_trip,
     logging::TURN_SPAN,
-    observe,
+    observe::{
+        self,
+        phoenix::{Observed, TurnTexts},
+    },
     posts::store::{FeedQuery, Filter},
     problem::{Problem, ProblemType},
     trips::{model::Trip, store::StoreError as TripStoreError},
@@ -447,6 +451,7 @@ async fn record_run(
     trace: &Trace,
     timed_out: bool,
     message_id: Option<i64>,
+    texts: Option<TurnTexts>,
 ) {
     let summary = trace.summary();
     let outcome = match summary.outcome {
@@ -471,6 +476,10 @@ async fn record_run(
     let run_id = meta.run_id;
     let logs = state.run_logs.take(run_id);
     let run = TracedRun::finished(meta, summary, outcome, message_id, logs);
+    if let Some(phoenix) = state.phoenix.clone() {
+        let run = run.clone();
+        tokio::spawn(async move { phoenix.export(run, texts).await }.in_current_span());
+    }
     if let Err(e) = state.traces.record(run).await {
         tracing::warn!(error = ?e, "the trace of an agent turn was not saved");
         return;
@@ -836,6 +845,11 @@ async fn run_turn(
         TurnKind::Suggest,
         conversation.to_string(),
     );
+    let texts = state
+        .phoenix
+        .as_ref()
+        .and_then(|p| p.texts(|| lines.last().map(|l| l.text.clone()).unwrap_or_default()));
+    let model = Observed::new(&model, texts.clone());
     let sources = run::SuggestSources {
         store: state.places.as_ref(),
         briefing: &briefing,
@@ -854,9 +868,12 @@ async fn run_turn(
     let past_timeout = outcome.is_err();
     let trip_id = trip.map(|t| t.id);
     let message = turn_message(outcome, |o| reply_message(&o, trip_id), timed_out);
+    if let Some(texts) = &texts {
+        texts.set_output(&message.text);
+    }
     let message_id =
         save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
-    record_run(&state, meta, &trace, past_timeout, message_id).await;
+    record_run(&state, meta, &trace, past_timeout, message_id, texts).await;
     // Saved: the conversation takes its next turn (section 2 step 6a).
     drop(slot);
 }
@@ -1057,6 +1074,13 @@ async fn run_schedule_turn(
         TurnKind::Schedule,
         conversation.to_string(),
     );
+    let texts = state.phoenix.as_ref().and_then(|p| {
+        p.texts(|| {
+            json!({ "request": job.request, "placeIds": job.ids, "pinnedIds": job.pinned })
+                .to_string()
+        })
+    });
+    let model = Observed::new(&model, texts.clone());
     let turn = run::ScheduleTurn {
         request: &job.request,
         ids: &job.ids,
@@ -1069,9 +1093,12 @@ async fn run_schedule_turn(
     let outcome = tokio::time::timeout(state.agent_turn_timeout, run).await;
     let past_timeout = outcome.is_err();
     let message = turn_message(outcome, |reply| schedule_message(&reply), timed_out);
+    if let Some(texts) = &texts {
+        texts.set_output(&message.text);
+    }
     let message_id =
         save_quietly(&state, user, Target::Existing(conversation), vec![message]).await;
-    record_run(&state, meta, &trace, past_timeout, message_id).await;
+    record_run(&state, meta, &trace, past_timeout, message_id, texts).await;
     // Saved: the conversation takes its next turn (section 2 step 6a).
     drop(job.slot);
 }
