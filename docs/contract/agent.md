@@ -155,7 +155,7 @@ không lưu trên server, ba trường lấy từ request như cũ.
 
 ### Candidate
 
-Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). Mọi trường trừ `score` và `reason` do server
+Một điểm Agent đề xuất, hoặc server thêm cho đủ điểm (mục 4.1). Mọi trường trừ `score` và `reason` do server
 điền từ `places`.
 
 ```json
@@ -176,7 +176,7 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
 | `ticketPriceVnd` | số nguyên, hoặc `null` khi dữ liệu không có giá vé                        |
 | `score`          | số nguyên 0–10, độ hợp với yêu cầu do model chấm; `0` ở điểm server thêm (model chưa chấm) |
 | `reason`         | một câu tiếng Việt, tối đa 300 ký tự                                       |
-| `addedByServer`  | `true` khi server thêm điểm này cho đủ 8 (mục 4.1); không có (không phải `false`) khi Agent chọn. Web cho người dùng phân biệt hai loại |
+| `addedByServer`  | `true` khi server thêm điểm này cho đủ điểm (mục 4.1); không có (không phải `false`) khi Agent chọn. Web cho người dùng phân biệt hai loại |
 
 ### ScheduleReply
 
@@ -227,6 +227,25 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
       "message": "Chưa có dự báo thời tiết cho ngày 2026-12-05: chưa kiểm tra mưa ở Bánh mì Huỳnh Hoa (điểm ngoài trời).",
       "placeId": "p091"
     }
+  ],
+  "advice": [
+    {
+      "rule": "meal-missing",
+      "message": "Lịch chưa có bữa tối (khoảng 18:00–20:30): các điểm đã chọn không còn điểm nào có món ăn mở giờ đó."
+    },
+    {
+      "rule": "idle-gap",
+      "message": "Từ 11:45 tới 13:00 lịch trống 67 phút ngoài 8 phút đi xe.",
+      "placeId": "p126"
+    },
+    {
+      "rule": "idle-gap",
+      "message": "Lịch kết thúc lúc 14:00, còn trống 420 phút tới giờ kết thúc chuyến đi 21:00."
+    },
+    {
+      "rule": "budget-underused",
+      "message": "Mỗi người mới chi 166.000đ trên mức 500.000đ: còn chọn được món đặc trưng hơn, thêm món hoặc thêm điểm."
+    }
   ]
 }
 ```
@@ -250,6 +269,7 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ 8 (mục 4.1). M
 | `violationsBlocked`         | `rule` (mã luật, mục 4.5) của mọi Violation tìm thấy ở các bản nháp đã gửi lại cho Agent sửa, theo thứ tự gặp, **giữ trùng** (một luật bắt ở hai vòng thì có hai lần). Vi phạm của bản nháp cuối (bản trả về, hay bản dừng vì hết vòng sửa) không có ở đây mà ở `violations`. Chỉ có mã luật, không tên người hay địa điểm. Không sửa vòng nào: `[]`. Tin lưu trước 22 Dec 2026 không có: đọc là `[]` |
 | `warnings`                  | câu tiếng Việt về giới hạn đã chạm (hết lượt gọi tool, hết thời gian) hay phần đã bị bỏ                 |
 | `ruleWarnings`              | cảnh báo của bộ luật (RuleWarning, bên dưới), theo thứ tự các điểm. **Không chặn**: không tính vào `complete`, không gửi lại cho Agent sửa. Luôn có mặt, có thể rỗng. Ví dụ trên: ngày không có dự báo nên luật mưa chưa chạy ở điểm ngoài trời p091. Tin lưu trước 13 Dec 2026 không có trường này: đọc là `[]` |
+| `advice`                    | gợi ý của bước kiểm "ngày đi hợp lý" (mục 4.5) còn lại ở bản lịch trả về: thiếu bữa, trống giờ, ở quá lâu, đi vòng, còn dư nhiều tiền. Cùng dạng RuleWarning, theo thứ tự của bảng ở mục 4.5. **Không chặn**: không tính vào `complete`, không phải vi phạm, không chặn lưu. Luôn có mặt, có thể rỗng. Ví dụ trên: lịch dừng lúc 14:00 trong chuyến tới 21:00 nên thiếu bữa tối, trống giờ và mới tiêu 166.000đ. Tin lưu trước 30 Dec 2026 không có trường này: đọc là `[]` |
 
 ### Violation
 
@@ -277,6 +297,9 @@ Một điều người dùng cần biết mà bộ luật **không kiểm tra đ
 | `rule`    | mã cảnh báo. Hiện có: `rain-unchecked`, `public-holiday` (mục 4.5). **Client phải chấp nhận mã nó không biết** (mục 5) |
 | `message` | một câu tiếng Việt cho người dùng                                                                      |
 | `placeId` | có khi cảnh báo gắn với một điểm, không có (không phải `null`) khi không gắn                           |
+
+Mỗi phần tử của `advice` (ScheduleReply) có cùng ba trường này; `rule` của nó là một mã gợi ý của mục 4.5
+"Ngày đi hợp lý", cũng là tập mở.
 
 ### Question
 
@@ -427,18 +450,30 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   dần; sau là các điểm server thêm (nếu có). Chỉ gồm điểm có giờ mở và ít nhất một món (data/README.md).
   Id model đưa mà không có trong dữ liệu bị bỏ và ghi một câu vào `warnings`. Bỏ xong không còn điểm nào
   thì là tin `error` với `agent-failed`.
-- **Ít nhất 8 điểm khi dữ liệu đủ.** Bỏ xong mà Agent còn dưới 8 điểm thì server thêm bằng code (không
-  gọi model) cho đủ 8, chỉ lấy điểm **đủ điều kiện**: mở cửa ngày `request.day` (`opening_hours` của thứ
-  đó có ít nhất một khung), có ít nhất một món, chưa có trong danh sách. Thứ tự lấy: trước các điểm mà
-  các lần `search_places` của lượt này (của model hay của bước lập kế hoạch, mục 4.4) đã trả về, theo thứ
-  tự chúng hiện ra; rồi các điểm còn lại của dữ liệu, điểm trùng nhiều sở thích hơn trước (so `interests`
-  của điểm với `request.interests` và sở thích trong hồ sơ của `get_profile`), bằng nhau thì theo
-  `placeId`. Điểm thêm có `addedByServer: true`, `score` 0 và `reason` đúng câu
-  `Server thêm để đủ 8 điểm: mở cửa ngày đi và có món trong dữ liệu.`
-- Dữ liệu không có đủ điểm đủ điều kiện để tới 8 thì `candidates` có ít hơn 8 điểm và `warnings` có câu
-  `Chỉ có <n> điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày <day> và có món, chưa đủ 8.`
-  (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`), sau câu về id bị bỏ nếu có. Danh sách
-  ngắn không bao giờ im lặng.
+- **Đủ điểm cho cả khung giờ.** Số điểm tối thiểu `<m>` theo độ dài khung giờ của `request`: 8 khi khung
+  giờ không quá 8 tiếng, thêm 1 cho mỗi tiếng trọn sau đó, tối đa 12 (9 tiếng: 9; từ 12 tiếng: 12). Một
+  ngày dài cần nhiều điểm hơn để lịch kín tới giờ kết thúc. Bỏ xong mà Agent còn dưới `<m>` điểm thì server
+  thêm bằng code (không gọi model) cho đủ `<m>`, chỉ lấy điểm **đủ điều kiện**: mở cửa ngày `request.day`
+  (`opening_hours` của thứ đó có ít nhất một khung), có ít nhất một món, chưa có trong danh sách.
+  **Thứ tự gốc**: trước các điểm mà các lần `search_places` của lượt này (của model hay của bước lập kế
+  hoạch, mục 4.4) đã trả về, theo thứ tự chúng hiện ra; rồi các điểm còn lại của dữ liệu, điểm trùng nhiều
+  sở thích hơn trước (so `interests` của điểm với `request.interests` và sở thích trong hồ sơ của
+  `get_profile`), bằng nhau thì theo `placeId`. Server thêm từng điểm một, mỗi lần là điểm đầu tiên theo
+  thứ tự gốc thoả điều kiện đầu tiên còn áp dụng được trong ba điều kiện sau:
+  1. **Bữa ăn.** Khung giờ có bữa trưa hay bữa tối (mục 4.5 "Ngày đi hợp lý") mà danh sách có dưới 2
+     **điểm ăn** cho bữa đó: lấy một điểm ăn cho bữa đó, bữa trưa trước. Điểm ăn cho một bữa là điểm loại
+     `restaurant` hoặc `street_food` mở ít nhất 30 phút liền trong khung bữa đó của ngày đi, tính trong
+     khung giờ chuyến đi. Dữ liệu không còn điểm ăn nào cho bữa đó thì bỏ qua điều kiện này.
+  2. **Đa dạng.** Lấy điểm mà loại (`category`) của nó đang có dưới 3 điểm trong danh sách.
+  3. Không còn điểm nào như vậy thì lấy điểm đầu tiên theo thứ tự gốc.
+
+  Danh sách đã đủ `<m>` mà còn thiếu điểm ăn cho một bữa thì server vẫn thêm theo điều kiện 1, cho tới khi
+  mỗi bữa có 2 điểm ăn hoặc danh sách có 12 điểm. Điểm thêm có `addedByServer: true`, `score` 0 và `reason`
+  đúng câu `Server thêm cho đủ điểm: mở cửa ngày đi và có món trong dữ liệu.`
+- Dữ liệu không có đủ điểm đủ điều kiện để tới `<m>` thì `candidates` có ít hơn `<m>` điểm và `warnings` có câu
+  `Chỉ có <n> điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày <day> và có món, chưa đủ <m>.`
+  (`<n>` là số phần tử của `candidates`, `<day>` là `request.day`, `<m>` là số điểm tối thiểu ở trên), sau
+  câu về id bị bỏ nếu có. Danh sách ngắn không bao giờ im lặng.
 - `limitReached`, `toolCalls`, `seconds` của `payload` dạng `candidates`: phần giới hạn lượt này đã dùng
   (mục 4.4). `limitReached` là `true` khi lượt thật sự chạm phần của các lượt 4.1 (mục 4.4): một lần gọi
   tool bị từ chối vì đã đủ 7 lần, hoặc hết 65 giây. Dùng đủ 7 lần rồi trả lời mà không gọi thêm là `false`. Khi `true` `warnings` ghi giới hạn đã chạm và web hiện cảnh báo đỏ trên danh sách điểm, như ScheduleReply. `toolCalls` (số
@@ -455,8 +490,8 @@ nhận nó qua Supabase Realtime (4.8) hoặc 4.7. Tin đó là một trong ba d
   sau tin đó mở kế hoạch mới.
 - **Hết 65 giây trước khi model chọn xong.** Nếu lượt đã biết `request` (bước lập kế hoạch của 4.4 đã ra
   `request` hợp lệ), server không trả lỗi mà trả tin `candidates` do code chọn, không gọi model nữa:
-  `candidates` lấy đúng như cách thêm cho đủ 8 ở trên (trước các điểm các lượt `search_places` của lượt
-  đã trả về), mọi điểm là điểm server thêm; `limitReached` là `true` và `warnings` có câu
+  `candidates` lấy đúng như cách thêm cho đủ điểm ở trên (điểm ăn cho từng bữa trước, rồi các điểm các
+  lượt `search_places` của lượt đã trả về), mọi điểm là điểm server thêm; `limitReached` là `true` và `warnings` có câu
   `Agent đã hết 65 giây của bước đề xuất trước khi chọn xong; đây là các điểm server lấy từ những lượt tìm đã chạy.`
   Chưa biết `request` mà các lượt `search_places` của lượt đã trả về ít nhất một điểm: server cũng không
   trả lỗi mà trả tin `question` có `questions` rỗng, `limitReached` `true` (tin này kết thúc kế hoạch, mục
@@ -560,7 +595,7 @@ lượt, như 4.1. Lượt kết thúc bằng **đúng một** tin `assistant` c
 | ------------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
 | tin Agent `question` (4.1)           | không                        | hiện `text` và form `questions` (bấm lựa chọn hoặc tự nhập); ghép câu trả lời thành một tin `user`, mỗi câu một dòng `<câu hỏi>: <trả lời>`, rồi gửi lại cả hội thoại. Server coi tin đó là lời nói như mọi tin khác |
 | tin Agent `candidates` (4.1)         | không                        | hiện điểm, cho bỏ/ghim, nút Xếp lịch gửi 4.2; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm |
-| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm. `ruleWarnings` khác rỗng thì hiện từng `message` như một ghi chú (không đỏ) và không ghi là đã kiểm tra mưa |
+| tin Agent `schedule` (4.2), `complete` true | không                 | hiện lịch và chi tiêu; `limitReached` true thì thêm cảnh báo đỏ ghi giới hạn đã chạm. `ruleWarnings` khác rỗng thì hiện từng `message` như một ghi chú (không đỏ) và không ghi là đã kiểm tra mưa. `advice` khác rỗng thì hiện từng `message` như một gợi ý (không đỏ, không chặn lưu) |
 | tin Agent `schedule` (4.2), `complete` false| người dùng quyết định | hiện lịch kèm cảnh báo đỏ và từng `message` của vi phạm               |
 | `401`                                | sau khi làm mới phiên        | làm mới phiên Supabase; không được thì đưa về trang đăng nhập          |
 | `400`, `405`, `413`, `415`           | không                        | lỗi của client; hiện `detail`                                         |
@@ -592,10 +627,10 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   | `get_profile`     | `interests` (mã sở thích trong hồ sơ du lịch của người gọi) và `visitedPlaceIds`. Không có tên, email hay id người dùng | 4.1      |
   | `search_places`   | các điểm đã kiểm, lọc theo loại, quận, mức giá, sở thích, đang mở lúc nào                         | 4.1      |
   | `get_menu`        | món và vé của một điểm (`placeId`), hoặc của 1–12 điểm trong một lần gọi (`placeIds`, trả `{ "menus": [...] }`); giá là số nguyên VND. Ở 4.2 mỗi điểm kèm `name`, `indoorOutdoor`, `hoursThatDay` (giờ mở ngày đi) và `typicalDurationMin` | 4.1, 4.2 |
-  | `get_travel_time` | phút xe máy giữa hai điểm (`fromPlaceId`, `toPlaceId`), hoặc giữa mọi cặp có thứ tự của 2–12 điểm trong một lần gọi (`placeIds`, trả `{ "minutes": [...] }`) | 4.1, 4.2 |
+  | `get_travel_time` | phút xe máy giữa hai điểm (`fromPlaceId`, `toPlaceId`), hoặc giữa mọi cặp có thứ tự của 2–12 điểm trong một lần gọi (`placeIds`, trả `{ "minutes": [...] }`). Lần gọi có từ 3 điểm mà dữ liệu biết phút đi giữa mọi cặp thì trả thêm `shortestOrder`: mảng mọi `placeIds` theo thứ tự đi qua hết các điểm với tổng số phút ngắn nhất (bằng nhau thì thứ tự có điểm đứng trước trong `placeIds` ở vị trí khác nhau đầu tiên), để Agent xếp tuyến ít quay lại | 4.1, 4.2 |
   | `get_weather`     | của một ngày (`day`, mặc định ngày đi): khả năng mưa từng giờ, `rainyHours` (các giờ trên 60%), ngày lễ | 4.1, 4.2 |
   | `compute_cost`    | tiền mỗi người và cả nhóm, code thuần                                                            | 4.2      |
-  | `validate_plan`   | kết quả các luật mục 4.5, code thuần                                                             | 4.2      |
+  | `validate_plan`   | kết quả các luật mục 4.5, code thuần: `violations` (vi phạm), `ok` (`true` khi không có vi phạm) và `advice` (gợi ý của "Ngày đi hợp lý", mục 4.5; không ảnh hưởng `ok`) | 4.2      |
 
   Hồ sơ và dự báo được server đọc một lần khi lượt bắt đầu; tool trả từ bản đó. Hồ sơ không đọc được
   hay ngày không có dự báo thì tool trả `{"error": ...}` cho model, lượt vẫn chạy. `visitedPlaceIds`
@@ -698,6 +733,23 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   `Kế hoạch không còn đủ lượt gọi tool hay thời gian (12 lần, 90 giây) cho Agent; đây là lịch server tự xếp từ các điểm bạn chọn.`
   Không xếp được điểm nào thì `stops` rỗng (`complete` vẫn theo luật 4.5). Sai định dạng hai lần khi chưa
   chạm giới hạn vẫn là `agent-failed`.
+- **Quy trình trong prompt.** Prompt hệ thống của cả ba lần gọi không chỉ liệt kê luật mà nêu **các bước
+  làm theo thứ tự**, để một ngày đi hợp lý là việc model làm từ đầu chứ không phải thứ bị bắt lỗi về sau:
+  - _Bước lập kế hoạch_ (bên dưới): xác định bữa trưa, bữa tối nằm trong khung giờ (mục 4.5 "Ngày đi hợp
+    lý"); có bữa thì dành một lượt tìm cho `restaurant` hoặc `street_food`; các lượt còn lại mỗi lượt một
+    loại khác nhau hợp sở thích; khung giờ kéo dài sau 18:00 thì có một loại mở buổi tối.
+  - _Lượt 4.1_: (1) rút `request`, thiếu thì hỏi; (2) tính số điểm cần theo độ dài khung giờ (`<m>` của
+    mục 4.1); (3) tìm điểm; (4) chọn đủ điểm ăn cho từng bữa (ít nhất 2 điểm `restaurant`/`street_food`
+    mỗi bữa), các điểm còn lại hợp sở thích, không quá 3 điểm cùng loại, ưu tiên các điểm gần nhau, có
+    điểm mở tới cuối khung giờ; (5) chấm điểm và viết lý do; (6) trả JSON.
+  - _Lượt 4.2_: (1) đọc dữ liệu server đã gọi sẵn; (2) đặt bữa ăn trước, vào đúng khung bữa, ở điểm có món
+    `food`; (3) xếp tuyến theo `shortestOrder` của `get_travel_time`, chỉ đổi thứ tự khi giờ mở cửa hay bữa
+    ăn buộc phải đổi; (4) lấp kín khung giờ từ giờ bắt đầu tới giờ kết thúc, mỗi điểm ở khoảng
+    `typicalDurationMin`; (5) chọn món sao cho tổng tiền mỗi người từ 80% tới 100% mức chi; (6) gọi
+    `validate_plan`, sửa hết `violations` và những `advice` sửa được, rồi mới trả lời.
+
+  Prompt là chỉ dẫn, không phải bảo đảm: bộ luật 4.5 vẫn chạy trên mọi bản lịch, và bước kiểm "Ngày đi hợp
+  lý" báo những gì model còn bỏ sót.
 - Luật của mục 4.5 luôn chạy lần cuối ở server trên lịch trả về, dù model đã gọi `validate_plan` hay chưa.
 - Trả lời sai định dạng được nhắc lại 1 lần, kể cả ở lượt cuối sau khi hết lượt gọi tool; sai lần nữa
   thì tin `error` với `agent-failed` (mục 2).
@@ -750,6 +802,30 @@ không chọn món nào thì server thêm **một món rẻ nhất** của đi�
 đứng trước trong dữ liệu), `quantity` 1, **trước** khi chạy bộ luật, nên tiền của món đó tính vào `cost` và
 `over-budget` như mọi món. Món do code chọn từ dữ liệu, không phải model. Như vậy mọi lịch Agent dựng đều lưu được
 mà không vướng `no-item`.
+
+**Ngày đi hợp lý (gợi ý, không chặn).** Một lịch qua hết bảng luật trên vẫn có thể không hợp lý: nhịn bữa
+tối, hết lịch giữa buổi chiều, đi vòng. Sau bộ luật, code kiểm thêm các điều dưới đây trên mọi bản lịch Agent
+dựng (câu trả lời cuối, `validate_plan`, lịch server tự xếp) có ít nhất một điểm. Kết quả là `advice`
+(ScheduleReply, mục 3), **không phải vi phạm**: không đổi `complete`, không chặn lưu, không tự mở vòng sửa và
+không tính vào `violationsBlocked`. Agent nhận `advice` trong kết quả `validate_plan` và trong lời nhắc của
+vòng sửa (khi có vi phạm), và prompt của 4.2 dặn nó sửa những gì sửa được trước khi trả lời (4.4 "Quy trình
+trong prompt"); phần còn lại ở bản lịch trả về nằm trong `advice` để web hiện cho người dùng. Lưu lịch
+(`docs/contract/itineraries.md`) không chạy bước kiểm này.
+
+**Bữa trưa** có trong chuyến khi `request.start` không sau 11:30 và `request.end` không trước 13:00; khung
+bữa là 11:00–13:30. **Bữa tối** có khi `start` không sau 18:30 và `end` không trước 20:00; khung bữa là
+18:00–20:30.
+
+| Mã gợi ý           | Gợi ý khi                                                                                                   | `message`                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `meal-missing`     | chuyến có một bữa mà không điểm nào trong lịch vừa có ít nhất một món `kind` `food` vừa nằm trong khung bữa đó ít nhất 20 phút. Mỗi bữa thiếu một gợi ý, bữa trưa trước; không có `placeId`. `<tên>` là tối đa 3 điểm trong `placeIds` chưa có trong lịch, có món `food` và mở ít nhất 30 phút liền trong khung bữa (tính trong khung giờ chuyến đi), theo thứ tự `placeIds` | `Lịch chưa có bữa trưa (khoảng 11:00–13:30). Điểm chưa dùng có món ăn mở giờ đó: <tên>, <tên>.`; không có điểm nào như vậy: `Lịch chưa có bữa trưa (khoảng 11:00–13:30): các điểm đã chọn không còn điểm nào có món ăn mở giờ đó.` Bữa tối: `bữa tối (khoảng 18:00–20:30)` |
+| `idle-gap`         | lịch để trống hơn 60 phút, theo thứ tự: điểm đầu bắt đầu sau `request.start` hơn 60 phút (không có `placeId`); giữa hai điểm liền nhau, khoảng trống trừ số phút đi xe máy (không biết thì 0) còn hơn 60 phút (`placeId` là điểm sau); điểm kết thúc muộn nhất xong trước `request.end` hơn 60 phút (không có `placeId`) | `Lịch bắt đầu lúc <HH:MM>, sau giờ bắt đầu chuyến đi <start> tới <n> phút.`; `Từ <HH:MM> tới <HH:MM> lịch trống <n> phút ngoài <m> phút đi xe.`; `Lịch kết thúc lúc <HH:MM>, còn trống <n> phút tới giờ kết thúc chuyến đi <end>.` |
+| `long-stay`        | một điểm ở lâu hơn hai lần `typical_duration_min` của nó (lấp giờ bằng cách ngồi lì một chỗ). `placeId` là điểm đó | `Ở <tên> <n> phút, hơn gấp đôi thời gian thường ở đó (<m> phút).`                                     |
+| `route-detour`     | lịch có 3–12 điểm, dữ liệu biết phút đi giữa mọi cặp, và tổng phút đi xe theo thứ tự của lịch dài hơn thứ tự ngắn nhất qua đúng các điểm đó ít nhất 10 phút và ít nhất 20% (ít hơn thế là chênh lệch không đáng đổi tuyến). Thứ tự ngắn nhất tính như `shortestOrder` (4.4), không xét giờ mở cửa; không có `placeId` | `Thứ tự hiện tại đi xe tổng <n> phút; thứ tự <tên> → <tên> → <tên> chỉ <m> phút, nếu giờ mở cửa và bữa ăn cho phép.` |
+| `budget-underused` | `cost.perPersonVnd` dưới 80% mức mỗi người hiệu lực (mục 3; có `groupBudgetVnd` thì không quá `groupBudgetVnd` chia `people`, làm tròn xuống). Mức đó là 0 thì không có gợi ý; không có `placeId` | `Mỗi người mới chi <x> trên mức <y>: còn chọn được món đặc trưng hơn, thêm món hoặc thêm điểm.`       |
+
+Thứ tự trong `advice`: theo thứ tự các dòng của bảng. Số phút và số tiền trong `message` do code tính từ
+`travel_times`, `menu_items` và giờ trong bản lịch, không phải model.
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -884,8 +960,8 @@ chữ không phải kết quả tool, và kết quả tool.
 
 **Chữ không phải kết quả tool** chỉ gồm:
 
-- prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4): luật cố định, ngày hôm nay, giới
-  hạn của lượt; ở 4.2 thêm tên các tool server đã chạy sẵn và số lần gọi tool còn lại. Không có dữ liệu
+- prompt hệ thống của lượt (4.1, 4.2 hoặc bước lập kế hoạch của 4.4): các bước làm và luật cố định (4.4
+  "Quy trình trong prompt"), ngày hôm nay, giới hạn của lượt; ở 4.2 thêm tên các tool server đã chạy sẵn và số lần gọi tool còn lại. Không có dữ liệu
   điểm nào;
 - các dòng `messages` của request 4.1 đúng như người dùng gõ (và các câu Agent đã trả lời mà client gửi
   lại);
@@ -895,9 +971,10 @@ chữ không phải kết quả tool, và kết quả tool.
   `request` đã kiểm. Số người, tổng và các cap chỉ là con số, không kèm tên, email hay id thành viên;
 - câu nhắc của server: ghi chú tiến độ (lượt tìm nào ra bao nhiêu điểm, còn bao nhiêu lần gọi tool và
   giây), nhắc sai định dạng, báo hết lượt gọi tool, và ở vòng sửa của 4.2 danh sách vi phạm của bộ luật
-  4.5 trên chính bản lịch model vừa trả. Câu của một vi phạm có thể nêu tên điểm, giờ trong bản lịch đó,
-  phút đi xe máy giữa hai điểm của nó, khả năng mưa của một giờ trong đó hay số tiền vượt; ngoài vòng sửa
-  không câu nhắc nào mang dữ liệu điểm;
+  4.5 trên chính bản lịch model vừa trả, kèm các gợi ý "Ngày đi hợp lý" (4.5) của bản đó nếu có. Câu của
+  một vi phạm hay gợi ý có thể nêu tên điểm, giờ trong bản lịch đó, phút đi xe máy giữa hai điểm của nó,
+  khả năng mưa của một giờ trong đó, số tiền đã chi hay số tiền vượt; ngoài vòng sửa không câu nhắc nào
+  mang dữ liệu điểm;
 - ở vòng tool của 4.1, câu báo bài đăng của du khách (khi có): `placeId` → số bài trong 100 bài mới nhất của
   feed (`docs/contract/posts.md`) gắn điểm đó, tối đa 10 điểm, nhiều trước. **Bài `promo` không bao giờ được
   đếm** (lọc ở `agent::tools::traveller_posts`), và chữ, ảnh hay tác giả của bài không bao giờ tới model: chỉ
@@ -1099,3 +1176,4 @@ thì không gửi gì. Các lời gọi model khác (Agent CLI, gợi ý bạn �
 | 23 Dec 2026 | Thêm mã cảnh báo `public-holiday` (4.5 "Ngày lễ"): ngày đi là ngày lễ thì `ruleWarnings` có một cảnh báo không chặn; prompt của 4.1, 4.2 dặn Agent nói về ngày lễ. Không breaking: mã cảnh báo mới, client đã phải chấp nhận mã lạ. |
 | 24 Dec 2026 | 4.10: mọi dòng log `INFO` trở lên của api được lưu 14 ngày ở `api_logs`, tìm theo id qua `admin.md` 5.18. Response không đổi. |
 | 29 Dec 2026 | Thêm 4.12: gửi trace mỗi lượt 4.1, 4.2 tới Phoenix khi `HERMES_PHOENIX_ENDPOINT` được đặt (mặc định tắt); `HERMES_PHOENIX_CAPTURE` chọn chữ nào rời server. Response không đổi. |
+| 30 Dec 2026 | Ngày đi hợp lý. Prompt của bước lập kế hoạch, 4.1 và 4.2 nêu các bước làm theo thứ tự (4.4 "Quy trình trong prompt"): đặt bữa ăn trước, xếp tuyến ít quay lại, lấp kín khung giờ, tiêu gần mức chi. Thêm `advice` trong ScheduleReply và trong kết quả `validate_plan` (4.5 "Ngày đi hợp lý": `meal-missing`, `idle-gap`, `long-stay`, `route-detour`, `budget-underused`), không chặn và không đổi `complete`; tin cũ đọc là `[]`. Thêm `shortestOrder` trong kết quả `get_travel_time` của nhiều điểm. 4.1: số điểm tối thiểu theo độ dài khung giờ (8 tới 12, trước đây luôn 8), server thêm điểm ăn cho từng bữa trước và không quá 3 điểm cùng loại; `reason` của điểm server thêm và câu cảnh báo danh sách ngắn đổi chữ cho khớp. Trước đây một lịch 08:00–21:00 có thể chỉ có bữa sáng, hết lúc 18:00 và tiêu 55% mức chi mà vẫn qua mọi luật. Không breaking: trường mới. |

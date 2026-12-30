@@ -998,10 +998,11 @@ async fn s4_1_tool_results_reach_the_model_and_candidates_come_back_by_score() {
         .map(|c| c["placeId"].as_str().unwrap())
         .collect();
     assert_eq!(ids, vec!["p001", "p126"]);
-    // The fixture has 6 places open that day: the server tops up to 6 and says why not 8.
+    // The fixture has 6 places open that day: the server tops up to 6 and says why not the 12
+    // a trip of 12 hours wants.
     assert_eq!(
         t.reply["payload"]["warnings"],
-        json!([short_list_warning(6, "2026-12-05")])
+        json!([short_list_warning(6, "2026-12-05", 12)])
     );
 
     // The second request carries the tool result: the cafés of the fixture open at 09:00.
@@ -1039,11 +1040,11 @@ async fn s4_1_hallucinated_place_ids_are_dropped_with_a_warning() {
         .collect();
     assert_eq!(picked.len(), 1);
     assert_eq!(picked[0]["placeId"], "p001");
-    // The dropped ids first, then why the list is short of 8 (section 4.1).
+    // The dropped ids first, then why the list is short of 12 (section 4.1).
     let warnings = t.reply["payload"]["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 2);
     assert!(warnings[0].as_str().unwrap().contains("p777"));
-    assert_eq!(warnings[1], short_list_warning(6, "2026-12-05"));
+    assert_eq!(warnings[1], short_list_warning(6, "2026-12-05", 12));
 }
 
 #[tokio::test]
@@ -4527,7 +4528,7 @@ async fn s4_4_the_limits_are_those_of_the_contract() {
     }
 }
 
-// ---------- section 4.1 "Ít nhất 8 điểm khi dữ liệu đủ" ----------
+// ---------- section 4.1 "Đủ điểm cho cả khung giờ" ----------
 
 /// Every place and menu item of the data set, no travel times: enough places for 8.
 fn full_store() -> InMemoryPlaceStore {
@@ -4569,12 +4570,37 @@ fn added_reason() -> String {
     sentence_of_4_1("Server thêm")
 }
 
-/// The warning of a list short of 8 (section 4.1).
-fn short_list_warning(n: usize, day: &str) -> String {
+/// The warning of a list of `n` places short of the `wanted` its trip's hours ask for (section
+/// 4.1: 8 up to 8 hours, one more per full hour after that, at most 12).
+fn short_list_warning(n: usize, day: &str, wanted: usize) -> String {
     sentence_of_4_1("Chỉ có <n>")
         .replace("<n>", &n.to_string())
         .replace("<day>", day)
+        .replace("<m>", &wanted.to_string())
 }
+
+/// The place `id` of the data set.
+fn place_of(id: &str) -> Place {
+    full_store()
+        .places
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap_or_else(|| panic!("{id} is not in the data"))
+}
+
+/// Section 4.1 "Bữa ăn": a `restaurant` or `street_food` place open on `key` for at least 30
+/// minutes in a row inside `window` (minutes since midnight).
+fn eats_at(id: &str, key: &str, window: (u32, u32)) -> bool {
+    let p = place_of(id);
+    matches!(p.category.as_str(), "restaurant" | "street_food")
+        && p.ranges(key)
+            .into_iter()
+            .any(|(open, close)| close.min(window.1).saturating_sub(open.max(window.0)) >= 30)
+}
+
+/// The meal windows of section 4.5 "Ngày đi hợp lý": lunch 11:00–13:30, dinner 18:00–20:30.
+const LUNCH: (u32, u32) = (11 * 60, 13 * 60 + 30);
+const DINNER: (u32, u32) = (18 * 60, 20 * 60 + 30);
 
 /// The candidates of a `candidates` reply, and the ids the server added.
 fn split_offer(reply: &Value) -> (Vec<String>, Vec<String>) {
@@ -4614,7 +4640,7 @@ fn eligible(id: &str, key: &str) -> bool {
 }
 
 #[tokio::test]
-async fn s4_1_three_picks_are_topped_up_to_8_from_the_turns_search_first() {
+async fn s4_1_three_picks_for_12_hours_are_topped_up_to_12_meals_first_then_the_turns_search() {
     let model = Scripted::new(vec![
         calls(
             "search_places",
@@ -4639,8 +4665,24 @@ async fn s4_1_three_picks_are_topped_up_to_8_from_the_turns_search_first() {
     let t = turn(&app, ask("Mai đi 4 người")).await;
     let (picked, added) = split_offer(&t.reply);
     assert_eq!(picked, ["p001", "p091", "p126"]);
-    assert_eq!(picked.len() + added.len(), 8, "{}", t.reply);
-    // The cafés the search found come first, in the order the model saw them.
+    // 09:00–21:00 is 12 hours: 12 places, where a trip of up to 8 hours gets 8.
+    assert_eq!(picked.len() + added.len(), 12, "{}", t.reply);
+    let all = [picked.clone(), added.clone()].concat();
+
+    // Meals first. The trip has lunch and dinner and the picks hold one place to eat (p091):
+    // the first additions are places to eat, until each meal has two on the list.
+    let meal_additions: Vec<&String> = added
+        .iter()
+        .take_while(|id| eats_at(id, "sat", LUNCH) || eats_at(id, "sat", DINNER))
+        .collect();
+    assert!(!meal_additions.is_empty(), "{}", t.reply);
+    for (meal, window) in [("lunch", LUNCH), ("dinner", DINNER)] {
+        let on_the_list = all.iter().filter(|id| eats_at(id, "sat", window)).count();
+        assert!(on_the_list >= 2, "{meal}: {on_the_list} in {}", t.reply);
+    }
+
+    // Then the cafés the search found, in the order the model saw them, while the list holds
+    // fewer than 3 cafés (p126 is one already).
     let Some(Message::Tool { content, .. }) = model.request(1).last().cloned() else {
         panic!("the model did not get the search result");
     };
@@ -4651,36 +4693,52 @@ async fn s4_1_three_picks_are_topped_up_to_8_from_the_turns_search_first() {
         .iter()
         .map(|p| p["placeId"].as_str().unwrap().to_string())
         .filter(|id| !picked.contains(id))
-        .take(5)
+        .take(2)
         .collect();
-    assert!(!found.is_empty());
-    assert_eq!(added[..found.len()], found[..], "{}", t.reply);
+    assert_eq!(found.len(), 2);
+    let after_meals = &added[meal_additions.len()..];
+    assert_eq!(after_meals[..2], found[..], "{}", t.reply);
+
+    // Variety: the data has 12 categories, so none takes more than 3 of the 12 places.
+    for id in &all {
+        let category = place_of(id).category;
+        let same = all
+            .iter()
+            .filter(|other| place_of(other).category == category)
+            .count();
+        assert!(same <= 3, "{same} places of {category}: {}", t.reply);
+    }
     // 2026-12-05 is a Saturday: every addition is open then and has a menu item.
     for id in &added {
         assert!(eligible(id, "sat"), "{id} is not eligible");
     }
-    let mut all = [picked.clone(), added.clone()].concat();
-    all.sort();
-    all.dedup();
-    assert_eq!(all.len(), 8);
+    let mut distinct = all.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 12);
     assert_eq!(t.reply["payload"]["warnings"], json!([]));
 }
 
-#[tokio::test]
-async fn s4_1_eight_picks_get_no_addition() {
-    let ids = [
-        "p001", "p003", "p004", "p005", "p006", "p007", "p008", "p009",
-    ];
-    for id in ids {
+/// Eight museums open on Saturday 2026-12-05, as the model's picks.
+const EIGHT_MUSEUMS: [&str; 8] = [
+    "p001", "p003", "p004", "p005", "p006", "p007", "p008", "p009",
+];
+
+/// The offer after the model picks `EIGHT_MUSEUMS` for a trip of these hours.
+async fn eight_museums_for(start: &str, end: &str) -> (Vec<String>, Vec<String>, Value) {
+    for id in EIGHT_MUSEUMS {
         assert!(eligible(id, "sat"), "{id}");
     }
-    let picks: Vec<Value> = ids
+    let picks: Vec<Value> = EIGHT_MUSEUMS
         .iter()
         .map(|id| json!({ "placeId": id, "score": 6, "reason": "Hợp với chuyến đi." }))
         .collect();
+    let mut request = trip("2026-12-05");
+    request["start"] = json!(start);
+    request["end"] = json!(end);
     let model = Scripted::new(vec![says(json!({
         "kind": "candidates", "text": "Tám điểm.",
-        "request": trip("2026-12-05"), "candidates": picks
+        "request": request, "candidates": picks
     }))]);
     let app = build_app(
         &config(),
@@ -4690,8 +4748,43 @@ async fn s4_1_eight_picks_get_no_addition() {
     );
     let t = turn(&app, ask("Mai đi")).await;
     let (picked, added) = split_offer(&t.reply);
-    assert_eq!(picked, ids);
-    assert!(added.is_empty());
+    (picked, added, t.reply)
+}
+
+#[tokio::test]
+async fn s4_1_eight_picks_for_a_short_trip_without_a_meal_get_no_addition() {
+    // 13:30–19:30: 6 hours want 8 places; it starts after lunch and ends before dinner.
+    let (picked, added, reply) = eight_museums_for("13:30", "19:30").await;
+    assert_eq!(picked, EIGHT_MUSEUMS);
+    assert!(added.is_empty(), "{reply}");
+    assert_eq!(reply["payload"]["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn s4_1_a_list_long_enough_still_gets_two_places_to_eat_for_its_meal() {
+    // 09:00–17:00: 8 hours want 8 places and the model gave 8, but none to eat lunch at.
+    let (picked, added, reply) = eight_museums_for("09:00", "17:00").await;
+    assert_eq!(picked, EIGHT_MUSEUMS);
+    assert_eq!(added.len(), 2, "{reply}");
+    for id in &added {
+        assert!(eats_at(id, "sat", LUNCH), "{id} serves no lunch: {reply}");
+        assert!(eligible(id, "sat"), "{id} is not eligible");
+    }
+}
+
+#[tokio::test]
+async fn s4_1_each_hour_past_eight_wants_one_more_place() {
+    // 10:00–20:00 is 10 hours: 10 places. It has lunch and dinner, so 4 places to eat at most
+    // come on top of the 8 picks, never past 12.
+    let (picked, added, reply) = eight_museums_for("10:00", "20:00").await;
+    assert_eq!(picked.len(), 8);
+    let total = picked.len() + added.len();
+    assert!((10..=12).contains(&total), "{total}: {reply}");
+    let all = [picked, added].concat();
+    for (meal, window) in [("lunch", LUNCH), ("dinner", DINNER)] {
+        let on_the_list = all.iter().filter(|id| eats_at(id, "sat", window)).count();
+        assert!(on_the_list >= 2, "{meal}: {on_the_list} in {reply}");
+    }
 }
 
 #[tokio::test]
@@ -4705,11 +4798,12 @@ async fn s4_1_only_5_eligible_places_give_5_and_the_reason() {
     let t = turn(&app_with(&model), ask("Thứ Hai đi")).await;
     let (picked, added) = split_offer(&t.reply);
     assert_eq!(picked, ["p001"]);
-    // No search this turn and no shared interest: by place id.
+    // The two places to eat first (p091 for lunch and dinner, p098 for dinner), which here
+    // are also the first by place id; no search this turn and no shared interest for the rest.
     assert_eq!(added, ["p091", "p098", "p126", "p130"]);
     assert_eq!(
         t.reply["payload"]["warnings"],
-        json!([short_list_warning(5, "2026-12-07")])
+        json!([short_list_warning(5, "2026-12-07", 12)])
     );
 }
 
@@ -4724,10 +4818,12 @@ async fn s4_1_additions_without_a_search_go_by_shared_interests() {
     let t = turn(&app_briefed(&model, 0).await, ask("Mai đi")).await;
     let (picked, added) = split_offer(&t.reply);
     assert_eq!(picked, ["p091"]);
-    assert_eq!(added, ["p126", "p001", "p002", "p130", "p098"]);
+    // p098 first: dinner has one place to eat (p091) and p098 is the other the fixture has.
+    // No place of the fixture is left for lunch, so the rest go by shared interests.
+    assert_eq!(added, ["p098", "p126", "p001", "p002", "p130"]);
     assert_eq!(
         t.reply["payload"]["warnings"],
-        json!([short_list_warning(6, "2026-12-05")])
+        json!([short_list_warning(6, "2026-12-05", 12)])
     );
 }
 
@@ -5502,8 +5598,10 @@ async fn s4_1_at_the_deadline_the_places_already_searched_come_back_with_limit_r
     let list = payload["candidates"].as_array().unwrap();
     assert!(!list.is_empty());
     assert!(list.iter().all(|c| c["addedByServer"] == true), "{payload}");
-    // The searched café first, as the top-up of section 4.1 orders them.
-    assert_eq!(list[0]["placeId"], "p126", "{payload}");
+    // The places to eat lunch and dinner at first, then the searched café, as the top-up of
+    // section 4.1 orders them.
+    let ids: Vec<&str> = list.iter().filter_map(|c| c["placeId"].as_str()).collect();
+    assert_eq!(ids[..3], ["p091", "p098", "p126"], "{payload}");
     // Changed on 14 Dec 2026: the suggest share is 65 s, it was 50 s (section 4.4).
     let deadline = sentence_of_4_1("Agent đã hết 65 giây của bước đề xuất trước khi chọn xong");
     assert!(
@@ -6456,4 +6554,426 @@ async fn pa4_an_unknown_tool_is_an_error_result() {
         assert!(last["error"].is_string(), "{name}: {last}");
         assert_eq!(plan["toolCalls"], 4, "{name}: {plan}");
     }
+}
+
+// ---------- 4.5 "Ngày đi hợp lý", 4.4 "Quy trình trong prompt" and `shortestOrder` ----------
+
+/// The advice table of section 4.5 "Ngày đi hợp lý": each code with the backticked messages of
+/// its row, in the table's order.
+fn advice_table() -> Vec<(String, Vec<String>)> {
+    let doc = contract();
+    let section = &doc[doc.find("**Ngày đi hợp lý (gợi ý, không chặn).**").unwrap()
+        ..doc.find("### 4.6").unwrap()];
+    let rows: Vec<(String, Vec<String>)> = section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<&str> = line.split('|').collect();
+            let code = cells[1].trim().trim_matches('`').to_string();
+            let messages = cells[3]
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string)
+                .collect();
+            (code, messages)
+        })
+        .collect();
+    assert_eq!(rows.len(), 5, "section 4.5 has five advice codes");
+    rows
+}
+
+/// The message of advice `code` in section 4.5 that starts with `start`.
+fn advice_message(code: &str, start: &str) -> String {
+    advice_table()
+        .into_iter()
+        .find(|(c, _)| c == code)
+        .unwrap_or_else(|| panic!("4.5 has no advice {code}"))
+        .1
+        .into_iter()
+        .find(|m| m.starts_with(start))
+        .unwrap_or_else(|| panic!("{code} has no message starting with {start}"))
+}
+
+/// `template` with its `<…>` placeholders replaced by `values`, in order.
+fn filled(template: &str, values: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    let mut values = values.iter();
+    while let Some(open) = rest.find('<') {
+        let close = open + rest[open..].find('>').expect("a placeholder closes");
+        out.push_str(&rest[..open]);
+        out.push_str(values.next().expect("a value for each placeholder"));
+        rest = &rest[close + 1..];
+    }
+    assert!(values.next().is_none(), "more values than placeholders");
+    out + rest
+}
+
+/// A 4.5 message that lists names: the table writes the list as `<tên>` a few times with
+/// `separator` between (`<tên>, <tên>`), and a message holds as many names as there are.
+fn with_names(template: &str, separator: &str, names: &[&str]) -> String {
+    const NAME: &str = "<tên>";
+    let from = template.find(NAME).expect("the message lists names");
+    let until = template.rfind(NAME).unwrap() + NAME.len();
+    let listed = template[from..until].split(separator).collect::<Vec<_>>();
+    assert!(
+        listed.iter().all(|part| *part == NAME),
+        "names are separated by `{separator}` in {template}"
+    );
+    format!(
+        "{}{}{}",
+        &template[..from],
+        names.join(separator),
+        &template[until..]
+    )
+}
+
+/// The meal label of a 4.5 message: lunch as the table writes it, dinner as it names it.
+const LUNCH_LABEL: &str = "bữa trưa (khoảng 11:00–13:30)";
+
+fn dinner_label() -> String {
+    advice_message("meal-missing", "bữa tối")
+}
+
+#[tokio::test]
+async fn s4_5_a_poor_day_gets_every_advice_of_the_table_in_its_order_and_stays_complete() {
+    // 09:00–21:00 for 500.000đ each. The day starts at 10:30, sits 120 minutes in a café whose
+    // usual stay is 45, eats nothing at noon or in the evening, leaves 13:45–15:10 empty, rides
+    // p002 → p126 → p130 → p001 (33 minutes where p002 → p130 → p001 → p126 takes 23), ends at
+    // 17:20 and spends 188.000đ.
+    let poor = json!({ "stops": [
+        { "placeId": "p002", "start": "10:30", "end": "11:30", "items": [{ "itemId": "p002-m1", "quantity": 1 }] },
+        { "placeId": "p126", "start": "11:45", "end": "13:45", "items": [{ "itemId": "p126-m2", "quantity": 1 }] },
+        { "placeId": "p130", "start": "15:10", "end": "16:00", "items": [{ "itemId": "p130-m1", "quantity": 1 }] },
+        { "placeId": "p001", "start": "16:10", "end": "17:20", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(poor)]);
+    let plan = scheduled(&app_with(&model), plan_body("2026-12-05", &FIXTURE_IDS)).await;
+
+    // Advice is no violation: no repair round, nothing blocked, the schedule is complete.
+    assert_eq!(model.calls(), 1, "advice opens no repair round");
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(plan["repairRounds"], 0, "{plan}");
+    assert_eq!(plan["violationsBlocked"], json!([]), "{plan}");
+
+    // The unused places with a food item open at the meal, in the order of `placeIds`: p091 at
+    // noon (p098 opens at 14:00), p091 and p098 in the evening.
+    let meal = advice_message(
+        "meal-missing",
+        "Lịch chưa có bữa trưa (khoảng 11:00–13:30). ",
+    );
+    let cafe = "Cà phê Vợt Cheo Leo";
+    let shorter = [
+        "Bảo tàng Lịch sử Thành phố Hồ Chí Minh",
+        "Cà phê Sài Gòn Ơi",
+        "Bảo tàng Chứng tích Chiến tranh",
+        cafe,
+    ];
+    let detour = with_names(&advice_message("route-detour", "Thứ tự"), " → ", &shorter);
+    let expected = json!([
+        { "rule": "meal-missing", "message": with_names(&meal, ", ", &["Bánh mì Huỳnh Hoa"]) },
+        { "rule": "meal-missing",
+          "message": with_names(&meal, ", ", &["Bánh mì Huỳnh Hoa", "Ốc Oanh"])
+              .replace(LUNCH_LABEL, &dinner_label()) },
+        { "rule": "idle-gap",
+          "message": filled(&advice_message("idle-gap", "Lịch bắt đầu"), &["10:30", "09:00", "90"]) },
+        { "rule": "idle-gap", "placeId": "p130",
+          "message": filled(&advice_message("idle-gap", "Từ "), &["13:45", "15:10", "73", "12"]) },
+        { "rule": "idle-gap",
+          "message": filled(&advice_message("idle-gap", "Lịch kết thúc"), &["17:20", "220", "21:00"]) },
+        { "rule": "long-stay", "placeId": "p126",
+          "message": filled(&advice_message("long-stay", "Ở "), &[cafe, "120", "45"]) },
+        { "rule": "route-detour", "message": filled(&detour, &["33", "23"]) },
+        { "rule": "budget-underused",
+          "message": filled(&advice_message("budget-underused", "Mỗi người"), &["188.000đ", "500.000đ"]) }
+    ]);
+    assert_eq!(plan["advice"], expected, "{plan}");
+    // The codes come in the order of the table's rows.
+    let order: Vec<String> = advice_table().into_iter().map(|(code, _)| code).collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for a in plan["advice"].as_array().unwrap() {
+        let rule = a["rule"].as_str().unwrap();
+        if seen.last() != Some(&rule) {
+            seen.push(rule);
+        }
+    }
+    assert_eq!(seen, order);
+}
+
+#[tokio::test]
+async fn s4_5_a_day_with_its_meal_no_empty_hour_a_short_route_and_the_money_used_has_no_advice() {
+    // 09:00–14:30 has lunch and no dinner. Four stops back to back, lunch at 11:58 at a place
+    // with a food item, 226.000đ of 250.000đ each. The rides take 25 minutes where the shortest
+    // order takes 22: 3 minutes more is no detour.
+    let mut request = trip("2026-12-05");
+    request["end"] = json!("14:30");
+    request["budgetPerPersonVnd"] = json!(250_000);
+    let full = json!({ "stops": [
+        { "placeId": "p126", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p126-m4", "quantity": 1 }] },
+        { "placeId": "p001", "start": "10:08", "end": "11:50", "items": [{ "itemId": "p001-m1", "quantity": 1 }] },
+        { "placeId": "p091", "start": "11:58", "end": "12:50", "items": [{ "itemId": "p091-m1", "quantity": 1 }] },
+        { "placeId": "p130", "start": "13:00", "end": "14:30", "items": [{ "itemId": "p130-m3", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(full)]);
+    let plan = scheduled(
+        &app_with(&model),
+        schedule_body(&request, &["p001", "p091", "p126", "p130"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["cost"]["perPersonVnd"], 226_000, "{plan}");
+    assert_eq!(plan["advice"], json!([]), "{plan}");
+    assert_eq!(plan["complete"], true, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_5_validate_plan_answers_the_advice_of_the_draft_and_ok_ignores_it() {
+    let model = Scripted::new(vec![
+        calls("validate_plan", example_answer()),
+        says(example_answer()),
+    ]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let results = tool_results_in(&model, 1);
+    let checked: Value = serde_json::from_str(results.last().unwrap()).unwrap();
+    assert_eq!(checked["violations"], json!([]), "{checked}");
+    assert_eq!(checked["ok"], true, "{checked}");
+    // The same draft as the final answer: the same advice, the four of the section 3 example.
+    assert_eq!(checked["advice"], plan["advice"], "{checked}");
+    assert_eq!(checked["advice"].as_array().unwrap().len(), 4, "{checked}");
+}
+
+#[tokio::test]
+async fn s4_9_the_repair_message_carries_the_advice_of_the_draft_it_sends_back() {
+    // 2026-12-07 is a Monday: p002 is closed, a violation. The same draft ends at 10:00 of a
+    // trip that goes on to 21:00, which is advice.
+    let closed = json!({ "stops": [
+        { "placeId": "p002", "start": "09:00", "end": "10:00", "items": [{ "itemId": "p002-m1", "quantity": 1 }] }
+    ]});
+    let fixed = json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(closed), says(fixed)]);
+    let plan = scheduled(
+        &app_with(&model),
+        plan_body("2026-12-07", &["p001", "p002"]),
+    )
+    .await;
+    assert_eq!(plan["repairRounds"], 1, "{plan}");
+    let Some(Message::User(feedback)) = model.request(1).last().cloned() else {
+        panic!("the repair round did not tell the model what was wrong");
+    };
+    assert!(feedback.contains("outside-opening-hours"), "{feedback}");
+    let early_end = filled(
+        &advice_message("idle-gap", "Lịch kết thúc"),
+        &["10:00", "660", "21:00"],
+    );
+    assert!(feedback.contains(&early_end), "{feedback}");
+    for code in ["meal-missing", "idle-gap", "budget-underused"] {
+        assert!(feedback.contains(code), "{code}: {feedback}");
+    }
+}
+
+/// Every order of `0..n`.
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    let mut out = Vec::new();
+    for shorter in orders(n - 1) {
+        for at in 0..=shorter.len() {
+            let mut longer = shorter.clone();
+            longer.insert(at, n - 1);
+            out.push(longer);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn s4_4_get_travel_time_of_three_places_answers_the_shortest_order() {
+    let ids = ["p001", "p091", "p126"];
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(&app_with(&model), plan_body("2026-12-05", &ids)).await;
+    let seeded = seeded_calls(&model);
+    let (_, _, travel) = seeded
+        .iter()
+        .find(|c| c.0 == "get_travel_time")
+        .expect("three places seed get_travel_time");
+    // The minutes the same answer gives, between every pair.
+    let minutes = |from: usize, to: usize| -> i64 {
+        travel["minutes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["fromPlaceId"] == ids[from] && m["toPlaceId"] == ids[to])
+            .unwrap_or_else(|| panic!("no minutes {} → {}: {travel}", ids[from], ids[to]))["minutes"]
+            .as_i64()
+            .unwrap()
+    };
+    let total = |order: &[usize]| -> i64 { order.windows(2).map(|w| minutes(w[0], w[1])).sum() };
+    // The fewest minutes; on a tie the order with the earlier place of `placeIds` at the first
+    // place where two orders differ: the smallest list of positions.
+    let best = orders(ids.len())
+        .into_iter()
+        .min_by_key(|order| (total(order), order.clone()))
+        .unwrap();
+    let expected: Vec<&str> = best.iter().map(|&i| ids[i]).collect();
+    assert_eq!(travel["shortestOrder"], json!(expected), "{travel}");
+    assert_ne!(
+        expected, ids,
+        "the fixture's shortest order is not the order asked"
+    );
+
+    // Two places have one way to go: no `shortestOrder`.
+    let model = Scripted::new(vec![says(json!({ "stops": [
+        { "placeId": "p001", "start": "09:00", "end": "10:30", "items": [{ "itemId": "p001-m1", "quantity": 1 }] }
+    ]}))]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p126"]),
+    )
+    .await;
+    let seeded = seeded_calls(&model);
+    let (_, _, travel) = seeded
+        .iter()
+        .find(|c| c.0 == "get_travel_time")
+        .expect("two places seed get_travel_time");
+    assert!(travel["minutes"].is_array(), "{travel}");
+    assert!(travel.get("shortestOrder").is_none(), "{travel}");
+}
+
+/// What section 4.4 "Quy trình trong prompt" says of the call named `label` (`_Lượt 4.2_`).
+fn prompt_steps_of_4_4(label: &str) -> String {
+    let doc = contract();
+    let section = &doc[doc.find("- **Quy trình trong prompt.**").unwrap()..];
+    let from = section
+        .find(label)
+        .unwrap_or_else(|| panic!("4.4 has no steps for {label}"));
+    let rest = &section[from + label.len()..];
+    let until = rest.find("\n  - _").or_else(|| rest.find("\n\n")).unwrap();
+    rest[..until].to_string()
+}
+
+/// The backticked names in each numbered step `(1) …; (2) …` of `steps`. A placeholder such
+/// as `<m>` is no name.
+fn names_by_step(steps: &str) -> Vec<Vec<String>> {
+    (1..=6)
+        .map(|n| {
+            let from = steps
+                .find(&format!("({n})"))
+                .unwrap_or_else(|| panic!("no step ({n}) in {steps}"));
+            let rest = &steps[from..];
+            let until = rest.find(&format!("({})", n + 1)).unwrap_or(rest.len());
+            rest[..until]
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|name| !name.starts_with('<'))
+                .map(str::to_string)
+                .collect()
+        })
+        .collect()
+}
+
+/// Step `n` of 6 of a prompt: the text from its line `n. ` to the next step's (or to the rules).
+fn prompt_step(prompt: &str, n: usize) -> &str {
+    let from = prompt
+        .find(&format!("\n{n}. "))
+        .unwrap_or_else(|| panic!("no step {n} in {prompt}"));
+    let rest = &prompt[from..];
+    let until = if n < 6 {
+        rest.find(&format!("\n{}. ", n + 1))
+            .unwrap_or_else(|| panic!("step {} does not follow step {n}: {prompt}", n + 1))
+    } else {
+        rest.find("\nLuật").expect("the rules follow the steps")
+    };
+    &rest[..until]
+}
+
+#[tokio::test]
+async fn s4_4_the_schedule_prompt_walks_the_six_steps_of_the_contract() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let prompt = system_prompt(&model, 0);
+    let names = names_by_step(&prompt_steps_of_4_4("_Lượt 4.2_"));
+    // The contract names `food` at the meals, `shortestOrder` at the route, the usual stay at
+    // filling the hours and `validate_plan` with its two lists at the last step.
+    assert_eq!(names[1], ["food"]);
+    assert_eq!(names[2], ["shortestOrder", "get_travel_time"]);
+    assert_eq!(names[3], ["typicalDurationMin"]);
+    assert_eq!(names[5], ["validate_plan", "violations", "advice"]);
+    for (i, step_names) in names.iter().enumerate() {
+        let step = prompt_step(&prompt, i + 1);
+        for name in step_names {
+            assert!(
+                step.contains(name.as_str()),
+                "step {}: no {name} in {step}",
+                i + 1
+            );
+        }
+    }
+    // Meals before the route, the meal windows of 4.5, and the budget share of step 5.
+    let meals = prompt_step(&prompt, 2);
+    for said in ["bữa trưa", "bữa tối", "11:30–13:00", "18:30–20:00"] {
+        assert!(meals.contains(said), "{said}: {meals}");
+    }
+    let money = prompt_step(&prompt, 5);
+    assert!(money.contains("80%") && money.contains("100%"), "{money}");
+}
+
+#[tokio::test]
+async fn s4_4_the_suggest_and_plan_prompts_walk_the_steps_of_the_contract() {
+    let model = Scripted::new(vec![
+        planned(trip("2026-12-05"), json!([{ "category": "cafe" }])),
+        candidates(&["p126"]),
+    ]);
+    let t = turn(&app_planner(&model), ask("Mai đi 4 người")).await;
+    assert_ne!(t.reply["kind"], "error", "{}", t.reply);
+
+    // The planning call: which meals the hours hold, one search for a place to eat, one
+    // category a search, something open in the evening.
+    let plan = system_prompt(&model, 0);
+    let steps = prompt_steps_of_4_4("_Bước lập kế hoạch_");
+    for name in steps.split('`').skip(1).step_by(2) {
+        assert!(plan.contains(name), "no {name} in {plan}");
+    }
+    for said in ["bữa trưa", "bữa tối", "18:00", "KHÁC NHAU"] {
+        assert!(plan.contains(said), "{said}: {plan}");
+    }
+
+    // The loop of 4.1: its six steps, with the names the contract gives each.
+    let suggest = system_prompt(&model, 1);
+    let names = names_by_step(&prompt_steps_of_4_4("_Lượt 4.1_"));
+    assert_eq!(names[0], ["request"]);
+    assert_eq!(names[3], ["restaurant", "street_food"]);
+    for (i, step_names) in names.iter().enumerate() {
+        let step = prompt_step(&suggest, i + 1);
+        for name in step_names {
+            assert!(
+                step.contains(name.as_str()),
+                "step {}: no {name} in {step}",
+                i + 1
+            );
+        }
+    }
+    // The count by the trip's hours (8 to 12) and the cap of 3 a category.
+    let count = prompt_step(&suggest, 2);
+    assert!(
+        count.contains("ít nhất 8") && count.contains("nhiều nhất 12"),
+        "{count}"
+    );
+    assert!(
+        prompt_step(&suggest, 4).contains("không quá 3"),
+        "{suggest}"
+    );
 }

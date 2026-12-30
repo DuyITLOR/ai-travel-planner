@@ -53,7 +53,7 @@ export const Candidate = z
     ticketPriceVnd: Vnd.nullable(),
     score: z.number().int().min(0).max(10),
     reason: z.string().max(300),
-    /** Server thêm điểm này cho đủ 8 (mục 4.1); vắng khi Agent chọn. `score` của nó là 0. */
+    /** Server thêm điểm này cho đủ điểm (mục 4.1: 8 tới 12 theo độ dài khung giờ, đủ điểm ăn cho từng bữa); vắng khi Agent chọn. `score` của nó là 0. */
     addedByServer: z.literal(true).optional(),
   })
   .passthrough();
@@ -206,6 +206,13 @@ export const ScheduleReply = z
     warnings: z.array(z.string()),
     /** Section 3 ScheduleReply: the rules' warnings. Messages stored before 13 Dec 2026 lack it. */
     ruleWarnings: z.array(RuleWarning).default([]),
+    /**
+     * Section 3 ScheduleReply, section 4.5 "Ngày đi hợp lý": what the schedule still lacks to be
+     * a good day (`meal-missing`, `idle-gap`, `long-stay`, `route-detour`, `budget-underused`;
+     * open set). Never blocks and never counts towards `complete`; the same shape as a
+     * RuleWarning. Messages stored before 30 Dec 2026 lack it.
+     */
+    advice: z.array(RuleWarning).default([]),
   })
   .passthrough()
   .refine((r) => r.complete === (r.violations.length === 0), {

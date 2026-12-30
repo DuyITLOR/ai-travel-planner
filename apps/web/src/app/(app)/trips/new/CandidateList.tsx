@@ -115,7 +115,7 @@ export function CandidateList({
             >
               <div className={styles.cardTop}>
                 {c.addedByServer ? (
-                  // Agent không chấm điểm này: server thêm cho đủ 8 điểm (agent.md mục 4.1).
+                  // Agent không chấm điểm này: server thêm cho đủ điểm (agent.md mục 4.1).
                   <span className={styles.score} aria-label="Server thêm, Agent chưa chấm điểm">
                     Server thêm
                   </span>

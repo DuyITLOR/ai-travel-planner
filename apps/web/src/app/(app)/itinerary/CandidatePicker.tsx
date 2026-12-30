@@ -124,7 +124,7 @@ export function CandidatePicker({
             return (
               <li key={c.placeId} className={styles.cand} data-pinned={pinned ? '' : undefined}>
                 {c.addedByServer ? (
-                  // Agent không chấm điểm này: server thêm cho đủ 8 điểm (agent.md mục 4.1).
+                  // Agent không chấm điểm này: server thêm cho đủ điểm (agent.md mục 4.1).
                   <span className={styles.score} data-added="">
                     Thêm<span className={styles.sr}> bởi server, Agent chưa chấm điểm</span>
                   </span>

@@ -1004,6 +1004,29 @@ button.option:active:not(:disabled) {
   font-size: 15px;
 }
 
+/* Gợi ý "Ngày đi hợp lý" (agent.md 4.5): không chặn nên không mang màu cảnh báo. */
+.advice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 15px;
+}
+
+.advice strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.advice ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

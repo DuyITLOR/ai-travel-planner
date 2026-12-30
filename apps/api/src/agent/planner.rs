@@ -399,7 +399,16 @@ pub fn plan_prompt(today: NaiveDate, weekday: &str) -> String {
 (giờ Việt Nam). Bạn KHÔNG gọi tool và KHÔNG chọn địa điểm: chỉ đọc hội thoại rồi nói server cần tìm gì.\n\
 Cần đủ: ngày (YYYY-MM-DD), giờ bắt đầu và kết thúc (HH:MM), số người (1–20), mức chi tối đa mỗi người (VND). \
 Thiếu thứ nào, hoặc người dùng hỏi chuyện không phải lập lịch ở TP.HCM, thì trả dạng question; đừng đoán.\n\
-Đủ thông tin thì trả dạng plan với 1–{max} lượt tìm, mỗi lượt một loại địa điểm hợp với sở thích. \
+Đủ thông tin thì trả dạng plan với 1–{max} lượt tìm, lập lần lượt theo các bước:\n\
+1. Xem khung giờ có bữa nào: có bữa trưa khi khung giờ chứa trọn 11:30–13:00, có bữa tối khi chứa trọn \
+18:30–20:00.\n\
+2. Có bữa nào thì dành MỘT lượt tìm cho điểm ăn: category restaurant hoặc street_food, loại nào hợp sở \
+thích và mức chi hơn.\n\
+3. Các lượt còn lại mỗi lượt một category KHÁC NHAU hợp với sở thích; không tìm hai lượt cùng category.\n\
+4. Khung giờ kéo dài sau 18:00 thì một lượt nên là loại còn mở buổi tối (nightlife, market, \
+shopping_mall, entertainment) nếu hợp sở thích.\n\
+5. Người dùng nêu khu vực thì dùng cùng district cho các lượt tìm để các điểm gần nhau; không nêu thì \
+bỏ district.\n\
 category thuộc: {categories}. interest (tuỳ chọn) thuộc: {interests}. \
 district (tuỳ chọn) là một phần tên quận, vd \"Quận 1\". maxPriceLevel (tuỳ chọn) 1–4.\n\
 Ở dạng question, missing liệt kê các trường còn thiếu, chỉ gồm day, time, people, budget; server tự tạo \

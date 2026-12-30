@@ -38,6 +38,9 @@ pub struct Checked {
     /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked`). Never blocks
     /// and never counts towards `complete`; the same shape as a Violation.
     pub warnings: Vec<Violation>,
+    /// Section 4.5 "Ngày đi hợp lý": what makes the day a poor one though it passes the rules.
+    /// Filled by the schedule turn (`ScheduleContext::check`), empty elsewhere; never blocks.
+    pub advice: Vec<Violation>,
 }
 
 impl Checked {
@@ -392,6 +395,7 @@ pub fn check_with(
         cost,
         violations,
         warnings,
+        advice: Vec::new(),
     }
 }
 

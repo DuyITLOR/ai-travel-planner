@@ -23,6 +23,7 @@ use super::{
         Plan, PlanError, Progress, StepStatus, build_questions, missing_info_question, parse_plan,
         plan_messages, plan_prompt, plan_reminder, seed_messages,
     },
+    quality::{Meal, is_eatery, meals_of},
     store::{LOOKUP_IDS_MAX, PlaceQuery, PlaceStore, StoreError},
     tools::{
         Briefing, ScheduleContext, check_suggest_args, parse_draft, run_suggest_tool_with,
@@ -352,18 +353,30 @@ fn suggest_prompt(today: NaiveDate) -> String {
     format!(
         "Bạn là Agent lập lịch du lịch MỘT NGÀY ở TP.HCM của ứng dụng AI Travel Planner. \
 Hôm nay là {weekday}, {today} (giờ Việt Nam).\n\
-Việc của bạn: từ hội thoại, rút ra yêu cầu chuyến đi rồi đề xuất 8–12 địa điểm hợp nhất.\n\
+Việc của bạn: từ hội thoại, rút ra yêu cầu chuyến đi rồi đề xuất đủ địa điểm để người dùng đi trọn \
+khung giờ đó: đủ điểm ăn cho từng bữa, đủ điểm chơi, các điểm gần nhau.\n\
+Làm lần lượt 6 bước, không bỏ bước nào:\n\
+1. Rút yêu cầu (request): cần đủ ngày (YYYY-MM-DD), giờ bắt đầu và kết thúc (HH:MM), số người (1–20), \
+mức chi tối đa mỗi người (VND). Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
+2. Tính số điểm cần: mỗi tiếng của khung giờ một điểm, ít nhất {min} và nhiều nhất {max} (khung giờ 10 \
+tiếng thì 10 điểm, từ 12 tiếng thì {max} điểm). Xem luôn khung giờ có bữa nào: có bữa trưa khi khung giờ \
+chứa trọn 11:30–13:00, có bữa tối khi chứa trọn 18:30–20:00.\n\
+3. Tìm điểm bằng search_places (các lượt tìm server đã chạy sẵn, nếu có, nằm ở các lượt tool phía trên). \
+Loại nào bước 4 cần mà chưa có kết quả, nhất là điểm ăn cho một bữa, thì tìm thêm loại đó.\n\
+4. Chọn điểm theo thứ tự ưu tiên: (a) mỗi bữa ở bước 2 có ít nhất 2 điểm ăn (category restaurant hoặc \
+street_food) mở cửa vào giờ bữa đó; (b) các điểm còn lại hợp sở thích, không quá 3 điểm cùng một \
+category; (c) ưu tiên các điểm cùng quận hoặc quận liền kề để ít phải đi xa; (d) có điểm còn mở tới cuối \
+khung giờ; (e) bỏ điểm có vé vượt mức chi mỗi người.\n\
+5. Chấm mỗi điểm 0–10 theo độ hợp với yêu cầu, kèm một câu lý do tiếng Việt nói vì sao điểm đó hợp \
+(loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
+6. Trả lời bằng JSON đúng dạng ở cuối, đủ số điểm của bước 2.\n\
 Luật:\n\
 - Chỉ nói chuyện lập lịch ở TP.HCM. Câu hỏi khác thì từ chối ngắn gọn, lịch sự và hỏi lại về chuyến đi.\n\
-- Cần đủ: ngày (YYYY-MM-DD), giờ bắt đầu và kết thúc (HH:MM), số người (1–20), mức chi tối đa mỗi người (VND). \
-Thiếu thứ nào thì hỏi lại, đừng đoán.\n\
 - Chỉ dùng địa điểm lấy từ tool search_places; mỗi placeId phải đúng như tool trả về. Không bịa địa điểm.\n\
 - get_profile cho biết sở thích đã lưu và nơi đã đi của người dùng; get_weather cho biết giờ nào ngày đi \
 mưa trên 60%: ngày mưa thì ưu tiên điểm trong nhà.\n\
 - get_weather có holiday thì ngày đi là ngày lễ: nói điều đó trong text và ưu tiên điểm mà giờ mở cửa \
 không đáng ngờ.\n\
-- Chấm mỗi điểm 0–10 theo độ hợp với yêu cầu, kèm một câu lý do tiếng Việt nói vì sao điểm đó hợp \
-(loại địa điểm, sở thích, không khí, trong nhà hay ngoài trời).\n\
 - Trong reason và text TUYỆT ĐỐI không viết con số, giá tiền hay giờ giấc: server tự hiện giá và giờ \
 từ dữ liệu. Không tự tính tiền.\n\
 - Viết `text` bằng chữ thường, không dùng markdown (không `**`, `#`, gạch đầu dòng `-`/`*`, bảng hay \
@@ -378,10 +391,25 @@ Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào kh
 \"budgetPerPersonVnd\":500000,\"interests\":[\"bảo tàng\"]}},\
 \"candidates\":[{{\"placeId\":\"p001\",\"score\":9,\"reason\":\"<một câu>\"}}]}}",
         weekday = weekday_vi(today),
+        min = CANDIDATES_MIN,
+        max = CANDIDATES_MAX,
         max_tools = SUGGEST_TOOL_CALLS,
         kept = SCHEDULE_RESERVED_CALLS,
     )
 }
+
+/// Section 4.1 "Đủ điểm cho cả khung giờ": the fewest candidates a trip of these hours is
+/// offered: 8 up to 8 hours, one more for each full hour after that, at most 12.
+pub fn candidates_wanted(request: &TripRequest) -> usize {
+    let (start, end) = request.window();
+    let hours = usize::try_from(end.saturating_sub(start) / 60).unwrap_or(CANDIDATES_MAX);
+    hours.clamp(CANDIDATES_MIN, CANDIDATES_MAX)
+}
+
+/// Section 4.1 "Bữa ăn": each meal of the trip is offered at least this many places to eat.
+const EATERIES_PER_MEAL: usize = 2;
+/// Section 4.1 "Đa dạng": the top-up prefers a category with fewer candidates than this.
+const CATEGORY_SHARE: usize = 3;
 
 /// Section 3 "Lượt có nhóm": what the server tells the model about the group, so it neither asks
 /// for the group's size nor guesses its amounts: the group's own limits, which the request may
@@ -580,10 +608,13 @@ fn searched_ids(messages: &[Message]) -> Vec<String> {
     out
 }
 
-/// Section 4.1 "Ít nhất 8 điểm khi dữ liệu đủ": fewer than 8 candidates are topped up by code
-/// with places open on the trip's day that have a menu item (the store's search only returns
-/// those), the turn's search results first, then by interests shared with the request and the
-/// profile, then by id. Short of 8 even so, a warning says why.
+/// Section 4.1 "Đủ điểm cho cả khung giờ": a list short of what the trip's hours want is topped
+/// up by code with places open on the trip's day that have a menu item (the store's search only
+/// returns those). The base order is the turn's search results first, then by interests shared
+/// with the request and the profile, then by id. Each addition is the first place in that order
+/// that is somewhere to eat a meal still short of 2 such places; else one whose category has
+/// fewer than 3 candidates; else simply the first. A list long enough still gets places to eat
+/// for a meal that lacks them, up to 12 candidates. Still short, a warning says why.
 async fn top_up(
     store: &dyn PlaceStore,
     request: &TripRequest,
@@ -592,12 +623,15 @@ async fn top_up(
     candidates: &mut Vec<CandidateView>,
     warnings: &mut Vec<String>,
 ) -> Result<(), AgentError> {
-    if candidates.len() >= CANDIDATES_MIN {
+    let wanted = candidates_wanted(request);
+    let meals = meals_of(request);
+    if candidates.len() >= CANDIDATES_MAX || (candidates.len() >= wanted && meals.is_empty()) {
         return Ok(());
     }
     let Some((today, _)) = request.weekday_keys() else {
         return Ok(());
     };
+    let trip = request.window();
     let taken: HashSet<String> = candidates.iter().map(|c| c.place_id.clone()).collect();
     let interests: HashSet<&str> = request
         .interests
@@ -605,12 +639,13 @@ async fn top_up(
         .chain(briefing.interests.iter().flatten())
         .map(String::as_str)
         .collect();
-    let mut pool: Vec<Place> = store
+    // The candidates already on the list, with their hours, and the places that may join it.
+    let (mut listed, mut pool): (Vec<Place>, Vec<Place>) = store
         .search(PlaceQuery::default())
         .await?
         .into_iter()
-        .filter(|p| !p.ranges(today).is_empty() && !taken.contains(&p.id))
-        .collect();
+        .filter(|p| taken.contains(&p.id) || !p.ranges(today).is_empty())
+        .partition(|p| taken.contains(&p.id));
     pool.sort_by_cached_key(|p| {
         let shared = p
             .interests
@@ -626,11 +661,34 @@ async fn top_up(
             p.id.clone(),
         )
     });
-    let need = CANDIDATES_MIN - candidates.len();
-    candidates.extend(pool.iter().take(need).map(CandidateView::added));
-    if candidates.len() < CANDIDATES_MIN {
+    let serves = |p: &Place, meal: &Meal| is_eatery(p) && meal.open_for(&p.ranges(today), trip);
+    while candidates.len() < CANDIDATES_MAX {
+        // A meal with fewer than 2 places to eat on the list, when the data still has one.
+        let for_a_meal = meals
+            .iter()
+            .filter(|meal| listed.iter().filter(|p| serves(p, meal)).count() < EATERIES_PER_MEAL)
+            .find_map(|meal| pool.iter().position(|p| serves(p, meal)));
+        let at = match for_a_meal {
+            Some(at) => at,
+            None if candidates.len() >= wanted || pool.is_empty() => break,
+            None => pool
+                .iter()
+                .position(|p| {
+                    candidates
+                        .iter()
+                        .filter(|c| c.category == p.category)
+                        .count()
+                        < CATEGORY_SHARE
+                })
+                .unwrap_or(0),
+        };
+        let place = pool.remove(at);
+        candidates.push(CandidateView::added(&place));
+        listed.push(place);
+    }
+    if candidates.len() < wanted {
         warnings.push(format!(
-            "Chỉ có {} điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày {} và có món, chưa đủ {CANDIDATES_MIN}.",
+            "Chỉ có {} điểm để chọn: dữ liệu không còn điểm nào khác mở cửa ngày {} và có món, chưa đủ {wanted}.",
             candidates.len(),
             request.day
         ));
@@ -1231,7 +1289,8 @@ fn seeded_content(name: &str) -> &'static str {
     }
 }
 
-/// The schedule turn's system prompt: it names the tools the server seeded, in order, and the
+/// The schedule turn's system prompt: the steps of a reasonable day in order (section 4.4 "Quy
+/// trình trong prompt"), then the rules. It names the tools the server seeded, in order, and the
 /// tool calls the model has left after them (section 4.4 "Mở lượt 4.2").
 fn schedule_prompt(seeded: &[&str], calls_left: usize) -> String {
     let seeded_line = if seeded.is_empty() {
@@ -1246,17 +1305,50 @@ fn schedule_prompt(seeded: &[&str], calls_left: usize) -> String {
             seeded.len()
         )
     };
-    let calls_line = if calls_left == 0 {
-        "Lượt này còn 0 lần gọi tool: không gọi tool nữa, trả lời ngay.".to_string()
+    // Step 6 of the prompt: the check before the answer, with the calls the model has left.
+    let check_step = if calls_left == 0 {
+        "Lượt này còn 0 lần gọi tool: không gọi tool nữa. Tự rà lại lịch theo các bước 2 tới 5 rồi \
+         trả lời ngay."
+            .to_string()
     } else {
         format!(
-            "Gọi validate_plan để kiểm tra trước khi trả lời. Lượt này còn {calls_left} lần gọi tool."
+            "Kiểm tra rồi mới trả lời: gọi validate_plan với lịch nháp. Lượt này còn {calls_left} lần \
+             gọi tool. Kết quả có violations (lỗi, BẮT BUỘC sửa hết) và advice (chỗ chưa hợp lý: thiếu \
+             bữa, trống giờ, ở một điểm quá lâu, đi vòng, còn dư nhiều tiền). Sửa mọi advice sửa được \
+             bằng các điểm và món đang có rồi mới trả lời; advice nào không sửa được vì không còn điểm \
+             phù hợp thì giữ nguyên."
         )
     };
     format!(
         "Bạn là Agent xếp lịch du lịch MỘT NGÀY ở TP.HCM. Bạn nhận yêu cầu chuyến đi và các điểm người \
 dùng đã chọn. {seeded_line}\n\
-Luật:\n\
+Mục tiêu: một ngày đi trọn vẹn và hợp lý, tức là đủ bữa ăn, kín khung giờ từ giờ bắt đầu tới giờ kết \
+thúc, tuyến đi ít quay lại, và tiêu gần hết mức chi mà không vượt.\n\
+Làm lần lượt 6 bước, không bỏ bước nào:\n\
+1. Đọc dữ liệu: khung giờ và mức chi trong yêu cầu; với mỗi điểm là giờ mở cửa ngày đi (hoursThatDay), \
+thời gian thường ở lại (typicalDurationMin), trong nhà hay ngoài trời và thực đơn (kind = food là món \
+ăn, drink là đồ uống, ticket là vé); phút đi xe máy giữa các điểm và shortestOrder (thứ tự đi qua mọi \
+điểm với tổng số phút ngắn nhất) của get_travel_time; giờ mưa của get_weather.\n\
+2. Đặt bữa ăn trước: khung giờ chứa trọn 11:30–13:00 thì PHẢI có bữa trưa, bắt đầu trong khoảng \
+11:00–13:00; chứa trọn 18:30–20:00 thì PHẢI có bữa tối, bắt đầu trong khoảng 18:00–19:30. Mỗi bữa ở một \
+điểm có món kind = food đang mở giờ đó, và chọn ít nhất một món food ở điểm đó. Chuyến bắt đầu trước \
+08:30 thì nên mở đầu bằng một điểm có món ăn sáng hoặc cà phê.\n\
+3. Xếp tuyến: các điểm trong lịch đi theo thứ tự shortestOrder của get_travel_time (chiều xuôi hoặc \
+ngược, bỏ qua điểm không dùng) để không quay lại chỗ đã qua. Chỉ đổi thứ tự khi giờ mở cửa, giờ mưa \
+hoặc bữa ăn buộc phải đổi, và khi đổi thì chọn điểm gần điểm đang đứng nhất.\n\
+4. Lấp kín khung giờ: điểm đầu bắt đầu ngay giờ bắt đầu chuyến đi, hoặc ngay khi điểm đó mở cửa; điểm \
+cuối kết thúc trong vòng 60 phút trước giờ kết thúc chuyến đi. Giữa hai điểm chỉ chừa số phút đi xe máy \
+cộng tối đa 30 phút. Ở mỗi điểm khoảng typicalDurationMin phút, không quá gấp đôi. Còn trống giờ thì \
+thêm điểm chưa dùng trong danh sách chứ không kéo dài một điểm để lấp giờ; chỉ để trống khi không còn \
+điểm nào mở cửa giờ đó.\n\
+5. Chọn món: mỗi điểm ít nhất một món. Bữa ăn chọn món chính, thêm đồ uống hoặc món phụ; điểm tham \
+quan, vui chơi chọn đúng loại vé theo giờ và ngày đi. Đừng mặc định chọn món rẻ nhất: ưu tiên món đặc \
+trưng của điểm, sao cho tổng tiền mỗi người đạt 80% tới 100% mức chi mà không vượt. Món và điểm hợp \
+lý mà vẫn chưa tới 80% thì thôi, đừng gọi thừa món để tiêu cho hết. quantity là số phần MỖI NGƯỜI, số \
+nguyên 1–20, bình thường là 1 và không quá 2. Không tự tính tiền: dùng compute_cost hoặc \
+validate_plan.\n\
+6. {check_step}\n\
+Luật bắt buộc (vi phạm thì lịch bị trả lại để sửa):\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
 BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đúng điểm đó.\n\
 - Mỗi điểm nằm trọn trong khung giờ chuyến đi và trong một khung giờ mở cửa của ngày đó.\n\
@@ -1264,9 +1356,7 @@ BẮT BUỘC có trong lịch. Chỉ chọn món có trong thực đơn của đ
 - Điểm ngoài trời (indoorOutdoor = outdoor) không được rơi vào giờ mưa trên 60% của ngày đi; get_weather cho biết các giờ đó.\n\
 - get_weather có holiday thì ngày đi là ngày lễ: ưu tiên điểm mà giờ mở cửa không đáng ngờ.\n\
 - Tổng tiền mỗi người không vượt mức chi mỗi người và mức trần thấp nhất trong memberCapsVnd; tổng cả nhóm \
-không vượt groupBudgetVnd nếu có. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
-- {calls_line}\n\
-- quantity là số phần MỖI NGƯỜI, số nguyên 1–20.\n\
+không vượt groupBudgetVnd nếu có.\n\
 Trả lời cuối cùng CHỈ là một JSON object, không thêm chữ nào khác:\n\
 {{\"stops\":[{{\"placeId\":\"p001\",\"start\":\"09:00\",\"end\":\"10:30\",\
 \"items\":[{{\"itemId\":\"p001-m1\",\"quantity\":1}}]}}]}}",
@@ -1373,9 +1463,23 @@ fn repair_message(checked: &Checked) -> String {
         .iter()
         .map(|v| format!("- [{}] {}", v.rule, v.message))
         .collect();
+    // Section 4.5 "Ngày đi hợp lý": the draft's advice rides along, so one repair mends both.
+    let advice = if checked.advice.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = checked
+            .advice
+            .iter()
+            .map(|v| format!("- [{}] {}", v.rule, v.message))
+            .collect();
+        format!(
+            "Lịch cũng còn chỗ chưa hợp lý, sửa luôn nếu được:\n{}\n",
+            list.join("\n")
+        )
+    };
     format!(
-        "Server kiểm tra lịch và thấy còn vi phạm:\n{}\nSửa lịch (đổi giờ, bỏ hoặc thay điểm, bớt món) \
-         rồi trả lại CHỈ một JSON object đúng dạng như trước.",
+        "Server kiểm tra lịch và thấy còn vi phạm:\n{}\n{advice}Sửa lịch (đổi giờ, bỏ hoặc thay \
+         điểm, bớt món) rồi trả lại CHỈ một JSON object đúng dạng như trước.",
         list.join("\n")
     )
 }
@@ -1490,6 +1594,7 @@ pub async fn schedule_traced(
     let ctx = ScheduleContext {
         request,
         allowed: &allowed,
+        chosen: ids,
         pinned,
         data,
         briefing,
@@ -1782,6 +1887,7 @@ async fn schedule_inner(
         violations: best.violations,
         warnings,
         rule_warnings: best.warnings,
+        advice: best.advice,
     })
 }
 
@@ -1885,6 +1991,7 @@ fn server_schedule(
         violations: checked.violations,
         warnings,
         rule_warnings: checked.warnings,
+        advice: checked.advice,
     }
 }
 
