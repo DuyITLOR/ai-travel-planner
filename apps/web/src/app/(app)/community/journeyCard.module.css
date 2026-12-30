@@ -1,0 +1,42 @@
+/* Hành trình chia sẻ trong bài đăng. Nền tối cùng tông với bản đồ phát lại
+   (components/journey.module.css). */
+.card {
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+}
+
+.sketch {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #18202a;
+}
+
+.dot {
+  fill: #f4f8fb;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.text {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+}
+
+.route {
+  font-size: 13px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}

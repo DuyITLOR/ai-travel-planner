@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { arcPath, distanceKm, distanceLabel, journeyAt, partialPath } from './journey';
+import {
+  arcPath,
+  distanceKm,
+  distanceLabel,
+  journeyAt,
+  journeyKm,
+  journeySketch,
+  partialPath,
+} from './journey';
 
 const benThanh = { lat: 10.7725, lon: 106.698 };
 const landmark = { lat: 10.7951, lon: 106.7218 };
@@ -59,5 +67,44 @@ describe('journeyAt', () => {
   it('sổ nhiều nơi thì phát nhanh hơn, nhưng không quá 3 lần', () => {
     expect(journeyAt(61_300, 30).done).toBe(true);
     expect(journeyAt(61_300, 150).done).toBe(false);
+  });
+});
+
+describe('journeyKm và journeySketch', () => {
+  const market = { lat: 10.7686, lon: 106.6373 };
+
+  it('tổng km là tổng từng chặng', () => {
+    expect(journeyKm([benThanh, landmark, market])).toBeCloseTo(
+      distanceKm(benThanh, landmark) + distanceKm(landmark, market),
+      10,
+    );
+    expect(journeyKm([benThanh])).toBe(0);
+  });
+
+  it('mọi nét nằm trong khung đã chừa lề, bắc ở trên', () => {
+    const sketch = journeySketch([benThanh, landmark, market], 560, 220, 28);
+    expect(sketch.legs).toHaveLength(2);
+    const numbers = sketch.legs.flatMap((d) =>
+      d
+        .slice(1)
+        .split('L')
+        .map((p) => p.split(' ').map(Number)),
+    );
+    for (const [x, y] of [...numbers, ...sketch.dots]) {
+      expect(x).toBeGreaterThanOrEqual(27.9);
+      expect(x).toBeLessThanOrEqual(532.1);
+      expect(y).toBeGreaterThanOrEqual(27.9);
+      expect(y).toBeLessThanOrEqual(192.1);
+    }
+    expect(sketch.dots[1]![1]).toBeLessThan(sketch.dots[0]![1]);
+  });
+
+  it('hai nơi trùng toạ độ: nằm giữa khung, không có NaN', () => {
+    const sketch = journeySketch([benThanh, benThanh], 560, 220, 28);
+    expect(sketch.dots).toEqual([
+      [280, 110],
+      [280, 110],
+    ]);
+    expect(sketch.legs.join()).not.toMatch(/NaN|Infinity/);
   });
 });

@@ -27,6 +27,7 @@ import { CategoryIcon } from '../CategoryIcon';
 import { deleteComment, deletePost } from './actions';
 import styles from './community.module.css';
 import { Composer } from './Composer';
+import { JourneyCard } from './JourneyCard';
 import { CommentForm, PostActions } from './PostControls';
 import { PostMedia } from './PostMedia';
 
@@ -232,6 +233,7 @@ function Post({ post, viewerId }: PostProps) {
       <PostHead post={post} viewerId={viewerId} />
       {/* Nội dung ngay dưới tên, trên ảnh và hàng tim/bình luận. */}
       <PostText post={post} />
+      {post.journey && <JourneyCard journey={post.journey} author={name} />}
       <PostMedia
         images={images}
         detail={

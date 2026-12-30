@@ -51,6 +51,54 @@ export function arcPath(a: Point, b: Point): LonLat[] {
   });
 }
 
+/** Màu các chặng, xoay vòng: hai chặng liền nhau luôn khác màu trên nền tối. */
+const LEG_COLORS = [
+  '#6cc4ff',
+  '#ffb454',
+  '#4fd1a5',
+  '#ff7eb6',
+  '#ffe066',
+  '#b794ff',
+  '#ff8a65',
+  '#a3e635',
+];
+export const legColor = (leg: number) => LEG_COLORS[Math.max(0, leg) % LEG_COLORS.length]!;
+
+/** Tổng đường chim bay qua các nơi, theo thứ tự. */
+export function journeyKm(stops: Point[]): number {
+  return stops.slice(1).reduce((sum, stop, i) => sum + distanceKm(stops[i]!, stop), 0);
+}
+
+/**
+ * Hình thu nhỏ của hành trình cho SVG `width`×`height`: `d` của từng chặng và vị trí từng nơi. Giữ
+ * đúng tỉ lệ, canh giữa, chừa `pad` mỗi bên.
+ */
+export function journeySketch(stops: Point[], width: number, height: number, pad: number) {
+  const shrink = Math.cos(radians(stops[0]?.lat ?? 0));
+  const flat = ([lon, lat]: LonLat): LonLat => [lon * shrink, -lat];
+  const legs = stops.slice(1).map((to, i) => arcPath(stops[i]!, to).map(flat));
+  const dots = stops.map((s) => flat([s.lon, s.lat]));
+  const all = [...dots, ...legs.flat()];
+  const xs = all.map((p) => p[0]);
+  const ys = all.map((p) => p[1]);
+  const [left, right] = [Math.min(...xs), Math.max(...xs)];
+  const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+  // Mọi nơi trùng toạ độ thì khung rộng 0: chỉ canh giữa, không phóng.
+  const fit = Math.min(
+    (width - 2 * pad) / (right - left || Infinity),
+    (height - 2 * pad) / (bottom - top || Infinity),
+  );
+  const scale = fit > 0 && Number.isFinite(fit) ? fit : 1;
+  const place = ([x, y]: LonLat): LonLat => [
+    Math.round((width / 2 + (x - (left + right) / 2) * scale) * 10) / 10,
+    Math.round((height / 2 + (y - (top + bottom) / 2) * scale) * 10) / 10,
+  ];
+  return {
+    legs: legs.map((leg) => `M${leg.map((p) => place(p).join(' ')).join('L')}`),
+    dots: dots.map(place),
+  };
+}
+
 /** Phần đầu của đường, tới tỉ lệ `t` (0–1); điểm cuối được nội suy để đầu nét chạy mượt. */
 export function partialPath(path: LonLat[], t: number): LonLat[] {
   const position = Math.max(0, Math.min(1, t)) * (path.length - 1);

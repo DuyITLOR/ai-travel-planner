@@ -11,6 +11,7 @@ import {
   distanceKm,
   distanceLabel,
   journeyAt,
+  legColor,
   type JourneyFrame,
   type LonLat,
   partialPath,
@@ -24,7 +25,8 @@ export type JourneyStop = {
   district: string;
   lat: number;
   lon: number;
-  visitedLabel: string;
+  /** Ngày check-in; không có khi xem hành trình người khác chia sẻ. */
+  visitedLabel?: string;
 };
 
 type SourceData = Parameters<GeoJSONSource['setData']>[0];
@@ -34,24 +36,15 @@ const TRAIL = 'journey-trail';
 const ACTIVE = 'journey-active';
 const STOPS = 'journey-stops';
 const HEAD = 'journey-head';
-/** Màu các chặng, xoay vòng: hai chặng liền nhau luôn khác màu trên nền tối. */
-const LEG_COLORS = [
-  '#6cc4ff',
-  '#ffb454',
-  '#4fd1a5',
-  '#ff7eb6',
-  '#ffe066',
-  '#b794ff',
-  '#ff8a65',
-  '#a3e635',
-];
-const legColor = (leg: number) => LEG_COLORS[Math.max(0, leg) % LEG_COLORS.length]!;
 const MAX_ZOOM = 15;
 const CAMERA_MS = 1100;
 const START: JourneyFrame = { reached: 0, progress: null, done: false };
 
-/** Nút "Xem lại hành trình" và hộp thoại toàn màn hình phát lại các nơi đã check-in. */
-export function JourneyReplay({ stops }: { stops: JourneyStop[] }) {
+/**
+ * Nút "Xem lại hành trình" và hộp thoại toàn màn hình phát lại các nơi đã check-in. `traveller`: tên
+ * người chia sẻ khi xem ở Cộng đồng; bỏ trống là hành trình của chính người xem.
+ */
+export function JourneyReplay({ stops, traveller }: { stops: JourneyStop[]; traveller?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -59,7 +52,7 @@ export function JourneyReplay({ stops }: { stops: JourneyStop[] }) {
         <PlayIcon size={18} />
         Xem lại hành trình
       </button>
-      {open && <JourneyDialog stops={stops} onClose={() => setOpen(false)} />}
+      {open && <JourneyDialog stops={stops} traveller={traveller} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -68,7 +61,15 @@ export function JourneyReplay({ stops }: { stops: JourneyStop[] }) {
  * Bản đồ tối, nét sáng chạy lần lượt qua `stops` (nơi check-in sớm nhất trước). Sổ chỉ biết nơi và
  * thời điểm check-in, không biết đường đã đi, nên nối bằng đường cong và ghi km đường chim bay.
  */
-function JourneyDialog({ stops, onClose }: { stops: JourneyStop[]; onClose: () => void }) {
+function JourneyDialog({
+  stops,
+  traveller,
+  onClose,
+}: {
+  stops: JourneyStop[];
+  traveller: string | undefined;
+  onClose: () => void;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -237,7 +238,7 @@ function JourneyDialog({ stops, onClose }: { stops: JourneyStop[]; onClose: () =
 
       <header className={styles.head}>
         <h2 id={titleId} className={styles.title}>
-          Hành trình của bạn
+          Hành trình của {traveller ?? 'bạn'}
         </h2>
         <button
           type="button"
@@ -262,16 +263,20 @@ function JourneyDialog({ stops, onClose }: { stops: JourneyStop[]; onClose: () =
           <div className={styles.now} aria-live="polite">
             {done ? (
               <>
-                <strong className={styles.place}>Bạn đã ghé {points.length} nơi</strong>
+                <strong className={styles.place}>
+                  {traveller ?? 'Bạn'} đã ghé {points.length} nơi
+                </strong>
                 <span className={styles.meta}>
-                  Từ {points[0]?.visitedLabel} đến {target.visitedLabel}
+                  Từ {points[0]?.visitedLabel ?? points[0]?.name} đến{' '}
+                  {target.visitedLabel ?? target.name}
                 </span>
               </>
             ) : (
               <>
                 <strong className={styles.place}>{target.name}</strong>
                 <span className={styles.meta}>
-                  {target.district} · Check-in {target.visitedLabel}
+                  {target.district}
+                  {target.visitedLabel && ` · Check-in ${target.visitedLabel}`}
                 </span>
               </>
             )}

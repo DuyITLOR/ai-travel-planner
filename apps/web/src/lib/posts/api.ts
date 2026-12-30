@@ -41,6 +41,8 @@ export function createPostApi(input: {
   kind: 'moment' | 'promo';
   placeId: string | null;
   imagePaths: string[];
+  /** Các nơi đã check-in, theo thứ tự đi (chia sẻ hành trình). */
+  journeyPlaceIds?: string[];
 }) {
   return call('POST', '/posts', Post, input);
 }

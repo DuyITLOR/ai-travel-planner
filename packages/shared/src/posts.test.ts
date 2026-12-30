@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CommentInput,
   DeletedPost,
+  JourneyShareInput,
   Feed,
   Post,
   PostInput,
@@ -48,6 +49,17 @@ describe('CommentInput', () => {
 
   it('từ chối postId không phải uuid', () => {
     expect(CommentInput.safeParse({ postId: '1', body: 'hay' }).success).toBe(false);
+  });
+});
+
+describe('JourneyShareInput', () => {
+  it('giữ thứ tự; cần 2–200 nơi khác nhau, đúng dạng id', () => {
+    const ok = JourneyShareInput.parse({ body: ' x ', journeyPlaceIds: ['p003', 'p001'] });
+    expect(ok).toEqual({ body: 'x', journeyPlaceIds: ['p003', 'p001'] });
+    const many = Array.from({ length: 201 }, (_, i) => `p${String(i).padStart(3, '0')}`);
+    for (const journeyPlaceIds of [[], ['p001'], ['p001', 'p001'], ['p001', 'x'], many]) {
+      expect(JourneyShareInput.safeParse({ body: 'x', journeyPlaceIds }).success).toBe(false);
+    }
   });
 });
 
@@ -126,5 +138,13 @@ describe('response của api (docs/contract/posts.md)', () => {
       bio: null,
     });
     expect(ProfileUpdateInput.safeParse({ displayName: ' ', bio: null }).success).toBe(false);
+  });
+
+  it('journey: đọc các nơi; api bản trước không gửi thì là null; dưới 2 nơi là sai hợp đồng', () => {
+    const stop = { id: 'p001', name: 'Chợ Bến Thành', district: 'Quận 1', lat: 10.77, lon: 106.7 };
+    const journey = { stops: [stop, { ...stop, id: 'p002' }] };
+    expect(Post.parse({ ...post, journey }).journey).toEqual(journey);
+    expect(Post.parse(post).journey).toBeNull();
+    expect(Post.safeParse({ ...post, journey: { stops: [stop] } }).success).toBe(false);
   });
 });
