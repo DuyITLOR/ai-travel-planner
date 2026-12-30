@@ -1277,3 +1277,108 @@ async fn other_methods_are_405_with_allow() {
         assert_eq!(res.headers["allow"], allow, "{uri}");
     }
 }
+
+// ---------- journeys (sections 3, 4.2) ----------
+
+/// Linh has checked in at p001 and p003, not at p002.
+fn journey_app() -> (Router, Arc<InMemoryPostStore>) {
+    let posts = store();
+    posts.insert_visit(LINH, "p001");
+    posts.insert_visit(LINH, "p003");
+    let state = AppState::new(Db::disabled())
+        .with_posts(posts.clone())
+        .with_auth(JwtVerifier::new(Some(SECRET)).with_jwks(&jwks()));
+    (build_app(&config(), state), posts)
+}
+
+#[tokio::test]
+async fn s4_2_a_journey_keeps_the_order_and_guests_read_it() {
+    let (app, _) = journey_app();
+    let p = new_post(
+        &app,
+        LINH,
+        json!({ "body": "đi chơi", "journeyPlaceIds": ["p003", "p001"] }),
+    )
+    .await;
+    let feed = get(&app, "/posts", None).await;
+    assert_eq!(feed.json["posts"][0]["journey"], p["journey"]);
+
+    let stops = p["journey"]["stops"].as_array().unwrap();
+    let ids: Vec<&str> = stops.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["p003", "p001"]);
+    assert_eq!(stops[1]["name"], "Chợ Bến Thành");
+    assert_eq!(stops[1]["district"], "Quận 1");
+    assert!(stops[1]["lat"].is_f64() && stops[1]["lon"].is_f64());
+    // Section 3: no visit time and no note, only these fields.
+    let mut fields: Vec<&String> = stops[0].as_object().unwrap().keys().collect();
+    fields.sort();
+    assert_eq!(fields, ["district", "id", "lat", "lon", "name"]);
+}
+
+#[tokio::test]
+async fn s4_2_a_post_without_a_journey_has_null() {
+    let (app, _) = journey_app();
+    for body in [
+        json!({ "body": "x" }),
+        json!({ "body": "x", "journeyPlaceIds": null }),
+        json!({ "body": "x", "journeyPlaceIds": [] }),
+    ] {
+        let p = new_post(&app, LINH, body).await;
+        assert_eq!(p.get("journey"), Some(&Value::Null));
+    }
+}
+
+#[tokio::test]
+async fn s4_2_journey_rules() {
+    let (app, _) = journey_app();
+    let too_many: Vec<String> = (0..201).map(|i| format!("p{i:03}")).collect();
+    for (ids, at) in [
+        (json!("p001"), vec!["/journeyPlaceIds"]),
+        (json!(["p001"]), vec!["/journeyPlaceIds"]),
+        (json!(too_many), vec!["/journeyPlaceIds"]),
+        (json!(["p001", "p003", "p001"]), vec!["/journeyPlaceIds"]),
+        (
+            json!(["p1", "p001", 3]),
+            vec!["/journeyPlaceIds/0", "/journeyPlaceIds/2"],
+        ),
+        // p002 exists but Linh never checked in there; p999 does not exist.
+        (json!(["p001", "p002"]), vec!["/journeyPlaceIds"]),
+        (json!(["p001", "p999"]), vec!["/journeyPlaceIds"]),
+    ] {
+        let res = post(
+            &app,
+            "/posts",
+            LINH,
+            json!({ "body": "x", "journeyPlaceIds": ids }),
+        )
+        .await;
+        assert_problem(&res, ProblemType::Validation);
+        assert_eq!(pointers(&res), at, "{ids}");
+    }
+    // Linh's visits are not the shop's.
+    let res = post(
+        &app,
+        "/posts",
+        SHOP,
+        json!({ "body": "x", "journeyPlaceIds": ["p001", "p003"] }),
+    )
+    .await;
+    assert_problem(&res, ProblemType::Validation);
+    assert_eq!(pointers(&res), ["/journeyPlaceIds"]);
+    let feed = get(&app, "/posts", None).await;
+    assert_eq!(feed.json["posts"], json!([]), "nothing was stored");
+}
+
+#[tokio::test]
+async fn s3_a_journey_left_with_one_place_is_null() {
+    let (app, posts) = journey_app();
+    new_post(
+        &app,
+        LINH,
+        json!({ "body": "x", "journeyPlaceIds": ["p001", "p003"] }),
+    )
+    .await;
+    posts.remove_place("p003");
+    let feed = get(&app, "/posts", None).await;
+    assert_eq!(feed.json["posts"][0]["journey"], Value::Null);
+}

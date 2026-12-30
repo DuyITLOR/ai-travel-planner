@@ -79,6 +79,10 @@ fn to_problem(err: StoreError) -> Problem {
         StoreError::PlaceNotFound => {
             validation(vec![field_error("/placeId", "no place with this id")])
         }
+        StoreError::PlaceNotVisited => validation(vec![field_error(
+            "/journeyPlaceIds",
+            "every place must be one you have checked in at",
+        )]),
         StoreError::NotPostAuthor => Problem::new(
             ProblemType::NotPostAuthor,
             "Only the author can delete this post.",

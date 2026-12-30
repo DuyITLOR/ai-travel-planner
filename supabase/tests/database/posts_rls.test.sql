@@ -3,7 +3,7 @@
 -- Mọi thứ trong một transaction và rollback ở cuối: không để lại dữ liệu.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(35);
 
 -- Người dùng thử: A thường, B là doanh nghiệp đã duyệt. Trigger tạo profile khi thêm vào auth.users.
 insert into auth.users (id, email, aud, role, raw_user_meta_data) values
@@ -23,6 +23,20 @@ select is(
   'Phở Hoà',
   'trigger lấy tên từ full_name'
 );
+
+-- Ba địa điểm cho phần hành trình: A đã check-in p996, p997; B đã check-in p998.
+insert into public.places (id, name, category, category_vi, district, address, lat, lon,
+                           coord_precision, description, indoor_outdoor, ticket_price_vnd,
+                           price_level, typical_duration_min, opening_hours, checked_at,
+                           verification)
+  select id, 'Quán thử', 'cafe', 'Cà phê', 'Quận 1', '1 Đường Thử', 10.77, 106.7, 'street',
+         'Chỉ để test', 'indoor', 0, 1, 60, '{}'::jsonb, '2026-12-11', '{}'::jsonb
+  from unnest(array['p996', 'p997', 'p998']) as id
+  on conflict (id) do nothing;
+insert into public.place_visits (user_id, place_id) values
+  ('a0000000-0000-4000-8000-000000000001', 'p996'),
+  ('a0000000-0000-4000-8000-000000000001', 'p997'),
+  ('b0000000-0000-4000-8000-000000000002', 'p998');
 
 -- ---------- Đăng nhập là A ----------
 set local role authenticated;
@@ -95,6 +109,34 @@ select throws_ok(
                   'a0000000-0000-4000-8000-000000000001/1.jpg'])$$,
   '23514', null,
   'Một bài không có hai ảnh trùng đường dẫn'
+);
+select lives_ok(
+  $$insert into public.posts (author_id, body, journey_place_ids)
+    values ('a0000000-0000-4000-8000-000000000001', 'hành trình', array['p997', 'p996'])$$,
+  'A chia sẻ hành trình qua các nơi A đã check-in'
+);
+select is(
+  (select journey_place_ids from public.posts where body = 'hành trình'),
+  array['p997', 'p996'],
+  'Hành trình giữ đúng thứ tự A gửi'
+);
+select throws_ok(
+  $$insert into public.posts (author_id, body, journey_place_ids)
+    values ('a0000000-0000-4000-8000-000000000001', 'nơi của B', array['p996', 'p998'])$$,
+  '42501', null,
+  'A không chia sẻ được nơi chỉ B đã check-in'
+);
+select throws_ok(
+  $$insert into public.posts (author_id, body, journey_place_ids)
+    values ('a0000000-0000-4000-8000-000000000001', 'một nơi', array['p996'])$$,
+  '23514', null,
+  'Hành trình có ít nhất 2 nơi'
+);
+select throws_ok(
+  $$insert into public.posts (author_id, body, journey_place_ids)
+    values ('a0000000-0000-4000-8000-000000000001', 'trùng nơi', array['p996', 'p996'])$$,
+  '23514', null,
+  'Hành trình không có nơi trùng'
 );
 select throws_ok(
   $$insert into public.posts (id, author_id, body)

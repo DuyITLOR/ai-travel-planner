@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use super::{
     model::{
-        Author, Comment, Kind, MentionedPlace, NewPost, PlaceRef, Post, Profile, ProfileUpdate,
-        ReviewStatus,
+        Author, Comment, JOURNEY_MIN, Journey, JourneyStop, Kind, MentionedPlace, NewPost,
+        PlaceRef, Post, Profile, ProfileUpdate, ReviewStatus,
     },
     store::{FeedQuery, Filter, PostStore, StoreError, StoreFuture, StoreResult},
 };
@@ -27,6 +27,8 @@ pub struct InMemoryPostStore {
 struct Inner {
     profiles: HashMap<Uuid, Profile>,
     places: HashMap<String, MentionedPlace>,
+    /// Who has checked in where (`public.place_visits`).
+    visits: BTreeSet<(Uuid, String)>,
     posts: Vec<Row>,
     likes: BTreeSet<(Uuid, Uuid)>,
     comments: Vec<CommentRow>,
@@ -41,6 +43,7 @@ struct Row {
     body: String,
     place_id: Option<String>,
     image_paths: Vec<String>,
+    journey_place_ids: Vec<String>,
     created_at: DateTime<Utc>,
     status: ReviewStatus,
     review_note: Option<String>,
@@ -73,6 +76,9 @@ pub enum ReviewRefusal {
     AlreadyReviewed,
     Internal(String),
 }
+
+/// `(lat, lon)` of every place in this store.
+pub const PLACE_AT: (f64, f64) = (10.7769, 106.7009);
 
 struct CommentRow {
     id: Uuid,
@@ -109,6 +115,23 @@ impl Inner {
         })
     }
 
+    /// Places that no longer exist drop out; fewer than two left is no journey (section 3).
+    /// Every place here sits at [`PLACE_AT`].
+    fn journey(&self, ids: &[String]) -> Option<Journey> {
+        let stops: Vec<JourneyStop> = ids
+            .iter()
+            .filter_map(|id| self.places.get(id))
+            .map(|p| JourneyStop {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                district: p.district.clone(),
+                lat: PLACE_AT.0,
+                lon: PLACE_AT.1,
+            })
+            .collect();
+        (stops.len() >= JOURNEY_MIN).then_some(Journey { stops })
+    }
+
     /// `viewer` reads `p`; an admin reads its `reviewNote` through [`Inner::reviewed`].
     fn post(&self, p: &Row, viewer: Option<Uuid>) -> StoreResult<Post> {
         let mut comments: Vec<&CommentRow> =
@@ -133,6 +156,7 @@ impl Inner {
                     name: pl.name.clone(),
                 })
             }),
+            journey: self.journey(&p.journey_place_ids),
             like_count: self.likes.iter().filter(|(post, _)| *post == p.id).count() as i64,
             liked_by_me: viewer.is_some_and(|v| self.likes.contains(&(p.id, v))),
             comments: comments
@@ -298,6 +322,16 @@ impl InMemoryPostStore {
         );
     }
 
+    /// `user` has checked in at `place`.
+    pub fn insert_visit(&self, user: Uuid, place: &str) {
+        self.lock().visits.insert((user, place.into()));
+    }
+
+    /// What deleting a row of `public.places` does to the posts that name it.
+    pub fn remove_place(&self, id: &str) {
+        self.lock().places.remove(id);
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -355,6 +389,13 @@ impl PostStore for InMemoryPostStore {
             {
                 return Err(StoreError::PlaceNotFound);
             }
+            if post
+                .journey_place_ids
+                .iter()
+                .any(|id| !s.visits.contains(&(user, id.clone())))
+            {
+                return Err(StoreError::PlaceNotVisited);
+            }
             let row = Row {
                 id: Uuid::new_v4(),
                 author: user,
@@ -362,6 +403,7 @@ impl PostStore for InMemoryPostStore {
                 body: post.body,
                 place_id: post.place_id,
                 image_paths: post.image_paths,
+                journey_place_ids: post.journey_place_ids,
                 created_at: s.tick(),
                 // The trigger `posts_set_new_status`.
                 status: match post.kind {

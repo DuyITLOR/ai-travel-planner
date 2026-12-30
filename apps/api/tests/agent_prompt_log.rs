@@ -407,6 +407,7 @@ async fn pa4_a_promotional_post_never_reaches_the_model() {
                 kind: Kind::Promo,
                 place_id: Some("p001".into()),
                 image_paths: vec![],
+                journey_place_ids: vec![],
             },
         )
         .await
@@ -459,6 +460,7 @@ async fn pa4_promotional_posts_never_count_in_the_traveller_note() {
         kind,
         place_id: Some(place.into()),
         image_paths: vec![],
+        journey_place_ids: vec![],
     };
     // Approved, so the feed shows them (admin.md 5.3) and only the agent's own promo filter
     // (`traveller_posts`) keeps them out of the note.
