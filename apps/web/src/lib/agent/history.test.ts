@@ -128,13 +128,14 @@ describe('restore (stored messages back into the chat)', () => {
     const restored = restore([userText('Mai đi'), offers('Chọn 1 điểm.'), schedules()], ids());
     expect(restored.lines).toHaveLength(2);
     expect(restored.lines.some((l) => l.text === plan.text)).toBe(false);
-    // Stored before limitReached, ruleWarnings, toolCalls, seconds, repairRounds and
-    // violationsBlocked existed: read back as false, [], 0, 0, 0 and [] (contract section 3
+    // Stored before limitReached, ruleWarnings, advice, toolCalls, seconds, repairRounds and
+    // violationsBlocked existed: read back as false, [], [], 0, 0, 0 and [] (contract section 3
     // ScheduleReply).
     expect(restored.plan).toEqual({
       ...plan,
       limitReached: false,
       ruleWarnings: [],
+      advice: [],
       toolCalls: 0,
       seconds: 0,
       repairRounds: 0,
@@ -222,13 +223,14 @@ describe('restore: the selection of section 4.2 (4.7 kind selection)', () => {
       },
     ]);
     expect(restored.offer!.choices).toEqual({ p001: 'pinned', p047: 'dropped', p060: 'dropped' });
-    // Stored before limitReached, ruleWarnings, toolCalls, seconds, repairRounds and
-    // violationsBlocked existed: read back as false, [], 0, 0, 0 and [] (contract section 3
+    // Stored before limitReached, ruleWarnings, advice, toolCalls, seconds, repairRounds and
+    // violationsBlocked existed: read back as false, [], [], 0, 0, 0 and [] (contract section 3
     // ScheduleReply).
     expect(restored.plan).toEqual({
       ...plan,
       limitReached: false,
       ruleWarnings: [],
+      advice: [],
       toolCalls: 0,
       seconds: 0,
       repairRounds: 0,

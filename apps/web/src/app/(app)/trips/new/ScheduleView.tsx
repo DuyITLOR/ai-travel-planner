@@ -65,6 +65,18 @@ export function ScheduleView({ plan }: { plan: ScheduleReply }) {
           ))}
         </ul>
       )}
+      {/* Gợi ý "Ngày đi hợp lý" (agent.md 4.5): lịch qua luật nhưng còn thiếu bữa, trống giờ, đi
+          vòng... Không chặn, không đỏ; hiện nguyên câu của server. */}
+      {plan.advice.length > 0 && (
+        <div className={styles.advice}>
+          <strong>Gợi ý để ngày đi trọn vẹn hơn</strong>
+          <ul>
+            {plan.advice.map((a, i) => (
+              <li key={`${a.rule}-${a.placeId ?? ''}-${i}`}>{a.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {plan.stops.length === 0 ? (
         <p className={styles.summary}>Chưa có điểm nào trong lịch.</p>

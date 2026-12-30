@@ -473,13 +473,15 @@
 }
 
 /* ---------- Thông báo ----------
-   Một kiểu chung cho lỗi (.alert), đạt (.ok), cần chú ý (.asked, .ruleWarnings): nền sáng, viền
+   Một kiểu chung cho lỗi (.alert), đạt (.ok), cần chú ý (.asked, .ruleWarnings), gợi ý (.advice,
+   tông mặc định của khối, không đỏ không vàng vì không chặn gì): nền sáng, viền
    nhẹ, icon tròn mang màu của loại; tiêu đề màu chữ thường, nội dung xám, để dễ đọc hơn cả khối
    tô đỏ hay vàng. */
 .alert,
 .ok,
 .asked,
-.ruleWarnings {
+.ruleWarnings,
+.advice {
   --tone: var(--brand);
   --tone-soft: var(--brand-soft);
   --tone-line: var(--line-soft);
@@ -501,7 +503,8 @@
 .alert::before,
 .ok::before,
 .asked::before,
-.ruleWarnings::before {
+.ruleWarnings::before,
+.advice::before {
   content: '';
   position: absolute;
   top: 13px;
@@ -515,7 +518,8 @@
 .alert::after,
 .ok::after,
 .asked::after,
-.ruleWarnings::after {
+.ruleWarnings::after,
+.advice::after {
   content: '';
   position: absolute;
   top: 17px;
@@ -529,14 +533,16 @@
 .alert strong,
 .ok strong,
 .asked strong,
-.ruleWarnings strong {
+.ruleWarnings strong,
+.advice strong {
   color: var(--ink);
   font-size: 0.9375rem;
   font-weight: 650;
 }
 
 .alert ul,
-.ruleWarnings ul {
+.ruleWarnings ul,
+.advice ul {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -545,7 +551,8 @@
 }
 
 .alert li::marker,
-.ruleWarnings li::marker {
+.ruleWarnings li::marker,
+.advice li::marker {
   color: var(--tone);
 }
 
@@ -1139,7 +1146,7 @@
   font-weight: 700;
 }
 
-/* Server thêm cho đủ 8 điểm (agent.md 4.1): không có điểm của Agent. */
+/* Server thêm cho đủ điểm (agent.md 4.1): không có điểm của Agent. */
 .score[data-added] {
   background: var(--note-bg);
   color: var(--ink-muted);

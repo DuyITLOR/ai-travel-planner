@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { checkedRulesLine } from '@/lib/itinerary/ruleWarnings';
 import styles from './itinerary.module.css';
 import { RuleWarnings } from './RuleWarnings';
+import { ScheduleAdvice } from './ScheduleAdvice';
 import { CostPanel, ScheduleTimeline } from './ScheduleTimeline';
 
 /**
@@ -80,6 +81,7 @@ export function DraftReview({
         </div>
       )}
       <RuleWarnings warnings={plan.ruleWarnings} />
+      <ScheduleAdvice advice={plan.advice} />
 
       <div className={styles.layout}>
         <section className={styles.card} aria-labelledby="draft-title">
