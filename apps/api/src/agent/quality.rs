@@ -1,9 +1,9 @@
 //! "Ngày đi hợp lý" of docs/contract/agent.md section 4.5: what makes a schedule that passes
 //! every rule still a poor day (a meal skipped, places to eat one after the other, hours left
-//! empty, a stay far past the usual, a route that doubles back, most of the budget unspent). Pure code over a checked schedule.
-//! Its findings are advice, never violations: they do not change `complete`. Also the meals of
-//! a trip, which the top-up of section 4.1 reads, and the shortest order through a set of
-//! places, which `get_travel_time` answers (section 4.4).
+//! empty, a stay far past the usual, a route that doubles back, most of the budget unspent).
+//! Pure code over a checked schedule. Its findings are advice, never violations: they do not
+//! change `complete`. Also the meals of a trip, which the top-up of section 4.1 reads, and the
+//! shortest order through a set of places, which `get_travel_time` answers (section 4.4).
 
 use super::{
     model::{Place, PlaceData, StopView, TripRequest, Violation, format_hhmm, parse_hhmm, vnd},
@@ -217,12 +217,17 @@ pub fn advise(
         if served {
             continue;
         }
-        // The chosen places the schedule left out that could serve it, in the order of `placeIds`.
-        let names: Vec<&str> = chosen
+        // The chosen places the schedule left out that could serve it: the places to eat before
+        // a café or another place that happens to sell food, each group in the order of `placeIds`.
+        let mut able: Vec<&Place> = chosen
             .iter()
             .filter(|id| !stops.iter().any(|s| &s.view.place_id == *id))
             .filter_map(|id| data.places.get(id))
             .filter(|p| has_food(data, &p.id) && meal.open_for(&p.ranges(today), trip))
+            .collect();
+        able.sort_by_key(|p| !is_eatery(p));
+        let names: Vec<&str> = able
+            .iter()
             .take(MEAL_NAMES_MAX)
             .map(|p| p.name.as_str())
             .collect();
@@ -580,10 +585,17 @@ mod tests {
     }
 
     #[test]
-    fn the_unused_places_of_a_missing_meal_come_in_the_order_of_place_ids() {
-        // Neither place to eat is in the schedule. `placeIds` has p003 before p002; p003 opens
-        // at 16:00, too late for lunch.
-        let found = advised(
+    fn a_missing_meal_names_the_places_to_eat_before_a_cafe_that_sells_food() {
+        // Neither place to eat is in the schedule. `placeIds` has the café p005, which sells a
+        // cake here, before p003 and p002: the places to eat are named before it all the same,
+        // p003 before p002 as in `placeIds`. p003 opens at 16:00, too late for lunch.
+        let mut cake = data();
+        cake.menus
+            .get_mut("p005")
+            .expect("the menu of p005")
+            .push(item("p005", 2, "food", 45_000));
+        let found = advised_in(
+            &cake,
             &request("08:00", "21:00", 1_000_000),
             &[
                 stop("p001", "08:00", "09:00", 1),
@@ -599,9 +611,9 @@ mod tests {
             meals,
             [
                 "Lịch chưa có bữa trưa (khoảng 11:00–13:30). Điểm chưa dùng có món ăn mở giờ đó: \
-                 Điểm p002.",
+                 Điểm p002, Điểm p005.",
                 "Lịch chưa có bữa tối (khoảng 18:00–20:30). Điểm chưa dùng có món ăn mở giờ đó: \
-                 Điểm p003, Điểm p002.",
+                 Điểm p003, Điểm p002, Điểm p005.",
             ]
         );
         assert!(

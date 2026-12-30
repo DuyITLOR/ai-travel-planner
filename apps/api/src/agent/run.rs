@@ -1316,9 +1316,15 @@ fn schedule_prompt(seeded: &[&str], calls_left: usize) -> String {
             "Kiểm tra rồi mới trả lời: gọi validate_plan với lịch nháp. Lượt này còn {calls_left} lần \
              gọi tool. Kết quả có violations (lỗi, BẮT BUỘC sửa hết) và advice (chỗ chưa hợp lý: thiếu \
              bữa, ăn uống dồn, trống giờ, ở một điểm quá lâu, đi vòng, còn dư nhiều tiền). Sửa advice \
-             theo thứ tự ưu tiên ở trên bằng các điểm và món đang có rồi mới trả lời. KHÔNG sửa trống \
-             giờ hay dư tiền bằng cách thêm một điểm ăn hay quán cà phê liền sau một điểm ăn uống \
-             khác; advice nào chỉ sửa được bằng cách đó, hoặc vì không còn điểm phù hợp, thì giữ nguyên."
+             theo thứ tự ưu tiên ở trên bằng các điểm và món đang có rồi mới trả lời. meal-missing và \
+             eating-in-a-row sửa trước và PHẢI sửa, kể cả khi sửa xong lịch trống giờ hơn hay tiêu ít \
+             hơn. meal-missing: đặt một điểm ăn vào giờ bữa đó, dời điểm đang chiếm giờ ấy sang giờ \
+             khác. eating-in-a-row: chèn một điểm chưa dùng khác loại vào giữa hai điểm đó, không có \
+             thì bỏ điểm sau. \
+             Một lịch còn idle-gap hay budget-underused tốt hơn một lịch còn eating-in-a-row. KHÔNG \
+             sửa trống giờ hay dư tiền bằng cách thêm một điểm ăn hay quán cà phê liền sau một điểm ăn \
+             uống khác; advice nào chỉ sửa được bằng cách đó, hoặc vì không còn điểm phù hợp, thì giữ \
+             nguyên."
         )
     };
     format!(
@@ -1339,10 +1345,12 @@ thực đơn (kind = food là món ăn, drink là đồ uống, ticket là vé);
 2. Đặt bữa ăn trước: khung giờ chứa trọn 11:30–13:00 thì PHẢI có bữa trưa, bắt đầu trong khoảng \
 11:00–13:00; chứa trọn 18:30–20:00 thì PHẢI có bữa tối, bắt đầu trong khoảng 18:00–19:30. Mỗi bữa \
 CHỈ MỘT điểm: ưu tiên điểm ăn (restaurant, street_food), có món kind = food đang mở giờ đó, và chọn ít \
-nhất một món food ở điểm đó. Danh sách có nhiều điểm ăn hơn số bữa thì các điểm ăn còn lại là phương án \
-thay thế, KHÔNG xếp vào lịch, trừ điểm được ghim. Hai điểm ăn trong lịch phải cách nhau ít nhất 120 phút \
-(từ lúc xong điểm trước tới lúc bắt đầu điểm sau). Chuyến bắt đầu trước 08:30 thì nên mở đầu bằng một \
-điểm có món ăn sáng hoặc cà phê.\n\
+nhất một món food ở điểm đó. Có hai điểm ăn thì một điểm cho bữa trưa, điểm kia cho bữa tối. Điểm ăn chỉ \
+đứng ở giờ bữa, KHÔNG xếp vào giữa buổi sáng hay giữa buổi chiều; hai điểm ăn trong lịch cách nhau ít \
+nhất 120 phút (từ lúc xong điểm trước tới lúc bắt đầu điểm sau). Danh sách có nhiều điểm ăn hơn số bữa \
+thì các điểm ăn còn lại là phương án thay thế, KHÔNG xếp vào lịch, trừ điểm được ghim. Bữa nào vướng giờ \
+một điểm khác (suất diễn, giờ mở cửa) thì dời điểm kia sang giờ khác, KHÔNG bỏ bữa. Chuyến bắt đầu trước \
+08:30 thì nên mở đầu bằng một điểm có món ăn sáng hoặc cà phê.\n\
 3. Xếp tuyến: các điểm trong lịch đi theo thứ tự shortestOrder của get_travel_time (chiều xuôi hoặc \
 ngược, bỏ qua điểm không dùng) để không quay lại chỗ đã qua. Chỉ đổi thứ tự khi giờ mở cửa, giờ mưa \
 hoặc bữa ăn buộc phải đổi, và khi đổi thì chọn điểm gần điểm đang đứng nhất.\n\
@@ -1352,15 +1360,17 @@ cộng tối đa 30 phút. Ở mỗi điểm khoảng typicalDurationMin phút, 
 sau một điểm ăn hoặc quán cà phê là một điểm tham quan, mua sắm, vui chơi; không xếp hai quán cà phê \
 liền nhau (ăn xong đi cà phê thì được). Còn trống giờ thì thêm điểm chưa dùng KHÁC loại với điểm đứng \
 ngay trước và ngay sau nó, chứ không kéo dài một điểm để lấp giờ; không còn điểm nào như vậy, hoặc \
-không còn điểm nào mở cửa giờ đó, thì để trống.\n\
-5. Chọn món: mỗi điểm ít nhất một món. Bữa ăn chọn món chính, thêm đồ uống hoặc món phụ; điểm tham \
-quan, vui chơi chọn đúng loại vé theo giờ và ngày đi. Đừng mặc định chọn món rẻ nhất: ưu tiên món đặc \
-trưng của điểm, sao cho tổng tiền mỗi người đạt 80% tới 100% mức chi mà không vượt. Muốn tới 80% thì \
-đổi sang món đặc trưng hơn ở các điểm đã có trong lịch, hoặc thêm điểm có vé, suất diễn; KHÔNG thêm bữa, \
-không thêm điểm ăn uống, không gọi thừa món. Làm vậy mà vẫn chưa tới 80% thì thôi: một ngày hợp lý quan \
-trọng hơn tiêu cho đủ tiền. quantity là số phần MỖI NGƯỜI, số \
-nguyên 1–20, bình thường là 1 và không quá 2. Không tự tính tiền: dùng compute_cost hoặc \
-validate_plan.\n\
+không còn điểm nào mở cửa giờ đó, thì để trống. Xếp xong đọc lại lịch từ trên xuống: chỗ nào hai quán \
+cà phê đứng liền nhau thì chèn một điểm chưa dùng khác loại vào giữa, không có thì BỎ quán sau.\n\
+5. Chọn món: mỗi điểm ít nhất một món. Bữa trưa và bữa tối gọi đủ một bữa cho mỗi người: một món \
+chính, một món phụ hoặc tráng miệng, một đồ uống; quán cà phê một đồ uống, thêm một món bánh nếu muốn; \
+điểm tham quan, vui chơi chọn đúng loại vé theo giờ và ngày đi. Đừng mặc định chọn món rẻ nhất: ưu tiên \
+món đặc trưng của điểm, sao cho tổng tiền mỗi người đạt 80% tới 100% mức chi mà không vượt. Còn dưới \
+80% thì nâng lần lượt: (a) đổi món chính của hai bữa sang món đặc trưng, đắt hơn; (b) đổi đồ uống, món \
+phụ sang món đặc trưng hơn; (c) thêm điểm có vé, suất diễn còn trong danh sách. KHÔNG thêm bữa, không \
+thêm điểm ăn uống, không gọi hai món chính cho một người. Làm vậy mà vẫn chưa tới 80% thì thôi: một \
+ngày hợp lý quan trọng hơn tiêu cho đủ tiền. quantity là số phần MỖI NGƯỜI, số nguyên 1–20, bình \
+thường là 1 và không quá 2. Không tự tính tiền: dùng compute_cost hoặc validate_plan.\n\
 6. {check_step}\n\
 Luật bắt buộc (vi phạm thì lịch bị trả lại để sửa):\n\
 - Chỉ xếp các điểm trong danh sách, không nhất thiết dùng hết, NHƯNG điểm có pinned = true (người dùng đã ghim) \
