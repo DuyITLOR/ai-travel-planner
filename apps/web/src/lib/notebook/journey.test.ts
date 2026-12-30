@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { arcPath, distanceKm, distanceLabel, journeyAt, partialPath } from './journey';
+
+const benThanh = { lat: 10.7725, lon: 106.698 };
+const landmark = { lat: 10.7951, lon: 106.7218 };
+
+describe('distanceKm và distanceLabel', () => {
+  it('một độ vĩ khoảng 111,2 km, chiều nào cũng bằng nhau', () => {
+    expect(distanceKm({ lat: 10, lon: 106 }, { lat: 11, lon: 106 })).toBeCloseTo(111.19, 1);
+    expect(distanceKm(benThanh, landmark)).toBeCloseTo(distanceKm(landmark, benThanh), 10);
+    expect(distanceKm(benThanh, benThanh)).toBe(0);
+  });
+
+  it('dưới 1 km ghi mét, từ 1 km ghi km với dấu phẩy', () => {
+    expect(distanceLabel(0.847)).toBe('850 m');
+    expect(distanceLabel(0.999)).toBe('1 km');
+    expect(distanceLabel(2.34)).toBe('2,3 km');
+  });
+});
+
+describe('arcPath và partialPath', () => {
+  const path = arcPath(benThanh, landmark);
+
+  it('bắt đầu và kết thúc đúng ở hai nơi, ở giữa thì cong khỏi đường thẳng', () => {
+    expect(path[0]).toEqual([benThanh.lon, benThanh.lat]);
+    expect(path.at(-1)).toEqual([landmark.lon, landmark.lat]);
+    const [lon, lat] = path[32]!;
+    const straight = {
+      lat: (benThanh.lat + landmark.lat) / 2,
+      lon: (benThanh.lon + landmark.lon) / 2,
+    };
+    expect(distanceKm({ lat, lon }, straight)).toBeGreaterThan(0.2);
+  });
+
+  it('cắt đường theo tỉ lệ, nội suy điểm cuối', () => {
+    const line: [number, number][] = [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+    ];
+    expect(partialPath(line, 0)).toEqual([[0, 0]]);
+    expect(partialPath(line, 0.75)).toEqual([
+      [0, 0],
+      [2, 0],
+      [2, 1],
+    ]);
+    expect(partialPath(line, 1)).toEqual(line);
+  });
+});
+
+describe('journeyAt', () => {
+  it('dừng ở nơi đầu, đi, tới nơi kế, rồi kết thúc ở nơi cuối', () => {
+    expect(journeyAt(0, 3)).toEqual({ reached: 0, progress: null, done: false });
+    expect(journeyAt(2200, 3)).toEqual({ reached: 0, progress: 0.5, done: false });
+    expect(journeyAt(3300, 3)).toEqual({ reached: 1, progress: null, done: false });
+    expect(journeyAt(60_000, 3)).toEqual({ reached: 2, progress: null, done: true });
+  });
+
+  it('sổ nhiều nơi thì phát nhanh hơn, nhưng không quá 3 lần', () => {
+    expect(journeyAt(61_300, 30).done).toBe(true);
+    expect(journeyAt(61_300, 150).done).toBe(false);
+  });
+});
