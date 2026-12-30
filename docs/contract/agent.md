@@ -244,7 +244,7 @@ Một điểm Agent đề xuất, hoặc server thêm cho đủ điểm (mục 4
     },
     {
       "rule": "budget-underused",
-      "message": "Mỗi người mới chi 166.000đ trên mức 500.000đ: còn chọn được món đặc trưng hơn, thêm món hoặc thêm điểm."
+      "message": "Mỗi người mới chi 166.000đ trên mức 500.000đ: còn chọn được món đặc trưng hơn hoặc thêm điểm tham quan, vui chơi; không thêm bữa ăn chỉ để tiêu cho đủ."
     }
   ]
 }
@@ -626,7 +626,7 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
   | ----------------- | ----------------------------------------------------------------------------------------------- | -------- |
   | `get_profile`     | `interests` (mã sở thích trong hồ sơ du lịch của người gọi) và `visitedPlaceIds`. Không có tên, email hay id người dùng | 4.1      |
   | `search_places`   | các điểm đã kiểm, lọc theo loại, quận, mức giá, sở thích, đang mở lúc nào                         | 4.1      |
-  | `get_menu`        | món và vé của một điểm (`placeId`), hoặc của 1–12 điểm trong một lần gọi (`placeIds`, trả `{ "menus": [...] }`); giá là số nguyên VND. Ở 4.2 mỗi điểm kèm `name`, `indoorOutdoor`, `hoursThatDay` (giờ mở ngày đi) và `typicalDurationMin` | 4.1, 4.2 |
+  | `get_menu`        | món và vé của một điểm (`placeId`), hoặc của 1–12 điểm trong một lần gọi (`placeIds`, trả `{ "menus": [...] }`); giá là số nguyên VND. Ở 4.2 mỗi điểm kèm `name`, `category` (loại điểm, để Agent biết đâu là điểm ăn, đâu là quán cà phê), `indoorOutdoor`, `hoursThatDay` (giờ mở ngày đi) và `typicalDurationMin` | 4.1, 4.2 |
   | `get_travel_time` | phút xe máy giữa hai điểm (`fromPlaceId`, `toPlaceId`), hoặc giữa mọi cặp có thứ tự của 2–12 điểm trong một lần gọi (`placeIds`, trả `{ "minutes": [...] }`). Lần gọi có từ 3 điểm mà dữ liệu biết phút đi giữa mọi cặp thì trả thêm `shortestOrder`: mảng mọi `placeIds` theo thứ tự đi qua hết các điểm với tổng số phút ngắn nhất (bằng nhau thì thứ tự có điểm đứng trước trong `placeIds` ở vị trí khác nhau đầu tiên), để Agent xếp tuyến ít quay lại | 4.1, 4.2 |
   | `get_weather`     | của một ngày (`day`, mặc định ngày đi): khả năng mưa từng giờ, `rainyHours` (các giờ trên 60%), ngày lễ | 4.1, 4.2 |
   | `compute_cost`    | tiền mỗi người và cả nhóm, code thuần                                                            | 4.2      |
@@ -742,11 +742,21 @@ quả khác nhau vì model không tất định. Với cả hai, tin người d�
     mục 4.1); (3) tìm điểm; (4) chọn đủ điểm ăn cho từng bữa (ít nhất 2 điểm `restaurant`/`street_food`
     mỗi bữa), các điểm còn lại hợp sở thích, không quá 3 điểm cùng loại, ưu tiên các điểm gần nhau, có
     điểm mở tới cuối khung giờ; (5) chấm điểm và viết lý do; (6) trả JSON.
-  - _Lượt 4.2_: (1) đọc dữ liệu server đã gọi sẵn; (2) đặt bữa ăn trước, vào đúng khung bữa, ở điểm có món
-    `food`; (3) xếp tuyến theo `shortestOrder` của `get_travel_time`, chỉ đổi thứ tự khi giờ mở cửa hay bữa
-    ăn buộc phải đổi; (4) lấp kín khung giờ từ giờ bắt đầu tới giờ kết thúc, mỗi điểm ở khoảng
-    `typicalDurationMin`; (5) chọn món sao cho tổng tiền mỗi người từ 80% tới 100% mức chi; (6) gọi
-    `validate_plan`, sửa hết `violations` và những `advice` sửa được, rồi mới trả lời.
+  - _Lượt 4.2_: (1) đọc dữ liệu server đã gọi sẵn, kể cả `category` của từng điểm; (2) đặt bữa ăn trước,
+    vào đúng khung bữa, ở điểm có món `food`, **mỗi bữa chỉ một điểm ăn** (các điểm ăn còn lại là phương
+    án thay thế, không cần dùng hết), điểm ăn chỉ đứng ở giờ bữa chứ không đứng giữa buổi, và bữa nào
+    vướng giờ một điểm khác thì dời điểm kia chứ không bỏ bữa; (3) xếp tuyến theo `shortestOrder` của
+    `get_travel_time`, chỉ đổi thứ tự khi giờ mở cửa hay bữa ăn buộc phải đổi; (4) lấp kín khung giờ từ
+    giờ bắt đầu tới giờ kết thúc, mỗi điểm ở khoảng `typicalDurationMin`, xen kẽ điểm ăn uống với điểm
+    tham quan, vui chơi chứ không xếp hai điểm ăn hay hai quán cà phê liền nhau; (5) chọn món sao cho
+    tổng tiền mỗi người từ 80% tới 100% mức chi, bằng món đặc trưng hơn ở các điểm đã có chứ không thêm
+    bữa; (6) gọi `validate_plan`, sửa hết `violations` và những `advice` sửa được (`meal-missing` và
+    `eating-in-a-row` trước, kể cả khi sửa xong lịch trống giờ hơn hay tiêu ít hơn), rồi mới trả lời.
+
+    Prompt của 4.2 cũng nêu **thứ tự ưu tiên** khi các mục tiêu vướng nhau: luật 4.5; đủ bữa và mỗi bữa
+    một điểm ăn; không ăn uống dồn; tuyến ngắn; kín giờ; tiêu gần mức chi. Lấp giờ hay tiêu cho đủ tiền
+    không bao giờ là lý do để thêm một điểm ăn uống liền sau một điểm ăn uống khác: khi đó để trống giờ
+    hoặc tiêu ít hơn.
 
   Prompt là chỉ dẫn, không phải bảo đảm: bộ luật 4.5 vẫn chạy trên mọi bản lịch, và bước kiểm "Ngày đi hợp
   lý" báo những gì model còn bỏ sót.
@@ -818,14 +828,19 @@ bữa là 11:00–13:30. **Bữa tối** có khi `start` không sau 18:30 và `e
 
 | Mã gợi ý           | Gợi ý khi                                                                                                   | `message`                                                                                             |
 | ------------------ | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `meal-missing`     | chuyến có một bữa mà không điểm nào trong lịch vừa có ít nhất một món `kind` `food` vừa nằm trong khung bữa đó ít nhất 20 phút. Mỗi bữa thiếu một gợi ý, bữa trưa trước; không có `placeId`. `<tên>` là tối đa 3 điểm trong `placeIds` chưa có trong lịch, có món `food` và mở ít nhất 30 phút liền trong khung bữa (tính trong khung giờ chuyến đi), theo thứ tự `placeIds` | `Lịch chưa có bữa trưa (khoảng 11:00–13:30). Điểm chưa dùng có món ăn mở giờ đó: <tên>, <tên>.`; không có điểm nào như vậy: `Lịch chưa có bữa trưa (khoảng 11:00–13:30): các điểm đã chọn không còn điểm nào có món ăn mở giờ đó.` Bữa tối: `bữa tối (khoảng 18:00–20:30)` |
+| `meal-missing`     | chuyến có một bữa mà không điểm nào trong lịch vừa có ít nhất một món `kind` `food` vừa nằm trong khung bữa đó ít nhất 20 phút. Mỗi bữa thiếu một gợi ý, bữa trưa trước; không có `placeId`. `<tên>` là tối đa 3 điểm trong `placeIds` chưa có trong lịch, có món `food` và mở ít nhất 30 phút liền trong khung bữa (tính trong khung giờ chuyến đi): điểm ăn (`restaurant`, `street_food`) trước, rồi tới các điểm loại khác, mỗi nhóm theo thứ tự `placeIds` | `Lịch chưa có bữa trưa (khoảng 11:00–13:30). Điểm chưa dùng có món ăn mở giờ đó: <tên>, <tên>.`; không có điểm nào như vậy: `Lịch chưa có bữa trưa (khoảng 11:00–13:30): các điểm đã chọn không còn điểm nào có món ăn mở giờ đó.` Bữa tối: `bữa tối (khoảng 18:00–20:30)` |
+| `eating-in-a-row`  | lịch dồn các điểm ăn uống, theo thứ tự các điểm trong lịch; `placeId` là điểm sau của cặp. (a) Hai **điểm ăn** (loại `restaurant` hoặc `street_food`, như mục 4.1) quá gần nhau: trong các điểm ăn của lịch, một điểm bắt đầu khi điểm ăn trước nó kết thúc chưa được 120 phút (`<n>` là số phút đó), dù giữa hai điểm có điểm khác hay không. (b) Hai **quán cà phê** (loại `cafe`) đứng liền nhau trong lịch. Điểm ăn rồi tới quán cà phê (hay ngược lại) thì không phải dồn | `<tên> và <tên> là hai điểm ăn chỉ cách nhau <n> phút: mỗi bữa một điểm ăn là đủ, bỏ một điểm hoặc dời sang bữa khác.`; `<tên> và <tên> là hai quán cà phê liền nhau: xen một điểm khác loại vào giữa hoặc bỏ một quán.` |
 | `idle-gap`         | lịch để trống hơn 60 phút, theo thứ tự: điểm đầu bắt đầu sau `request.start` hơn 60 phút (không có `placeId`); giữa hai điểm liền nhau, khoảng trống trừ số phút đi xe máy (không biết thì 0) còn hơn 60 phút (`placeId` là điểm sau); điểm kết thúc muộn nhất xong trước `request.end` hơn 60 phút (không có `placeId`) | `Lịch bắt đầu lúc <HH:MM>, sau giờ bắt đầu chuyến đi <start> tới <n> phút.`; `Từ <HH:MM> tới <HH:MM> lịch trống <n> phút ngoài <m> phút đi xe.`; `Lịch kết thúc lúc <HH:MM>, còn trống <n> phút tới giờ kết thúc chuyến đi <end>.` |
 | `long-stay`        | một điểm ở lâu hơn hai lần `typical_duration_min` của nó (lấp giờ bằng cách ngồi lì một chỗ). `placeId` là điểm đó | `Ở <tên> <n> phút, hơn gấp đôi thời gian thường ở đó (<m> phút).`                                     |
 | `route-detour`     | lịch có 3–12 điểm, dữ liệu biết phút đi giữa mọi cặp, và tổng phút đi xe theo thứ tự của lịch dài hơn thứ tự ngắn nhất qua đúng các điểm đó ít nhất 10 phút và ít nhất 20% (ít hơn thế là chênh lệch không đáng đổi tuyến). Thứ tự ngắn nhất tính như `shortestOrder` (4.4), không xét giờ mở cửa; không có `placeId` | `Thứ tự hiện tại đi xe tổng <n> phút; thứ tự <tên> → <tên> → <tên> chỉ <m> phút, nếu giờ mở cửa và bữa ăn cho phép.` |
-| `budget-underused` | `cost.perPersonVnd` dưới 80% mức mỗi người hiệu lực (mục 3; có `groupBudgetVnd` thì không quá `groupBudgetVnd` chia `people`, làm tròn xuống). Mức đó là 0 thì không có gợi ý; không có `placeId` | `Mỗi người mới chi <x> trên mức <y>: còn chọn được món đặc trưng hơn, thêm món hoặc thêm điểm.`       |
+| `budget-underused` | `cost.perPersonVnd` dưới 80% mức mỗi người hiệu lực (mục 3; có `groupBudgetVnd` thì không quá `groupBudgetVnd` chia `people`, làm tròn xuống). Mức đó là 0 thì không có gợi ý; không có `placeId` | `Mỗi người mới chi <x> trên mức <y>: còn chọn được món đặc trưng hơn hoặc thêm điểm tham quan, vui chơi; không thêm bữa ăn chỉ để tiêu cho đủ.` |
 
 Thứ tự trong `advice`: theo thứ tự các dòng của bảng. Số phút và số tiền trong `message` do code tính từ
 `travel_times`, `menu_items` và giờ trong bản lịch, không phải model.
+
+Các gợi ý không ngang hàng: `meal-missing` và `eating-in-a-row` đi trước `idle-gap` và
+`budget-underused`. Sửa một gợi ý đứng sau bằng cách tạo ra một gợi ý đứng trước (thêm quán liền nhau cho
+kín giờ hay cho đủ tiền) là sửa sai; prompt của 4.2 dặn Agent như vậy (4.4 "Quy trình trong prompt").
 
 ### 4.6 `GET /agent/conversations` — các cuộc chat của tôi (cần đăng nhập)
 
@@ -1177,3 +1192,4 @@ thì không gửi gì. Các lời gọi model khác (Agent CLI, gợi ý bạn �
 | 24 Dec 2026 | 4.10: mọi dòng log `INFO` trở lên của api được lưu 14 ngày ở `api_logs`, tìm theo id qua `admin.md` 5.18. Response không đổi. |
 | 29 Dec 2026 | Thêm 4.12: gửi trace mỗi lượt 4.1, 4.2 tới Phoenix khi `HERMES_PHOENIX_ENDPOINT` được đặt (mặc định tắt); `HERMES_PHOENIX_CAPTURE` chọn chữ nào rời server. Response không đổi. |
 | 30 Dec 2026 | Ngày đi hợp lý. Prompt của bước lập kế hoạch, 4.1 và 4.2 nêu các bước làm theo thứ tự (4.4 "Quy trình trong prompt"): đặt bữa ăn trước, xếp tuyến ít quay lại, lấp kín khung giờ, tiêu gần mức chi. Thêm `advice` trong ScheduleReply và trong kết quả `validate_plan` (4.5 "Ngày đi hợp lý": `meal-missing`, `idle-gap`, `long-stay`, `route-detour`, `budget-underused`), không chặn và không đổi `complete`; tin cũ đọc là `[]`. Thêm `shortestOrder` trong kết quả `get_travel_time` của nhiều điểm. 4.1: số điểm tối thiểu theo độ dài khung giờ (8 tới 12, trước đây luôn 8), server thêm điểm ăn cho từng bữa trước và không quá 3 điểm cùng loại; `reason` của điểm server thêm và câu cảnh báo danh sách ngắn đổi chữ cho khớp. Trước đây một lịch 08:00–21:00 có thể chỉ có bữa sáng, hết lúc 18:00 và tiêu 55% mức chi mà vẫn qua mọi luật. Không breaking: trường mới. |
+| 30 Dec 2026 | Ăn uống dồn. Thêm mã gợi ý `eating-in-a-row` (4.5 "Ngày đi hợp lý"): hai điểm ăn cách nhau chưa tới 120 phút, hoặc hai quán cà phê liền nhau. `get_menu` ở 4.2 trả thêm `category` của từng điểm. Prompt của 4.2 (4.4 "Quy trình trong prompt"): mỗi bữa chỉ một điểm ăn, xen kẽ điểm ăn uống với điểm tham quan, và thứ tự ưu tiên khi các mục tiêu vướng nhau (không thêm quán để kín giờ hay cho đủ tiền). Câu của `budget-underused` đổi chữ: không còn gợi ý thêm món, thêm bữa. `meal-missing` nêu điểm ăn (`restaurant`, `street_food`) trước các điểm loại khác có món ăn. Trước đây một lịch có hai nhà hàng liền nhau buổi trưa và bốn quán cà phê liền nhau buổi chiều vẫn không có gợi ý nào. Không breaking: mã mới trong tập mở, trường mới. |

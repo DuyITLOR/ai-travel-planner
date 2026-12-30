@@ -1,9 +1,9 @@
 //! "Ngày đi hợp lý" of docs/contract/agent.md section 4.5: what makes a schedule that passes
-//! every rule still a poor day (a meal skipped, hours left empty, a stay far past the usual, a
-//! route that doubles back, most of the budget unspent). Pure code over a checked schedule.
-//! Its findings are advice, never violations: they do not change `complete`. Also the meals of
-//! a trip, which the top-up of section 4.1 reads, and the shortest order through a set of
-//! places, which `get_travel_time` answers (section 4.4).
+//! every rule still a poor day (a meal skipped, places to eat one after the other, hours left
+//! empty, a stay far past the usual, a route that doubles back, most of the budget unspent).
+//! Pure code over a checked schedule. Its findings are advice, never violations: they do not
+//! change `complete`. Also the meals of a trip, which the top-up of section 4.1 reads, and the
+//! shortest order through a set of places, which `get_travel_time` answers (section 4.4).
 
 use super::{
     model::{Place, PlaceData, StopView, TripRequest, Violation, format_hhmm, parse_hhmm, vnd},
@@ -41,6 +41,9 @@ const MEAL_STOP_MIN: u32 = 20;
 const MEAL_OPEN_MIN: u32 = 30;
 /// `meal-missing` names at most this many unused places.
 const MEAL_NAMES_MAX: usize = 3;
+/// `eating-in-a-row`: two places to eat with fewer minutes than this from the end of one to the
+/// start of the next.
+const MEALS_APART_MIN: u32 = 120;
 /// `idle-gap`: more free minutes than this, at the start, between two stops or at the end.
 const IDLE_MAX: u32 = 60;
 /// `long-stay`: a stop longer than this many times the place's typical duration.
@@ -214,12 +217,17 @@ pub fn advise(
         if served {
             continue;
         }
-        // The chosen places the schedule left out that could serve it, in the order of `placeIds`.
-        let names: Vec<&str> = chosen
+        // The chosen places the schedule left out that could serve it: the places to eat before
+        // a café or another place that happens to sell food, each group in the order of `placeIds`.
+        let mut able: Vec<&Place> = chosen
             .iter()
             .filter(|id| !stops.iter().any(|s| &s.view.place_id == *id))
             .filter_map(|id| data.places.get(id))
             .filter(|p| has_food(data, &p.id) && meal.open_for(&p.ranges(today), trip))
+            .collect();
+        able.sort_by_key(|p| !is_eatery(p));
+        let names: Vec<&str> = able
+            .iter()
             .take(MEAL_NAMES_MAX)
             .map(|p| p.name.as_str())
             .collect();
@@ -236,6 +244,47 @@ pub fn advise(
             )
         };
         out.push(advice("meal-missing", message, None));
+    }
+
+    // eating-in-a-row: two places to eat too close, two cafés one after the other. Each stop is
+    // looked at as the later of its pair, so the advice follows the order of the schedule.
+    let category = |s: &Timed<'_>| {
+        data.places
+            .get(&s.view.place_id)
+            .map_or("", |p| p.category.as_str())
+    };
+    let eats = |s: &Timed<'_>| matches!(category(s), "restaurant" | "street_food");
+    for (at, later) in stops.iter().enumerate().skip(1) {
+        let before = &stops[..at];
+        if eats(later)
+            && let Some(earlier) = before.iter().rev().find(|s| eats(s))
+        {
+            let apart = later.start.saturating_sub(earlier.end);
+            if apart < MEALS_APART_MIN {
+                out.push(advice(
+                    "eating-in-a-row",
+                    format!(
+                        "{} và {} là hai điểm ăn chỉ cách nhau {apart} phút: mỗi bữa một điểm ăn \
+                         là đủ, bỏ một điểm hoặc dời sang bữa khác.",
+                        earlier.view.name, later.view.name
+                    ),
+                    Some(&later.view.place_id),
+                ));
+            }
+        }
+        if category(later) == "cafe"
+            && let Some(earlier) = before.last().filter(|s| category(s) == "cafe")
+        {
+            out.push(advice(
+                "eating-in-a-row",
+                format!(
+                    "{} và {} là hai quán cà phê liền nhau: xen một điểm khác loại vào giữa hoặc \
+                     bỏ một quán.",
+                    earlier.view.name, later.view.name
+                ),
+                Some(&later.view.place_id),
+            ));
+        }
     }
 
     // idle-gap: the start, each pair of neighbours, the end.
@@ -341,7 +390,8 @@ pub fn advise(
         out.push(advice(
             "budget-underused",
             format!(
-                "Mỗi người mới chi {} trên mức {}: còn chọn được món đặc trưng hơn, thêm món hoặc thêm điểm.",
+                "Mỗi người mới chi {} trên mức {}: còn chọn được món đặc trưng hơn hoặc thêm điểm \
+                 tham quan, vui chơi; không thêm bữa ăn chỉ để tiêu cho đủ.",
                 vnd(spent),
                 vnd(limit)
             ),
@@ -394,8 +444,8 @@ mod tests {
         }
     }
 
-    /// p001 a museum, p002 and p003 places to eat, p004 a café; every ride is 10 minutes but
-    /// p001 ↔ p004, which is 2.
+    /// p001 a museum, p002 and p003 places to eat, p004 and p005 cafés; every ride is 10 minutes
+    /// but p001 ↔ p004, which is 2.
     fn data() -> PlaceData {
         data_with(10)
     }
@@ -408,9 +458,9 @@ mod tests {
         })
     }
 
-    /// The four places with `ride(from, to)` minutes between each two.
+    /// The five places with `ride(from, to)` minutes between each two.
     fn data_of(ride: impl Fn(&str, &str) -> i64) -> PlaceData {
-        let ids = ["p001", "p002", "p003", "p004"];
+        let ids = ["p001", "p002", "p003", "p004", "p005"];
         let mut travel = Vec::new();
         for from in ids {
             for to in ids {
@@ -429,6 +479,7 @@ mod tests {
                 place("p002", "restaurant", ("10:00", "22:00"), 60),
                 place("p003", "street_food", ("16:00", "22:00"), 60),
                 place("p004", "cafe", ("07:00", "22:00"), 60),
+                place("p005", "cafe", ("07:00", "22:00"), 60),
             ],
             vec![
                 item("p001", 1, "ticket", 50_000),
@@ -436,6 +487,7 @@ mod tests {
                 item("p002", 2, "drink", 20_000),
                 item("p003", 1, "food", 80_000),
                 item("p004", 1, "drink", 40_000),
+                item("p005", 1, "drink", 30_000),
             ],
             travel,
         )
@@ -472,7 +524,9 @@ mod tests {
 
     fn advised_in(data: &PlaceData, request: &TripRequest, draft: &[DraftStop]) -> Vec<Violation> {
         // The request's `placeIds`, the last place first: the names follow this order.
-        let chosen: Vec<String> = ["p004", "p003", "p002", "p001"].map(String::from).to_vec();
+        let chosen: Vec<String> = ["p005", "p004", "p003", "p002", "p001"]
+            .map(String::from)
+            .to_vec();
         let allowed: HashSet<String> = chosen.iter().cloned().collect();
         let checked = check(request, draft, &allowed, data);
         assert_eq!(checked.violations, [], "the draft passes the rules");
@@ -531,10 +585,17 @@ mod tests {
     }
 
     #[test]
-    fn the_unused_places_of_a_missing_meal_come_in_the_order_of_place_ids() {
-        // Neither place to eat is in the schedule. `placeIds` has p003 before p002; p003 opens
-        // at 16:00, too late for lunch.
-        let found = advised(
+    fn a_missing_meal_names_the_places_to_eat_before_a_cafe_that_sells_food() {
+        // Neither place to eat is in the schedule. `placeIds` has the café p005, which sells a
+        // cake here, before p003 and p002: the places to eat are named before it all the same,
+        // p003 before p002 as in `placeIds`. p003 opens at 16:00, too late for lunch.
+        let mut cake = data();
+        cake.menus
+            .get_mut("p005")
+            .expect("the menu of p005")
+            .push(item("p005", 2, "food", 45_000));
+        let found = advised_in(
+            &cake,
             &request("08:00", "21:00", 1_000_000),
             &[
                 stop("p001", "08:00", "09:00", 1),
@@ -550,15 +611,141 @@ mod tests {
             meals,
             [
                 "Lịch chưa có bữa trưa (khoảng 11:00–13:30). Điểm chưa dùng có món ăn mở giờ đó: \
-                 Điểm p002.",
+                 Điểm p002, Điểm p005.",
                 "Lịch chưa có bữa tối (khoảng 18:00–20:30). Điểm chưa dùng có món ăn mở giờ đó: \
-                 Điểm p003, Điểm p002.",
+                 Điểm p003, Điểm p002, Điểm p005.",
             ]
         );
         assert!(
             found
                 .iter()
                 .all(|v| v.rule != "meal-missing" || v.place_id.is_none())
+        );
+    }
+
+    /// The messages of the `eating-in-a-row` advice in `found`.
+    fn eating(found: &[Violation]) -> Vec<&str> {
+        found
+            .iter()
+            .filter(|v| v.rule == "eating-in-a-row")
+            .map(|v| v.message.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn two_places_to_eat_under_two_hours_apart_are_eating_in_a_row() {
+        let found = advised(
+            &request("16:00", "20:30", 1_000_000),
+            &[
+                stop("p003", "16:00", "17:00", 1),
+                stop("p002", "17:10", "18:00", 1),
+                stop("p001", "18:10", "19:00", 1),
+                stop("p004", "19:05", "20:30", 1),
+            ],
+        );
+        assert_eq!(
+            eating(&found),
+            [
+                "Điểm p003 và Điểm p002 là hai điểm ăn chỉ cách nhau 10 phút: mỗi bữa một điểm ăn \
+              là đủ, bỏ một điểm hoặc dời sang bữa khác."
+            ]
+        );
+        let pair = found.iter().find(|v| v.rule == "eating-in-a-row").unwrap();
+        assert_eq!(pair.place_id.as_deref(), Some("p002"));
+    }
+
+    #[test]
+    fn a_stop_between_two_places_to_eat_does_not_part_them_but_two_hours_do() {
+        let trip = request("10:00", "17:00", 1_000_000);
+        // A café between the two: still 70 minutes from the end of one meal to the next.
+        let close = advised(
+            &trip,
+            &[
+                stop("p002", "10:00", "11:00", 1),
+                stop("p004", "11:10", "12:00", 1),
+                stop("p002", "12:10", "13:00", 1),
+            ],
+        );
+        assert_eq!(
+            eating(&close),
+            [
+                "Điểm p002 và Điểm p002 là hai điểm ăn chỉ cách nhau 70 phút: mỗi bữa một điểm ăn \
+              là đủ, bỏ một điểm hoặc dời sang bữa khác."
+            ]
+        );
+        // 119 minutes apart is in a row, exactly 120 is not.
+        let apart = |next: &str, until: &str| {
+            advised(
+                &trip,
+                &[
+                    stop("p002", "10:00", "11:00", 1),
+                    stop("p001", "11:10", "12:40", 1),
+                    stop("p002", next, until, 1),
+                ],
+            )
+        };
+        assert_eq!(eating(&apart("12:59", "14:00")).len(), 1);
+        assert_eq!(eating(&apart("13:00", "14:00")).len(), 0);
+    }
+
+    #[test]
+    fn two_cafes_one_after_the_other_are_eating_in_a_row_a_cafe_after_a_meal_is_not() {
+        let found = advised(
+            &request("08:00", "12:30", 250_000),
+            &[
+                stop("p004", "08:00", "09:00", 1),
+                stop("p005", "09:10", "10:00", 1),
+                stop("p001", "10:10", "11:00", 1),
+                stop("p002", "11:10", "12:00", 1),
+            ],
+        );
+        assert_eq!(
+            eating(&found),
+            [
+                "Điểm p004 và Điểm p005 là hai quán cà phê liền nhau: xen một điểm khác loại vào \
+              giữa hoặc bỏ một quán."
+            ]
+        );
+        let pair = found.iter().find(|v| v.rule == "eating-in-a-row").unwrap();
+        assert_eq!(pair.place_id.as_deref(), Some("p005"));
+        // 220.000đ of 250.000đ, no meal in these hours, no empty hour: nothing else is said.
+        assert_eq!(rules(&found), ["eating-in-a-row"]);
+
+        // A café right after a meal, or a meal right after a café, is no pair.
+        let coffee_after_lunch = advised(
+            &request("10:00", "14:00", 200_000),
+            &[
+                stop("p004", "10:00", "10:50", 1),
+                stop("p002", "11:00", "12:00", 1),
+                stop("p005", "12:10", "14:00", 1),
+            ],
+        );
+        assert_eq!(
+            eating(&coffee_after_lunch).len(),
+            0,
+            "{coffee_after_lunch:?}"
+        );
+    }
+
+    #[test]
+    fn eating_in_a_row_comes_after_a_missing_meal_and_before_an_empty_hour() {
+        // Two cafés in a row from 08:00, nothing after 10:00 of a day that goes on to 21:00.
+        let found = advised(
+            &request("08:00", "21:00", 1_000_000),
+            &[
+                stop("p004", "08:00", "09:00", 1),
+                stop("p005", "09:10", "10:00", 1),
+            ],
+        );
+        assert_eq!(
+            rules(&found),
+            [
+                "meal-missing",
+                "meal-missing",
+                "eating-in-a-row",
+                "idle-gap",
+                "budget-underused"
+            ]
         );
     }
 
@@ -654,8 +841,8 @@ mod tests {
         assert_eq!(rules(&found), ["budget-underused"]);
         assert_eq!(
             found[0].message,
-            "Mỗi người mới chi 90.000đ trên mức 200.000đ: còn chọn được món đặc trưng hơn, thêm \
-             món hoặc thêm điểm."
+            "Mỗi người mới chi 90.000đ trên mức 200.000đ: còn chọn được món đặc trưng hơn hoặc \
+             thêm điểm tham quan, vui chơi; không thêm bữa ăn chỉ để tiêu cho đủ."
         );
         // 80% of 112.500đ is 90.000đ.
         assert_eq!(advised(&request("08:00", "10:30", 112_500), &draft), []);

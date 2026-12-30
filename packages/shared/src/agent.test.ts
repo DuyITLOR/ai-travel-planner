@@ -41,6 +41,7 @@ describe('ScheduleReply.advice (docs/contract/agent.md mục 3, 4.5 "Ngày đi h
     const codes = adviceCodes();
     expect(codes).toEqual([
       'meal-missing',
+      'eating-in-a-row',
       'idle-gap',
       'long-stay',
       'route-detour',
