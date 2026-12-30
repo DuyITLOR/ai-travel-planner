@@ -29,10 +29,12 @@ pub const SELECTION_NAMES_MAX: usize = 5;
 pub const SELECTION_NAME_LEN_MAX: usize = 60;
 /// Section 3: at most 12 candidates, a reason of at most 300 characters (UTF-16 code units).
 pub const CANDIDATES_MAX: usize = 12;
-/// Section 4.1: fewer picks than this are topped up by the server when the data has the places.
+/// Section 4.1: the fewest candidates of a trip of up to 8 hours; a longer trip is offered one
+/// more per hour up to `CANDIDATES_MAX`. Fewer picks are topped up by the server when the data
+/// has the places.
 pub const CANDIDATES_MIN: usize = 8;
 /// Section 4.1: the `reason` of a place the server added.
-pub const ADDED_REASON: &str = "Server thêm để đủ 8 điểm: mở cửa ngày đi và có món trong dữ liệu.";
+pub const ADDED_REASON: &str = "Server thêm cho đủ điểm: mở cửa ngày đi và có món trong dữ liệu.";
 pub const REASON_LEN_MAX: usize = 300;
 /// Section 3: `items[].quantity` is 1 to 20 per person.
 pub const QUANTITY_MAX: i64 = 20;
@@ -841,7 +843,7 @@ impl CandidateView {
         }
     }
 
-    /// Section 4.1: a place the server added to reach 8; the model never scored it.
+    /// Section 4.1: a place the server added to reach enough; the model never scored it.
     pub fn added(place: &Place) -> Self {
         Self {
             added_by_server: true,
@@ -993,6 +995,9 @@ pub struct ScheduleReply {
     /// Section 3 RuleWarning: what the rules could not check (`rain-unchecked` on a day
     /// without a forecast). Never blocks and never counts towards `complete`.
     pub rule_warnings: Vec<Violation>,
+    /// Section 4.5 "Ngày đi hợp lý": what the returned schedule still lacks to be a good day
+    /// (a meal, a filled afternoon, a short route). Never blocks, same shape as a RuleWarning.
+    pub advice: Vec<Violation>,
 }
 
 // ---------- chat history views (sections 4.6, 4.7) ----------

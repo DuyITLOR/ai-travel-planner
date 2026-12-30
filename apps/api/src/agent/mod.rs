@@ -7,6 +7,7 @@ pub mod llm;
 pub mod model;
 pub mod planner;
 pub mod prompt_log;
+pub mod quality;
 pub mod run;
 pub mod store;
 pub mod tools;

@@ -13,6 +13,7 @@ use super::{
         PlaceData, QUANTITY_MAX, TripRequest, Violation, format_hhmm, is_place_id, parse_day,
         parse_hhmm, public_holiday_warning, weekday_key,
     },
+    quality::{advise, shortest_order},
     store::{PlaceQuery, PlaceStore, StoreError},
     validator::{
         Checked, DraftItem, DraftStop, RAIN_LIMIT_PERCENT, Rain, check_with, merge_items, stop_cost,
@@ -129,7 +130,8 @@ fn get_travel_time_spec() -> Value {
     function(
         "get_travel_time",
         "Số phút đi xe máy từ địa điểm này tới địa điểm kia (fromPlaceId, toPlaceId), hoặc giữa \
-         mọi cặp của placeIds trong một lần gọi.",
+         mọi cặp của placeIds trong một lần gọi. Với từ 3 placeIds còn trả shortestOrder: thứ tự \
+         đi qua mọi điểm đó với tổng số phút ngắn nhất.",
         json!({
             "type": "object",
             "properties": {
@@ -205,7 +207,9 @@ fn validate_plan_spec() -> Value {
         "validate_plan",
         "Kiểm tra một lịch: điểm và món có thật, trong khung giờ chuyến đi, trong giờ mở cửa, \
          không chồng giờ, đủ thời gian đi xe máy giữa hai điểm, điểm ngoài trời không rơi vào giờ \
-         mưa trên 60%, không vượt mức mỗi người hay tổng của nhóm.",
+         mưa trên 60%, không vượt mức mỗi người hay tổng của nhóm. Trả violations (lỗi, phải \
+         sửa) và advice (chỗ chưa hợp lý nên sửa: thiếu bữa trưa hay tối, trống giờ, ở một điểm \
+         quá lâu, đi vòng, còn dư nhiều tiền).",
         json!({
             "type": "object",
             "properties": {
@@ -456,7 +460,18 @@ fn travel_pairs(ids: &[String], minutes: impl Fn(&str, &str) -> Option<i64>) -> 
             }
         }
     }
-    json!({ "minutes": out })
+    let mut answer = json!({ "minutes": out });
+    // Section 4.4 `shortestOrder`: the order through every place with the fewest minutes.
+    if ids.len() >= 3
+        && let Some((order, _)) = shortest_order(ids.len(), |a, b| {
+            minutes(ids.get(a)?.as_str(), ids.get(b)?.as_str())
+        })
+        && let Some(fields) = answer.as_object_mut()
+    {
+        let order: Vec<&String> = order.iter().filter_map(|&i| ids.get(i)).collect();
+        fields.insert("shortestOrder".into(), json!(order));
+    }
+    answer
 }
 
 // ---------- briefing: the profile and the forecast, read once per turn ----------
@@ -677,6 +692,7 @@ pub fn checked_json(checked: &Checked) -> Value {
         "stops": checked.stops,
         "cost": checked.cost,
         "violations": checked.violations,
+        "advice": checked.advice,
         "ok": checked.violations.is_empty(),
     })
 }
@@ -919,6 +935,8 @@ pub async fn run_suggest_tool(
 pub struct ScheduleContext<'a> {
     pub request: &'a TripRequest,
     pub allowed: &'a HashSet<String>,
+    /// Section 4.2 `placeIds` in the request's order: `allowed` holds the same ids.
+    pub chosen: &'a [String],
     /// Section 4.2 `pinnedIds`: each must be in the schedule (rule `pinned-missing`).
     pub pinned: &'a [String],
     pub data: &'a PlaceData,
@@ -1016,6 +1034,8 @@ impl ScheduleContext<'_> {
                 limit_vnd: None,
             });
         }
+        // Section 4.5 "Ngày đi hợp lý": advice on the kept stops, never a violation.
+        checked.advice = advise(self.request, &checked, self.chosen, self.data);
         // Last in `ruleWarnings`, after the stops' (section 4.5 "Ngày lễ").
         if let Some(holiday) = &self.briefing.holiday {
             checked
@@ -1369,6 +1389,7 @@ mod tests {
             ScheduleContext {
                 request: &request,
                 allowed: &allowed,
+                chosen: &[],
                 pinned: &[],
                 data: &data,
                 briefing,
@@ -1409,11 +1430,13 @@ mod tests {
             .collect();
         let data = PlaceData::new(places, menu, travel());
         let allowed: HashSet<String> = CHOSEN.iter().map(|s| s.to_string()).collect();
+        let chosen: Vec<String> = CHOSEN.iter().map(|s| s.to_string()).collect();
         let request = request();
         let b = briefing();
         let ctx = ScheduleContext {
             request: &request,
             allowed: &allowed,
+            chosen: &chosen,
             pinned: &[],
             data: &data,
             briefing: &b,
