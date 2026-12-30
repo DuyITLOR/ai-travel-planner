@@ -1,0 +1,215 @@
+/* Xem lại hành trình: nút trong sổ địa điểm và hộp thoại toàn màn hình trên bản đồ tối. Biến
+   `--journey-*` cũng được JourneyReplay.tsx đọc để tô các layer của bản đồ. */
+
+.openButton,
+.playButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--brand);
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.openButton:hover {
+  background: var(--brand-dark);
+}
+
+.openButton:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.dialog {
+  --journey-land: #18202a;
+  --journey-water: #070b12;
+  --journey-trail: #4fd1a5;
+  --journey-active: #6cc4ff;
+  --journey-ink: #f4f8fb;
+  --journey-ink-muted: #aab8c5;
+  --journey-panel: rgba(12, 18, 26, 0.88);
+  --journey-line: rgba(244, 248, 251, 0.16);
+
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--journey-land);
+  color: var(--journey-ink);
+  overflow: hidden;
+}
+
+/* `.dialog .canvas` để thắng `.maplibregl-map { position: relative }` của thư viện. */
+.dialog .canvas {
+  position: absolute;
+  inset: 0;
+  font-family: inherit;
+}
+
+.head {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  pointer-events: none;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  text-shadow: 0 1px 6px var(--journey-water);
+}
+
+.close {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--journey-line);
+  border-radius: var(--r-pill);
+  background: var(--journey-panel);
+  color: var(--journey-ink);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.close:focus-visible,
+.playButton:focus-visible {
+  outline: 2px solid var(--journey-active);
+  outline-offset: 2px;
+}
+
+.message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.marker {
+  max-width: 240px;
+  color: var(--journey-ink);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  text-shadow:
+    0 0 4px var(--journey-water),
+    0 1px 10px var(--journey-water);
+  pointer-events: none;
+}
+
+.panel {
+  position: absolute;
+  bottom: 36px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px 24px;
+  box-sizing: border-box;
+  width: min(760px, calc(100% - 32px));
+  padding: 16px 20px;
+  transform: translateX(-50%);
+  border: 1px solid var(--journey-line);
+  border-radius: var(--r-card);
+  background: var(--journey-panel);
+}
+
+.now,
+.distance {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.distance {
+  text-align: right;
+}
+
+.place {
+  overflow: hidden;
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.km {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta {
+  color: var(--journey-ink-muted);
+  font-size: 13px;
+}
+
+.playButton {
+  min-width: 136px;
+  border-color: var(--journey-ink);
+  background: var(--journey-ink);
+  color: var(--journey-water);
+}
+
+.track {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--journey-line);
+  overflow: hidden;
+}
+
+.track span {
+  display: block;
+  height: 100%;
+  background: var(--journey-trail);
+  transition: width 400ms var(--ease-out);
+}
+
+@media (max-width: 720px) {
+  .openButton {
+    width: 100%;
+  }
+  .marker {
+    max-width: 160px;
+    font-size: 16px;
+  }
+  .panel {
+    bottom: 44px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 14px 16px;
+  }
+  .now {
+    grid-column: 1 / -1;
+  }
+  .distance {
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track span {
+    transition: none;
+  }
+}

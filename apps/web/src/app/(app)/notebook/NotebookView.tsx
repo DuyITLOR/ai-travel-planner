@@ -19,6 +19,7 @@ import { starText } from '@/lib/notebook/view';
 import type { Category } from '@/lib/places/types';
 import appStyles from '../app.module.css';
 import { CategoryIcon } from '../CategoryIcon';
+import { JourneyReplay, type JourneyStop } from './JourneyReplay';
 import styles from './notebook.module.css';
 
 /** Một địa điểm trong sổ, đã định dạng trên server (giờ mở tính theo giờ Sài Gòn lúc tải trang). */
@@ -80,6 +81,11 @@ export function NotebookView({
       })),
     [rows],
   );
+
+  // Api trả nơi mới check-in trước; hành trình phát từ nơi đầu tiên.
+  const journey = visited
+    .flatMap((r): JourneyStop[] => (r.visit ? [{ ...r, visitedLabel: r.visit.visitedLabel }] : []))
+    .reverse();
 
   return (
     <>
@@ -149,6 +155,8 @@ export function NotebookView({
             <span className={styles.count}>{visited.length}</span>
           </button>
         </div>
+
+        {tab === 'visited' && journey.length > 1 && <JourneyReplay stops={journey} />}
 
         <div className={styles.modes} role="group" aria-label="Chế độ xem">
           <button
