@@ -6579,7 +6579,7 @@ fn advice_table() -> Vec<(String, Vec<String>)> {
             (code, messages)
         })
         .collect();
-    assert_eq!(rows.len(), 5, "section 4.5 has five advice codes");
+    assert_eq!(rows.len(), 6, "section 4.5 has six advice codes");
     rows
 }
 
@@ -6593,6 +6593,19 @@ fn advice_message(code: &str, start: &str) -> String {
         .into_iter()
         .find(|m| m.starts_with(start))
         .unwrap_or_else(|| panic!("{code} has no message starting with {start}"))
+}
+
+/// The message of advice `code` in section 4.5 that holds `part`: for the messages that start
+/// with a name.
+fn advice_message_with(code: &str, part: &str) -> String {
+    advice_table()
+        .into_iter()
+        .find(|(c, _)| c == code)
+        .unwrap_or_else(|| panic!("4.5 has no advice {code}"))
+        .1
+        .into_iter()
+        .find(|m| m.contains(part))
+        .unwrap_or_else(|| panic!("{code} has no message with {part}"))
 }
 
 /// `template` with its `<…>` placeholders replaced by `values`, in order.
@@ -6639,9 +6652,9 @@ fn dinner_label() -> String {
 #[tokio::test]
 async fn s4_5_a_poor_day_gets_every_advice_of_the_table_in_its_order_and_stays_complete() {
     // 09:00–21:00 for 500.000đ each. The day starts at 10:30, sits 120 minutes in a café whose
-    // usual stay is 45, eats nothing at noon or in the evening, leaves 13:45–15:10 empty, rides
-    // p002 → p126 → p130 → p001 (33 minutes where p002 → p130 → p001 → p126 takes 23), ends at
-    // 17:20 and spends 188.000đ.
+    // usual stay is 45, eats nothing at noon or in the evening, goes from that café to another
+    // café, leaves 13:45–15:10 empty, rides p002 → p126 → p130 → p001 (33 minutes where
+    // p002 → p130 → p001 → p126 takes 23), ends at 17:20 and spends 188.000đ.
     let poor = json!({ "stops": [
         { "placeId": "p002", "start": "10:30", "end": "11:30", "items": [{ "itemId": "p002-m1", "quantity": 1 }] },
         { "placeId": "p126", "start": "11:45", "end": "13:45", "items": [{ "itemId": "p126-m2", "quantity": 1 }] },
@@ -6677,6 +6690,12 @@ async fn s4_5_a_poor_day_gets_every_advice_of_the_table_in_its_order_and_stays_c
         { "rule": "meal-missing",
           "message": with_names(&meal, ", ", &["Bánh mì Huỳnh Hoa", "Ốc Oanh"])
               .replace(LUNCH_LABEL, &dinner_label()) },
+        { "rule": "eating-in-a-row", "placeId": "p130",
+          "message": with_names(
+              &advice_message_with("eating-in-a-row", "hai quán cà phê"),
+              " và ",
+              &[cafe, "Cà phê Sài Gòn Ơi"],
+          ) },
         { "rule": "idle-gap",
           "message": filled(&advice_message("idle-gap", "Lịch bắt đầu"), &["10:30", "09:00", "90"]) },
         { "rule": "idle-gap", "placeId": "p130",
@@ -6726,6 +6745,67 @@ async fn s4_5_a_day_with_its_meal_no_empty_hour_a_short_route_and_the_money_used
     assert_eq!(plan["cost"]["perPersonVnd"], 226_000, "{plan}");
     assert_eq!(plan["advice"], json!([]), "{plan}");
     assert_eq!(plan["complete"], true, "{plan}");
+}
+
+#[tokio::test]
+async fn s4_5_two_places_to_eat_under_two_hours_apart_are_eating_in_a_row() {
+    // 12:00–15:30 holds no meal of 4.5. Bánh mì until 12:40, a café, then Ốc Oanh from 14:00:
+    // 80 minutes from one place to eat to the next, with a stop between. 253.000đ of 300.000đ.
+    let mut request = trip("2026-12-05");
+    request["start"] = json!("12:00");
+    request["end"] = json!("15:30");
+    request["budgetPerPersonVnd"] = json!(300_000);
+    let draft = json!({ "stops": [
+        { "placeId": "p091", "start": "12:00", "end": "12:40", "items": [{ "itemId": "p091-m1", "quantity": 1 }] },
+        { "placeId": "p130", "start": "12:50", "end": "13:50", "items": [{ "itemId": "p130-m3", "quantity": 1 }] },
+        { "placeId": "p098", "start": "14:00", "end": "15:30", "items": [{ "itemId": "p098-m3", "quantity": 1 }] }
+    ]});
+    let model = Scripted::new(vec![says(draft)]);
+    let plan = scheduled(
+        &app_with(&model),
+        schedule_body(&request, &["p091", "p098", "p130"]),
+    )
+    .await;
+    assert_eq!(plan["violations"], json!([]), "{plan}");
+    assert_eq!(plan["cost"]["perPersonVnd"], 253_000, "{plan}");
+    let pair = with_names(
+        &advice_message_with("eating-in-a-row", "hai điểm ăn"),
+        " và ",
+        &["Bánh mì Huỳnh Hoa", "Ốc Oanh"],
+    );
+    // The café between the two does not part them, and a café after a meal is no pair itself.
+    assert_eq!(
+        plan["advice"],
+        json!([{ "rule": "eating-in-a-row", "placeId": "p098", "message": filled(&pair, &["80"]) }]),
+        "{plan}"
+    );
+    // Advice only: the schedule is complete and no repair round opened.
+    assert_eq!(plan["complete"], true, "{plan}");
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn s4_4_get_menu_of_the_schedule_turn_names_the_category_of_each_place() {
+    let ids = ["p001", "p091", "p126"];
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(&app_with(&model), plan_body("2026-12-05", &ids)).await;
+    let seeded = seeded_calls(&model);
+    let (_, _, menus) = seeded
+        .iter()
+        .find(|c| c.0 == "get_menu")
+        .expect("the schedule turn seeds get_menu");
+    let menus = menus["menus"].as_array().expect("a menu for each place");
+    assert_eq!(menus.len(), ids.len());
+    // A museum, a place to eat and a café: the model tells them apart by `category`.
+    let categories: Vec<&str> = menus
+        .iter()
+        .map(|m| m["category"].as_str().expect("a category"))
+        .collect();
+    assert_eq!(categories, ["museum", "street_food", "cafe"]);
+    for menu in menus {
+        let id = menu["placeId"].as_str().unwrap();
+        assert_eq!(menu["category"], place_of(id).category, "{menu}");
+    }
 }
 
 #[tokio::test]
@@ -6929,6 +7009,74 @@ async fn s4_4_the_schedule_prompt_walks_the_six_steps_of_the_contract() {
     }
     let money = prompt_step(&prompt, 5);
     assert!(money.contains("80%") && money.contains("100%"), "{money}");
+}
+
+/// The goals of the 4.2 prompt in the order section 4.4 gives them, most important first.
+fn goals_of_4_4() -> Vec<String> {
+    let doc = contract();
+    let start = "**thứ tự ưu tiên** khi các mục tiêu vướng nhau:";
+    let from = doc.find(start).expect("4.4 orders the goals of 4.2") + start.len();
+    // The list ends at the sentence's full stop, not at the dot of `4.5`.
+    let sentence = &doc[from..from + doc[from..].find(". ").expect("the list ends")];
+    // The sentence wraps over lines of the list item.
+    sentence
+        .split(';')
+        .map(|goal| goal.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+#[tokio::test]
+async fn s4_4_the_schedule_prompt_never_fills_the_hours_or_the_budget_with_eating() {
+    let model = Scripted::new(vec![says(example_answer())]);
+    scheduled(
+        &app_with(&model),
+        plan_body("2026-12-05", &["p001", "p091", "p126"]),
+    )
+    .await;
+    let prompt = system_prompt(&model, 0);
+
+    // The goals in the contract's order: the rules, the meals, no eating in a row, the route,
+    // the hours, the budget last.
+    let goals = goals_of_4_4();
+    assert_eq!(goals.len(), 6, "{goals:?}");
+    assert_eq!(goals[0], "luật 4.5");
+    let order = &prompt[prompt
+        .find("thứ tự ưu tiên")
+        .expect("the prompt orders its goals")..];
+    let mut at = 0;
+    for goal in &goals[1..] {
+        let found = order[at..]
+            .find(goal.as_str())
+            .unwrap_or_else(|| panic!("`{goal}` is missing or out of order in {order}"));
+        at += found + goal.len();
+    }
+    assert!(
+        at < order.find("\n1. ").unwrap(),
+        "the order comes before the steps"
+    );
+
+    // Step 1 reads the kind of each place, as `get_menu` now gives it.
+    let data = prompt_step(&prompt, 1);
+    for said in ["category", "restaurant", "street_food", "cafe"] {
+        assert!(data.contains(said), "{said}: {data}");
+    }
+    // Step 2: one place a meal, the other places to eat stay out, two of them 120 minutes apart.
+    let meals = prompt_step(&prompt, 2);
+    for said in ["CHỈ MỘT", "phương án thay thế", "120 phút"] {
+        assert!(meals.contains(said), "{said}: {meals}");
+    }
+    // Step 4 fills the hours with another kind of place, never a second café.
+    let hours = prompt_step(&prompt, 4);
+    for said in ["Xen kẽ", "hai quán cà phê liền nhau", "thì để trống"] {
+        assert!(hours.contains(said), "{said}: {hours}");
+    }
+    // Step 5 reaches the budget with better items, never with one more meal.
+    let money = prompt_step(&prompt, 5);
+    assert!(money.contains("KHÔNG thêm bữa"), "{money}");
+    // Step 6 does not mend an empty hour or unspent money by eating in a row.
+    let check = prompt_step(&prompt, 6);
+    assert!(check.contains("ăn uống dồn"), "{check}");
+    assert!(check.contains("KHÔNG sửa trống giờ hay dư tiền"), "{check}");
 }
 
 #[tokio::test]
