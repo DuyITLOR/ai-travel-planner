@@ -208,8 +208,8 @@ fn validate_plan_spec() -> Value {
         "Kiểm tra một lịch: điểm và món có thật, trong khung giờ chuyến đi, trong giờ mở cửa, \
          không chồng giờ, đủ thời gian đi xe máy giữa hai điểm, điểm ngoài trời không rơi vào giờ \
          mưa trên 60%, không vượt mức mỗi người hay tổng của nhóm. Trả violations (lỗi, phải \
-         sửa) và advice (chỗ chưa hợp lý nên sửa: thiếu bữa trưa hay tối, trống giờ, ở một điểm \
-         quá lâu, đi vòng, còn dư nhiều tiền).",
+         sửa) và advice (chỗ chưa hợp lý nên sửa: thiếu bữa trưa hay tối, hai điểm ăn hay hai \
+         quán cà phê dồn liền nhau, trống giờ, ở một điểm quá lâu, đi vòng, còn dư nhiều tiền).",
         json!({
             "type": "object",
             "properties": {
@@ -978,6 +978,8 @@ impl ScheduleContext<'_> {
                 .map(|(o, c)| format!("{}–{}", format_hhmm(o), format_hhmm(c)))
                 .collect();
             obj.insert("name".into(), json!(p.name));
+            // Section 4.4: the kind of place, so the model tells a place to eat from a café.
+            obj.insert("category".into(), json!(p.category));
             obj.insert("indoorOutdoor".into(), json!(p.indoor_outdoor));
             obj.insert("hoursThatDay".into(), json!(hours));
             obj.insert("typicalDurationMin".into(), json!(p.typical_duration_min));
