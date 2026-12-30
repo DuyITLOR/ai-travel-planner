@@ -6991,7 +6991,16 @@ async fn s4_4_the_schedule_prompt_walks_the_six_steps_of_the_contract() {
     assert_eq!(names[1], ["food"]);
     assert_eq!(names[2], ["shortestOrder", "get_travel_time"]);
     assert_eq!(names[3], ["typicalDurationMin"]);
-    assert_eq!(names[5], ["validate_plan", "violations", "advice"]);
+    assert_eq!(
+        names[5],
+        [
+            "validate_plan",
+            "violations",
+            "advice",
+            "meal-missing",
+            "eating-in-a-row"
+        ]
+    );
     for (i, step_names) in names.iter().enumerate() {
         let step = prompt_step(&prompt, i + 1);
         for name in step_names {
@@ -7060,9 +7069,16 @@ async fn s4_4_the_schedule_prompt_never_fills_the_hours_or_the_budget_with_eatin
     for said in ["category", "restaurant", "street_food", "cafe"] {
         assert!(data.contains(said), "{said}: {data}");
     }
-    // Step 2: one place a meal, the other places to eat stay out, two of them 120 minutes apart.
+    // Step 2: one place a meal, the other places to eat stay out, two of them 120 minutes apart,
+    // a place to eat only at the hours of a meal, and a meal is moved around, never dropped.
     let meals = prompt_step(&prompt, 2);
-    for said in ["CHỈ MỘT", "phương án thay thế", "120 phút"] {
+    for said in [
+        "CHỈ MỘT",
+        "phương án thay thế",
+        "120 phút",
+        "chỉ đứng ở giờ bữa",
+        "KHÔNG bỏ bữa",
+    ] {
         assert!(meals.contains(said), "{said}: {meals}");
     }
     // Step 4 fills the hours with another kind of place, never a second café.
