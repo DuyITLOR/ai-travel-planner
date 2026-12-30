@@ -48,7 +48,8 @@ const api = {
 };
 vi.mock('@/lib/posts/api', () => ({ ApiProblem, ...api }));
 
-const { createPost, toggleLike, addComment, deletePost, deleteComment } = await import('./actions');
+const { createPost, shareJourney, toggleLike, addComment, deletePost, deleteComment } =
+  await import('./actions');
 
 function form(fields: Record<string, string | string[]>) {
   const f = new FormData();
@@ -154,6 +155,43 @@ describe('createPost', () => {
     api.createPostApi.mockRejectedValue(new TypeError('fetch failed'));
     const r = await createPost({}, form({ body: 'x' }));
     expect(r.error).toBe('Không đăng được bài. Thử lại sau.');
+  });
+});
+
+describe('shareJourney', () => {
+  it('chưa đăng nhập: không gọi api', async () => {
+    state.user = null;
+    const r = await shareJourney({}, form({ body: 'x', journeyPlaceIds: ['p001', 'p002'] }));
+    expect(r.error).toMatch(/Đăng nhập/);
+    expect(api.createPostApi).not.toHaveBeenCalled();
+  });
+
+  it('đăng bài khoảnh khắc với các nơi theo đúng thứ tự', async () => {
+    const r = await shareJourney(
+      {},
+      form({ body: ' Đi chơi ', journeyPlaceIds: ['p003', 'p001'] }),
+    );
+    expect(r.ok).toBe(true);
+    expect(api.createPostApi).toHaveBeenCalledWith({
+      body: 'Đi chơi',
+      kind: 'moment',
+      placeId: null,
+      imagePaths: [],
+      journeyPlaceIds: ['p003', 'p001'],
+    });
+    expect(revalidatePath).toHaveBeenCalledWith('/community');
+  });
+
+  it('dưới 2 nơi: báo lỗi, không gọi api', async () => {
+    const r = await shareJourney({}, form({ body: 'x', journeyPlaceIds: 'p001' }));
+    expect(r.error).toBe('Chọn ít nhất 2 nơi để chia sẻ.');
+    expect(api.createPostApi).not.toHaveBeenCalled();
+  });
+
+  it('api báo có nơi chưa check-in: câu tiếng Việt cho đúng trường', async () => {
+    api.createPostApi.mockRejectedValue(new ApiProblem(400, 'validation', ['/journeyPlaceIds']));
+    const r = await shareJourney({}, form({ body: 'x', journeyPlaceIds: ['p001', 'p002'] }));
+    expect(r.error).toMatch(/không còn trong mục Đã đi/);
   });
 });
 

@@ -9,6 +9,9 @@ pub const POST_BODY_MAX: usize = 2000;
 pub const COMMENT_BODY_MAX: usize = 500;
 /// Section 4.2: at most this many images per post.
 pub const POST_IMAGES_MAX: usize = 4;
+/// Section 4.2: a shared journey has this many places.
+pub const JOURNEY_MIN: usize = 2;
+pub const JOURNEY_MAX: usize = 200;
 /// Section 4.9.
 pub const DISPLAY_NAME_MAX: usize = 40;
 pub const BIO_MAX: usize = 160;
@@ -92,6 +95,22 @@ pub struct PlaceRef {
     pub name: String,
 }
 
+/// One place of a shared journey. No visit time and no note: the notebook is private.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JourneyStop {
+    pub id: String,
+    pub name: String,
+    pub district: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Journey {
+    /// At least [`JOURNEY_MIN`], in the order the author sent them.
+    pub stops: Vec<JourneyStop>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
@@ -102,7 +121,7 @@ pub struct Comment {
     pub author: Author,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
     pub id: Uuid,
@@ -120,6 +139,7 @@ pub struct Post {
     pub created_at: String,
     pub author: Author,
     pub place: Option<PlaceRef>,
+    pub journey: Option<Journey>,
     pub like_count: i64,
     pub liked_by_me: bool,
     pub comments: Vec<Comment>,
@@ -142,6 +162,9 @@ pub struct NewPost {
     pub place_id: Option<String>,
     /// Distinct paths in the caller's folder, at most [`POST_IMAGES_MAX`].
     pub image_paths: Vec<String>,
+    /// Empty, or [`JOURNEY_MIN`] to [`JOURNEY_MAX`] distinct place ids. The store checks that
+    /// the author has checked in at each.
+    pub journey_place_ids: Vec<String>,
 }
 
 /// A body of `PATCH /me` that passed section 4.9. `None` leaves the field as it is;
@@ -235,18 +258,65 @@ pub fn parse_new_post(user: Uuid, obj: &Map<String, Value>) -> Result<NewPost, V
     };
 
     let image_paths = image_paths(user, obj, &mut errors);
+    let journey = journey_place_ids(obj, &mut errors);
 
-    match (body, kind, place_id, image_paths) {
-        (Some(body), Some(kind), Some(place_id), Some(image_paths)) if errors.is_empty() => {
+    match (body, kind, place_id, image_paths, journey) {
+        (Some(body), Some(kind), Some(place_id), Some(image_paths), Some(journey_place_ids))
+            if errors.is_empty() =>
+        {
             Ok(NewPost {
                 body,
                 kind,
                 place_id,
                 image_paths,
+                journey_place_ids,
             })
         }
         _ => Err(errors),
     }
+}
+
+/// `journeyPlaceIds` (section 4.2): the list at `/journeyPlaceIds`, one malformed id at
+/// `/journeyPlaceIds/<index>`. `None` means the error is in `errors`.
+fn journey_place_ids(obj: &Map<String, Value>, errors: &mut Vec<Value>) -> Option<Vec<String>> {
+    let items = match obj.get("journeyPlaceIds") {
+        None | Some(Value::Null) => return Some(Vec::new()),
+        Some(Value::Array(items)) if items.is_empty() => return Some(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => {
+            errors.push(field_error(
+                "/journeyPlaceIds",
+                "must be an array of place ids",
+            ));
+            return None;
+        }
+    };
+    if !(JOURNEY_MIN..=JOURNEY_MAX).contains(&items.len()) {
+        errors.push(field_error(
+            "/journeyPlaceIds",
+            &format!("must hold {JOURNEY_MIN} to {JOURNEY_MAX} place ids"),
+        ));
+        return None;
+    }
+    let before = errors.len();
+    let mut ids: Vec<String> = Vec::with_capacity(items.len());
+    let mut repeated = false;
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            Value::String(s) if is_place_id(s) => {
+                repeated |= ids.contains(s);
+                ids.push(s.clone());
+            }
+            _ => errors.push(field_error(
+                &format!("/journeyPlaceIds/{i}"),
+                "must be a place id such as \"p001\"",
+            )),
+        }
+    }
+    if repeated {
+        errors.push(field_error("/journeyPlaceIds", "must not repeat a place"));
+    }
+    (errors.len() == before).then_some(ids)
 }
 
 const IMAGE_PATH_RULE: &str = "must be \"<your user id>/<uuid>.<jpg|png|webp>\"";
@@ -413,7 +483,8 @@ mod tests {
                 body: "Chào".into(),
                 kind: Kind::Moment,
                 place_id: None,
-                image_paths: vec![]
+                image_paths: vec![],
+                journey_place_ids: vec![]
             }
         );
     }

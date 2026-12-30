@@ -52,6 +52,8 @@ pub enum StoreError {
     ProfileNotFound,
     /// `placeId` names no place.
     PlaceNotFound,
+    /// `journeyPlaceIds` names a place the author has not checked in at.
+    PlaceNotVisited,
     NotPostAuthor,
     NotCommentAuthor,
     NotVerifiedBusiness,

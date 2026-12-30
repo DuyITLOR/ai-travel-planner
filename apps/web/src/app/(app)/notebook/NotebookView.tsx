@@ -9,6 +9,7 @@ import { ClockIcon } from '@/components/icons/ClockIcon';
 import { CompassIcon } from '@/components/icons/CompassIcon';
 import { PinIcon } from '@/components/icons/PinIcon';
 import { TicketIcon } from '@/components/icons/TicketIcon';
+import { JourneyReplay, type JourneyStop } from '@/components/JourneyReplay';
 import { PlaceNotebookActions } from '@/components/PlaceNotebookActions';
 import { PlacesMap, type MapPoint } from '@/components/PlacesMap';
 import { ReviewDialog } from '@/components/ReviewDialog';
@@ -19,7 +20,7 @@ import { starText } from '@/lib/notebook/view';
 import type { Category } from '@/lib/places/types';
 import appStyles from '../app.module.css';
 import { CategoryIcon } from '../CategoryIcon';
-import { JourneyReplay, type JourneyStop } from './JourneyReplay';
+import { ShareJourney } from './ShareJourney';
 import styles from './notebook.module.css';
 
 /** Một địa điểm trong sổ, đã định dạng trên server (giờ mở tính theo giờ Sài Gòn lúc tải trang). */
@@ -156,7 +157,12 @@ export function NotebookView({
           </button>
         </div>
 
-        {tab === 'visited' && journey.length > 1 && <JourneyReplay stops={journey} />}
+        {tab === 'visited' && journey.length > 1 && (
+          <div className={styles.journeyActions}>
+            <ShareJourney stops={journey} />
+            <JourneyReplay stops={journey} />
+          </div>
+        )}
 
         <div className={styles.modes} role="group" aria-label="Chế độ xem">
           <button

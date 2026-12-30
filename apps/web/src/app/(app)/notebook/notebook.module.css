@@ -116,6 +116,12 @@
   gap: 12px;
 }
 
+.journeyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .tabs,
 .modes {
   display: inline-flex;
@@ -525,6 +531,7 @@
     padding: 12px 14px;
   }
   .toolbar,
+  .journeyActions,
   .tabs,
   .modes {
     width: 100%;

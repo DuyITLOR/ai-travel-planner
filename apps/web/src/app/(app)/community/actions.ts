@@ -1,6 +1,6 @@
 'use server';
 
-import { CommentInput, PostInput } from '@atp/shared';
+import { CommentInput, JourneyShareInput, PostInput } from '@atp/shared';
 import { revalidatePath } from 'next/cache';
 import {
   addCommentApi,
@@ -55,6 +55,9 @@ function postError(e: unknown): string {
   if (e.slug === 'validation' && e.pointers.some((p) => p.startsWith('/imagePath'))) {
     return 'Ảnh không hợp lệ. Chọn lại ảnh rồi thử lại.';
   }
+  if (e.slug === 'validation' && e.pointers.some((p) => p.startsWith('/journeyPlaceIds'))) {
+    return 'Có nơi không còn trong mục Đã đi. Tải lại trang rồi thử lại.';
+  }
   return 'Không đăng được bài. Thử lại sau.';
 }
 
@@ -100,6 +103,27 @@ export async function createPost(_prev: ActionState, form: FormData): Promise<Ac
   return parsed.data.kind === 'promo'
     ? { ok: true, at: Date.now(), notice: 'Bài quảng bá đang chờ admin duyệt.' }
     : { ok: true, at: Date.now() };
+}
+
+/** Chia sẻ hành trình từ sổ địa điểm: bài khoảnh khắc kèm các nơi đã check-in, theo thứ tự đi. */
+export async function shareJourney(_prev: ActionState, form: FormData): Promise<ActionState> {
+  if (!(await signedIn())) return SIGN_IN_FIRST;
+  const parsed = JourneyShareInput.safeParse({
+    body: form.get('body') ?? '',
+    journeyPlaceIds: form.getAll('journeyPlaceIds'),
+  });
+  if (!parsed.success) {
+    const fe = parsed.error.flatten().fieldErrors;
+    return { error: fe.body?.[0] ?? fe.journeyPlaceIds?.[0] ?? 'Hành trình không hợp lệ.' };
+  }
+  try {
+    await createPostApi({ ...parsed.data, kind: 'moment', placeId: null, imagePaths: [] });
+  } catch (e) {
+    log('share journey', e);
+    return { error: postError(e) };
+  }
+  revalidatePath(FEED);
+  return { ok: true, at: Date.now() };
 }
 
 export async function toggleLike(form: FormData): Promise<void> {

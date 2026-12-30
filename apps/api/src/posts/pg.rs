@@ -107,6 +107,12 @@ macro_rules! post_json {
                                            'isVerifiedBusiness', a.is_verified_business),
                'place', case when pl.id is null then null
                              else json_build_object('id', pl.id, 'name', pl.name) end,
+               'journey', (
+                  select case when count(*) >= 2 then json_build_object('stops', json_agg(
+                           json_build_object('id', jp.id, 'name', jp.name, 'district', jp.district,
+                                             'lat', jp.lat, 'lon', jp.lon) order by j.n)) end
+                  from unnest(p.journey_place_ids) with ordinality as j(id, n)
+                  join public.places jp on jp.id = j.id),
                'likeCount', (select count(*) from public.post_likes l where l.post_id = p.id),
                'likedByMe', coalesce($1::uuid is not null and exists (
                   select 1 from public.post_likes l
@@ -126,7 +132,8 @@ pub(crate) use {comment_json, post_json};
 /// except for `mine`.
 const FEED_SQL: &str = concat!(
     "with page as (
-       select p.id, p.author_id, p.kind, p.body, p.place_id, p.image_paths, p.status, p.created_at
+       select p.id, p.author_id, p.kind, p.body, p.place_id, p.image_paths,
+              p.journey_place_ids, p.status, p.created_at
        from public.posts p
        where ($3::timestamptz is null or p.created_at < $3::timestamptz)
          and (p.status = 'approved' or $2 = 'mine')
@@ -277,13 +284,31 @@ impl PostStore for PgPostStore {
                     return Err(StoreError::NotVerifiedBusiness);
                 }
             }
+            if !post.journey_place_ids.is_empty() {
+                // RLS refuses these too; this gives the caller the field that is wrong.
+                let visited: bool = sqlx::query_scalar(
+                    "select not exists (
+                       select 1 from unnest($2::text[]) as j(id)
+                       where not exists (select 1 from public.place_visits v
+                                         where v.user_id = $1::uuid and v.place_id = j.id))",
+                )
+                .bind(user.to_string())
+                .bind(&post.journey_place_ids)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+                if !visited {
+                    return Err(StoreError::PlaceNotVisited);
+                }
+            }
             let kind = match post.kind {
                 Kind::Moment => "moment",
                 Kind::Promo => "promo",
             };
             let id: String = sqlx::query_scalar(
-                "insert into public.posts (author_id, kind, body, place_id, image_paths)
-                 values ($1::uuid, $2, $3, $4, $5::text[])
+                "insert into public.posts (author_id, kind, body, place_id, image_paths,
+                                           journey_place_ids)
+                 values ($1::uuid, $2, $3, $4, $5::text[], $6::text[])
                  returning id::text",
             )
             .bind(user.to_string())
@@ -291,6 +316,7 @@ impl PostStore for PgPostStore {
             .bind(&post.body)
             .bind(&post.place_id)
             .bind(&post.image_paths)
+            .bind(&post.journey_place_ids)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| match sql_state(&e).as_deref() {

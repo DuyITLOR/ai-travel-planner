@@ -27,6 +27,20 @@ export const PostInput = z.object({
 });
 export type PostInput = z.infer<typeof PostInput>;
 
+/** Số nơi của một hành trình chia sẻ (mục 4.2). */
+export const JOURNEY_MIN = 2;
+export const JOURNEY_MAX = 200;
+
+/** Form chia sẻ hành trình từ sổ địa điểm: bài khoảnh khắc kèm `journeyPlaceIds` theo thứ tự đi. */
+export const JourneyShareInput = PostInput.pick({ body: true }).extend({
+  journeyPlaceIds: z
+    .array(z.string().regex(/^p\d{3}$/, 'Địa điểm không hợp lệ.'))
+    .min(JOURNEY_MIN, `Chọn ít nhất ${JOURNEY_MIN} nơi để chia sẻ.`)
+    .max(JOURNEY_MAX, `Một hành trình có tối đa ${JOURNEY_MAX} nơi.`)
+    .refine((ids) => new Set(ids).size === ids.length, 'Có địa điểm bị trùng.'),
+});
+export type JourneyShareInput = z.infer<typeof JourneyShareInput>;
+
 /** Body của `PATCH /me` mà web gửi (mục 4.9). Tên luôn gửi; bio rỗng gửi `null`. */
 export const ProfileUpdateInput = z.object({
   displayName: text(40, 'Tên hiển thị đang trống.', 'Tên hiển thị tối đa 40 ký tự.'),
@@ -100,6 +114,22 @@ const imageFields = {
 export const POST_STATUSES = ['pending', 'approved', 'rejected'] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 
+/** Hành trình tác giả chia sẻ: chỉ có địa điểm, không có ngày giờ check-in (mục 3). */
+export const Journey = z.object({
+  stops: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        district: z.string(),
+        lat: z.number(),
+        lon: z.number(),
+      }),
+    )
+    .min(JOURNEY_MIN),
+});
+export type Journey = z.infer<typeof Journey>;
+
 /** Post trước khi gộp ảnh; `AdminPost` (admin.ts) mở rộng từ đây. */
 export const PostObject = z.object({
   id: z.string().uuid(),
@@ -113,6 +143,8 @@ export const PostObject = z.object({
   createdAt: z.string(),
   author: PostAuthor,
   place: z.object({ id: z.string(), name: z.string() }).nullable(),
+  // api bản trước chưa gửi.
+  journey: Journey.nullable().default(null),
   likeCount: z.number().int().nonnegative(),
   likedByMe: z.boolean(),
   comments: z.array(PostComment),

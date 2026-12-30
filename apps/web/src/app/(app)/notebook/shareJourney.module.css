@@ -1,0 +1,46 @@
+/* Danh sách nơi trong hộp thoại chia sẻ hành trình; khung hộp thoại ở
+   components/notebookActions.module.css. */
+.stops {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.list {
+  max-height: 220px;
+  padding: 4px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  overflow-y: auto;
+}
+
+.stop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  font-size: 15px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.stop input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--brand);
+}
+
+.stop small {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 13px;
+}

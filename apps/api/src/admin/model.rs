@@ -56,7 +56,7 @@ pub struct AdminApplication {
 
 /// Section 5.0 AdminPost: Post (with `reviewNote` always shown) plus `reviewedAt` and
 /// `reviewedBy`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPost {
     #[serde(flatten)]
