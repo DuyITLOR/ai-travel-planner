@@ -208,8 +208,8 @@ export const ScheduleReply = z
     ruleWarnings: z.array(RuleWarning).default([]),
     /**
      * Section 3 ScheduleReply, section 4.5 "Ngày đi hợp lý": what the schedule still lacks to be
-     * a good day (`meal-missing`, `idle-gap`, `long-stay`, `route-detour`, `budget-underused`;
-     * open set). Never blocks and never counts towards `complete`; the same shape as a
+     * a good day (`meal-missing`, `eating-in-a-row`, `idle-gap`, `long-stay`, `route-detour`,
+     * `budget-underused`; open set). Never blocks and never counts towards `complete`; the same shape as a
      * RuleWarning. Messages stored before 30 Dec 2026 lack it.
      */
     advice: z.array(RuleWarning).default([]),
