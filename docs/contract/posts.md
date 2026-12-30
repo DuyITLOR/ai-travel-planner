@@ -64,6 +64,12 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
   "createdAt": "2026-12-01T07:32:05.123456Z",
   "author": { "id": "6f1c…", "displayName": "Linh", "avatarPath": "6f1c…/4444….jpg", "isVerifiedBusiness": false },
   "place": { "id": "p001", "name": "Chợ Bến Thành" },
+  "journey": {
+    "stops": [
+      { "id": "p001", "name": "Chợ Bến Thành", "district": "Quận 1", "lat": 10.7725, "lon": 106.698 },
+      { "id": "p020", "name": "Landmark 81", "district": "Bình Thạnh", "lat": 10.7951, "lon": 106.7218 }
+    ]
+  },
   "likeCount": 3,
   "likedByMe": true,
   "comments": [Comment]
@@ -79,6 +85,7 @@ id trên đường dẫn và sự tồn tại → quyền. Endpoint không body:
 | `imagePath`  | cũ, giữ cho client bản trước: phần tử đầu của `imagePaths`, hoặc `null` khi không có ảnh |
 | `author`     | Author (xem dưới)                                                                     |
 | `place`      | `null` khi không gắn địa điểm (hoặc địa điểm đã bị xoá)                               |
+| `journey`    | `null`, hoặc hành trình tác giả chia sẻ từ sổ địa điểm: `stops` là các nơi theo thứ tự tác giả gửi. Địa điểm đã bị xoá khỏi hệ thống không có trong `stops`; còn dưới 2 nơi thì `journey` là `null`. **Không** kèm ngày giờ hay ghi chú check-in: sổ địa điểm là riêng tư (`docs/contract/notebook.md`) |
 | `likeCount`  | số nguyên ≥ 0                                                                         |
 | `likedByMe`  | người gọi đã thích chưa; khách luôn là `false`                                        |
 | `comments`   | mọi bình luận của bài, cũ trước mới sau                                               |
@@ -138,6 +145,7 @@ bài cuối trang khi còn bài cũ hơn, `null` khi hết.
 | `placeId`   | `null` (mặc định) hoặc id địa điểm có thật: `p` và 3 chữ số. Không có địa điểm đó: `validation` ở `/placeId`          |
 | `imagePaths` | mảng (mặc định rỗng) tối đa 4 đường dẫn khác nhau, mỗi cái là `<id người gọi>/<UUID>.<jpg\|png\|webp>`, chữ thường. Hơn 4 hay trùng: `validation` ở `/imagePaths`; một đường dẫn sai dạng hay thư mục người khác: `validation` ở `/imagePaths/<vị trí>` |
 | `imagePath`  | cũ: `null` (mặc định) hoặc một đường dẫn cùng luật, coi như `imagePaths` một phần tử. Gửi cả hai mà cùng khác rỗng: `validation` ở `/imagePath` |
+| `journeyPlaceIds` | `null`, thiếu hoặc mảng rỗng: bài không kèm hành trình. Ngược lại là 2–200 id địa điểm khác nhau, theo thứ tự đi. Không phải mảng, sai số lượng hay trùng: `validation` ở `/journeyPlaceIds`; một phần tử sai dạng id: `validation` ở `/journeyPlaceIds/<vị trí>`; có nơi người gọi chưa check-in (kể cả id không tồn tại): `validation` ở `/journeyPlaceIds` |
 
 Trường khác bị bỏ qua (kể cả `id`, `authorId`, `createdAt`: server đặt). `kind: "promo"` khi chưa là doanh nghiệp
 đã duyệt: `403 not-verified-business`. `201`: Post vừa tạo (`likeCount` 0, `comments` rỗng). Bài `promo` có
@@ -198,3 +206,4 @@ Bản sau có thể **thêm** trường vào response, thêm `type` lỗi hay gi
 | ----------- | -------- |
 | 22 Dec 2026 | F9: bài quảng bá chờ admin duyệt. Post thêm `status`, `reviewNote`; Profile thêm `isAdmin`; bảng tin, 4.7 chỉ đếm bài `"approved"`; mục 4.10. |
 | 24 Dec 2026 | Profile thêm `isObserver` (quyền chỉ đọc các trang quan sát, `docs/contract/admin.md` 5.13–5.18). Không breaking: trường mới. |
+| 30 Dec 2026 | Chia sẻ hành trình: Post thêm `journey`, `POST /posts` nhận `journeyPlaceIds`. Không breaking: trường mới, không bắt buộc. |
