@@ -1734,3 +1734,27 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   and 900 px of height, collapsed, and 390 px wide (no horizontal overflow).
 - **Not checked:** the admin sidebar on screen (this account is not an admin, `/admin` answers 404); its markup and
   dark-theme rules are untouched, only the removed picture rules of the old sidebar no longer apply to it.
+
+## 2026-12-31 — After PA#5: styled dropdowns (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of the browser's own "Thứ…" list with "the drop box is not decorated … enhance it
+  all"; done in the same branch (`feat/explore-redesign`).
+- **Built:** every `select` in the app shell uses the browser's customizable select (`appearance: base-select`)
+  inside `@supports`: the open list is a rounded sheet with a soft shadow that fades and slides in, 40 px rows, a
+  hover tint, the chosen row in the brand tint with its check mark at the end, the empty choice muted, and a chevron
+  in the app's stroke style that turns when the list is open. The shared rules sit in `:where(.shell)` (zero
+  specificity), so each page's own `select` class still sets its size. On Khám phá the selects size to their label
+  (132–240 px, one line), and the free `type="time"` field became a "Giờ…" select in 30-minute steps; a time from the
+  URL that is not on the half hour (e.g. `at=17:45`) is added to the list so it is kept.
+- **Changed after looking at it:** "Chùa, nhà thờ, đền" wrapped onto two lines (now one line, sized to the label);
+  "Xoá lọc" wrapped alone, so it moved next to "Lọc"; on `/profile/travel` the label sat top-left with the default
+  triangle at the bottom right (now centred with the chevron at the end).
+- **Fallback:** browsers without `base-select` (Firefox and Safari today) keep their own list; the closed field keeps
+  the page's styling.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: the Thứ and
+  Giờ lists open styled, typing "18" then Enter picks 18:00 and the search URL carries `at=18%3A00`, `at=17:45` is
+  kept, the `/profile/travel` list opens styled.
+- **Not checked:** the price list open on screen (automated clicks stopped keeping the list open in that session; it
+  uses the same rules as the others); the itinerary, business application and composer selects were not opened.
