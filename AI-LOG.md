@@ -1753,8 +1753,13 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   triangle at the bottom right (now centred with the chevron at the end).
 - **Fallback:** browsers without `base-select` (Firefox and Safari today) keep their own list; the closed field keeps
   the page's styling.
-- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: the Thứ and
-  Giờ lists open styled, typing "18" then Enter picks 18:00 and the search URL carries `at=18%3A00`, `at=17:45` is
-  kept, the `/profile/travel` list opens styled.
+- **Reported back:** Đạt's screenshot still showed the browser's own list on Khám phá. The page's `.select` class sets
+  `appearance: none`, and a class beats the zero-specificity `:where(.shell) select`, so those five selects never
+  switched; I had read the rotated chevron as the styled list. Fixed by setting `appearance: base-select` on `.select`
+  inside the same `@supports` block, and checked with the computed `appearance` of each select, not only by eye.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: all five
+  Khám phá selects compute `appearance: base-select` and the Thứ list opens as the rounded sheet with the check mark,
+  typing "18" then Enter picks 18:00 and the search URL carries `at=18%3A00`, `at=17:45` is kept, the
+  `/profile/travel` list opens styled.
 - **Not checked:** the price list open on screen (automated clicks stopped keeping the list open in that session; it
   uses the same rules as the others); the itinerary, business application and composer selects were not opened.
