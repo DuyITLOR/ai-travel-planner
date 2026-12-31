@@ -1788,3 +1788,24 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   the rounded tile; it is the dot now.
 - **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px and
   in a 400 px frame (the strip scrolls sideways inside its panel, the page does not).
+
+## 2026-12-31 — After PA#5: the travel profile page laid out wide (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of `/profile/travel` with "chỉnh lại trang profile này cho rộng ra đi. Đừng để dạng
+  card này nữa" (make it wider, drop the card). Branch `feat/profile-wide`, cut from `feat/explore-redesign`.
+- **Built:** the white 820 px card and grey page background are gone; the page sits on the app background up to
+  1180 px wide with a larger title. From 1100 px every part of the form (Thông tin cá nhân, Gu đi chơi, Điểm đến ưa
+  thích, Thói quen đi chơi, Tài khoản doanh nghiệp) is two columns: its title and hint on the left (260 px, sticky
+  while the part scrolls), the choices on the right, parts split by a thin line. "Gu đi chơi" was a loose heading in
+  the form, so it is now a `<section>` named by its heading like the others. The save bar (privacy note, Huỷ, Lưu hồ
+  sơ) sticks to the bottom of the screen on a frosted strip. The saved-profile view uses the same layout instead of
+  bordered boxes.
+- **Changed after looking at it:** on a 400 px phone the sticky save bar took about a quarter of the screen (three
+  lines of note and a full-width button), so below 720 px it stays at the end of the form.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px wide:
+  all five parts in two columns, the save bar over the form and resting under it at the end; in 400 px and 1000 px
+  frames: one column, no sideways overflow.
+- **Not checked:** the saved-profile view on screen: this account has no saved profile, and saving one only to look
+  would change Đạt's data.
