@@ -20,6 +20,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
 | Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                            |
 | Claude Code (Opus 5.5) | After PA#5 (Đạt): landing page restyled after a Dribbble travel shot, with place photos from the Supabase bucket                                             |
+| Claude Code (Opus 5.5) | After PA#5 (Đạt): the Khám phá page laid out in the style of the new landing page                                                                            |
 
 ## Data that leaves our system
 
@@ -1680,3 +1681,131 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   pill was 4 px too wide until the gap went from 24 to 8 px. No horizontal overflow at 390 px.
 - **Not checked:** widths between 640 and 1024 px, browsers other than Chrome (without scroll-driven animation the
   sections simply show), and the cargo half of the CI commands (no Rust change).
+
+## 2026-12-31 — After PA#5: Khám phá page in the landing page's style (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** "refactor this too, I do not like the layout much", with a screenshot of `/explore`: the banner, seven
+  tall weather cards and a filter row that wrapped took the whole first screen, so no place was visible.
+- **Built** (`feat/explore-redesign`): the banner is a rounded sheet with the landing page's two-weight title ("Khám
+  phá" light, "Sài Gòn" in brand green) and a kicker with the place count. Search and filters became one floating
+  panel over the banner's lower edge: a large search box with the Lọc button beside it, then one row of pill filters
+  (on phones it scrolls sideways instead of stacking). The weather strip has a visible heading and compact cards (icon
+  beside the day, summary on one line with the full text in `title`). Results are a grid of photo cards (4:3 photo,
+  open/closed badge and the save button floating on it, lift and brand ring on hover or when its pin is hovered) next
+  to a sticky rounded map as tall as the window. Search, suggestions, filters, the map-area list, paging and the
+  list/map toggle are unchanged in logic.
+- **Changed after looking at it in the browser:** the search box sat in a column-flex panel and kept its row
+  `flex-basis: 260px` as a height, so the panel was 400 px tall with the icon in the middle; and Lọc wrapped alone
+  onto a third line, so it moved next to the search box. On a 390 px screen the page was 1040 px wide. Hiding parts in
+  turn pointed to the weather strip, and `contain: paint` fixing it pointed to absolutely positioned screen-reader
+  text (`.sr`) in each day card with no positioned ancestor, so it escaped the scrolling row. `main` has the same
+  `.day` without `position`, so it was not introduced here; `.day` is now `position: relative`.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px:
+  typing "chợ", the suggestion list over the panel, picking Chợ Bến Thành (the map flies there and opens it), hovering
+  a card lights its pin; at 390 px (in an iframe): no horizontal overflow, the list/map toggle and the map view.
+- **Rejected:** dropping the team's watercolor banner for a photo (it matches the sidebar art of the app shell);
+  hiding the weather summary entirely to make the cards smaller.
+- **Not checked:** widths between 720 and 1300 px, other browsers, and the Cộng đồng page, which shares the `.filters`
+  class (only its gap changed, 12 → 10 px).
+
+## 2026-12-31 — After PA#5: the app sidebar (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** "remember to refactor the sidebar", after the landing page and Khám phá changes; done in the same
+  branch (`feat/explore-redesign`).
+- **Found:** the alley picture was positioned at the bottom of the full-height sidebar and drew over the last item
+  ("Nhóm"), and the sidebar was a flat full-height panel with a heavy active pill, unlike the rounded floating sheets
+  of the new pages.
+- **Built:** on desktop the user sidebar is a rounded sheet inset 12 px with a soft shadow. Items are in two labelled
+  groups ("Du lịch": Khám phá, Lịch trình, Sổ địa điểm, Nhóm; "Kết nối": Cộng đồng, Bạn đồng hành, Tin nhắn, then
+  Quản trị). Each group is `role="group"` named by its label. The active item is a white pill with a soft shadow. The
+  picture moved into its own postcard at the bottom with "Cuối tuần này đi đâu?" and a "Tạo lịch trình" link to
+  `/itinerary`, so it no longer covers an item; below 760 px of height the postcard keeps only the text and button,
+  below 560 px it is hidden. Collapsed: icons only, group labels kept for screen readers, postcard hidden. Phones: the
+  groups flatten into the existing top bar.
+- **Changed after looking at it:** the brand name was cut to "AI Travel Pla…" in the narrower sheet (16 px font
+  now), and at 674 px of height the hidden postcard left the bottom empty, hence the text-only postcard.
+- **Kept apart:** the admin layout reuses `.sidebar`/`.navLink` with its own dark theme, so the new look is on a
+  separate `.floatSidebar` class used only by the user layout.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: expanded at 674
+  and 900 px of height, collapsed, and 390 px wide (no horizontal overflow).
+- **Not checked:** the admin sidebar on screen (this account is not an admin, `/admin` answers 404); its markup and
+  dark-theme rules are untouched, only the removed picture rules of the old sidebar no longer apply to it.
+
+## 2026-12-31 — After PA#5: styled dropdowns (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of the browser's own "Thứ…" list with "the drop box is not decorated … enhance it
+  all"; done in the same branch (`feat/explore-redesign`).
+- **Built:** every `select` in the app shell uses the browser's customizable select (`appearance: base-select`)
+  inside `@supports`: the open list is a rounded sheet with a soft shadow that fades and slides in, 40 px rows, a
+  hover tint, the chosen row in the brand tint with its check mark at the end, the empty choice muted, and a chevron
+  in the app's stroke style that turns when the list is open. The shared rules sit in `:where(.shell)` (zero
+  specificity), so each page's own `select` class still sets its size. On Khám phá the selects size to their label
+  (132–240 px, one line), and the free `type="time"` field became a "Giờ…" select in 30-minute steps; a time from the
+  URL that is not on the half hour (e.g. `at=17:45`) is added to the list so it is kept.
+- **Changed after looking at it:** "Chùa, nhà thờ, đền" wrapped onto two lines (now one line, sized to the label);
+  "Xoá lọc" wrapped alone, so it moved next to "Lọc"; on `/profile/travel` the label sat top-left with the default
+  triangle at the bottom right (now centred with the chevron at the end).
+- **Scrollbar, asked next ("mờ mờ mềm hơn"):** the open list's scrollbar was Chrome's grey thin bar with arrow
+  buttons. It is now a thin pill in a very light green (12 % opacity, 24 % while the pointer is over the list), no
+  arrow buttons, a transparent track kept 14 px clear of the rounded corners. It uses `::-webkit-scrollbar` on
+  `::picker(select)`, so `scrollbar-width`/`scrollbar-color` were removed (Chrome ignores the pseudo-elements when
+  those are set). While checking it, the Thứ list opened downward past the bottom of a 674 px window; the list now
+  sets `position-area` with `flip-block` and `position-try-order: most-block-size`, and its `max-height` is
+  `min(340px, 100% - 24px)` of the space on that side, so it opens toward the larger space and never runs off the
+  screen (checked: upward from the panel at the first view, downward after scrolling).
+- **Fallback:** browsers without `base-select` (Firefox and Safari today) keep their own list; the closed field keeps
+  the page's styling.
+- **Reported back:** Đạt's screenshot still showed the browser's own list on Khám phá. The page's `.select` class sets
+  `appearance: none`, and a class beats the zero-specificity `:where(.shell) select`, so those five selects never
+  switched; I had read the rotated chevron as the styled list. Fixed by setting `appearance: base-select` on `.select`
+  inside the same `@supports` block, and checked with the computed `appearance` of each select, not only by eye.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: all five
+  Khám phá selects compute `appearance: base-select` and the Thứ list opens as the rounded sheet with the check mark,
+  typing "18" then Enter picks 18:00 and the search URL carries `at=18%3A00`, `at=17:45` is kept, the
+  `/profile/travel` list opens styled.
+- **Not checked:** the price list open on screen (automated clicks stopped keeping the list open in that session; it
+  uses the same rules as the others); the itinerary, business application and composer selects were not opened.
+
+## 2026-12-31 — After PA#5: Khám phá, more air (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of the weather and results of `/explore` with "chưa ưng UI này lắm … nhìn nó hơi rối
+  và chật, cảm giác thoáng hơn" (cluttered and cramped, make it airier).
+- **Built:** the weather strip is one soft panel with seven borderless day columns (weekday, icon, high / low, rain)
+  instead of seven bordered, shadowed cards; today is a light green tile instead of a solid dark one. The one-line
+  summary is kept for screen readers and the `title`, not shown. A holiday is a small pink dot before "Lễ: …" (the
+  pink stays decoration, the text is in the brand ink). The page blocks are 48 px apart (was 20), the cards 40 × 28 px,
+  the result count reads as the list's heading (20 px), and the map lost its border for a soft shadow. All of it is
+  scoped to a new `.exploreMain` class, so other pages using `.main`, `.count` or `.list` are unchanged.
+- **Changed after looking at it:** the holiday first had a pink bar on top of its column, which drew as an arc on
+  the rounded tile; it is the dot now.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px and
+  in a 400 px frame (the strip scrolls sideways inside its panel, the page does not).
+
+## 2026-12-31 — After PA#5: the travel profile page laid out wide (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of `/profile/travel` with "chỉnh lại trang profile này cho rộng ra đi. Đừng để dạng
+  card này nữa" (make it wider, drop the card). Branch `feat/profile-wide`, cut from `feat/explore-redesign`.
+- **Built:** the white 820 px card and grey page background are gone; the page sits on the app background up to
+  1180 px wide with a larger title. From 1100 px every part of the form (Thông tin cá nhân, Gu đi chơi, Điểm đến ưa
+  thích, Thói quen đi chơi, Tài khoản doanh nghiệp) is two columns: its title and hint on the left (260 px, sticky
+  while the part scrolls), the choices on the right, parts split by a thin line. "Gu đi chơi" was a loose heading in
+  the form, so it is now a `<section>` named by its heading like the others. The save bar (privacy note, Huỷ, Lưu hồ
+  sơ) sticks to the bottom of the screen on a frosted strip. The saved-profile view uses the same layout instead of
+  bordered boxes.
+- **Changed after looking at it:** on a 400 px phone the sticky save bar took about a quarter of the screen (three
+  lines of note and a full-width button), so below 720 px it stays at the end of the form.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px wide:
+  all five parts in two columns, the save bar over the form and resting under it at the end; in 400 px and 1000 px
+  frames: one column, no sideways overflow.
+- **Not checked:** the saved-profile view on screen: this account has no saved profile, and saving one only to look
+  would change Đạt's data.

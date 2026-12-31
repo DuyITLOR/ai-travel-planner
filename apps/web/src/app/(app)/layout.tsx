@@ -77,7 +77,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <AppShell initial={sidebar} className={`${styles.shell} ${beVietnamPro.className}`}>
-      <aside id="app-sidebar" className={styles.sidebar}>
+      <aside id="app-sidebar" className={`${styles.sidebar} ${styles.floatSidebar}`}>
         <div className={styles.sideHead}>
           <Link href="/" className={styles.brand}>
             <LogoMark size={32} className={styles.brandMark} />
@@ -86,45 +86,75 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <SidebarToggle className={styles.sideToggle} />
         </div>
         <nav aria-label="Điều hướng chính" className={styles.nav}>
-          <NavLink href="/explore" match={['/places']} className={styles.navLink}>
-            <HomeIcon size={22} />
-            <span className={styles.navLabel}>Khám phá</span>
-          </NavLink>
-          <NavLink href="/community" className={styles.navLink}>
-            <UsersIcon size={22} />
-            <span className={styles.navLabel}>Cộng đồng</span>
-          </NavLink>
-          {/* Chat với Agent (/trips/new) là phần phụ của Lịch trình, mở từ trang Lịch trình; phần
-              còn lại của /trips là mục Nhóm. */}
-          <NavLink href={ITINERARY_PATH} match={['/trips/new']} className={styles.navLink}>
-            <RouteIcon size={22} />
-            <span className={styles.navLabel}>Lịch trình</span>
-          </NavLink>
-          <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
-            <BookmarkIcon size={22} />
-            <span className={styles.navLabel}>Sổ địa điểm</span>
-          </NavLink>
-          <NavLink href={COMPANIONS_PATH} className={styles.navLink}>
-            <UserPlusIcon size={22} />
-            <span className={styles.navLabel}>Bạn đồng hành</span>
-          </NavLink>
-          <NavLink href={MESSAGES_PATH} className={styles.navLink}>
-            <ChatIcon size={22} />
-            <span className={styles.navLabel}>Tin nhắn</span>
-          </NavLink>
-          <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
-            <FlagIcon size={22} />
-            <span className={styles.navLabel}>Nhóm</span>
-          </NavLink>
-          {user && (
-            <Suspense fallback={null}>
-              <AdminNavLink />
-            </Suspense>
-          )}
+          <div role="group" aria-labelledby="nav-trip" className={styles.navGroup}>
+            <span id="nav-trip" className={styles.navSection}>
+              Du lịch
+            </span>
+            <NavLink href="/explore" match={['/places']} className={styles.navLink}>
+              <HomeIcon size={22} />
+              <span className={styles.navLabel}>Khám phá</span>
+            </NavLink>
+            {/* Chat với Agent (/trips/new) là phần phụ của Lịch trình, mở từ trang Lịch trình; phần
+                còn lại của /trips là mục Nhóm. */}
+            <NavLink href={ITINERARY_PATH} match={['/trips/new']} className={styles.navLink}>
+              <RouteIcon size={22} />
+              <span className={styles.navLabel}>Lịch trình</span>
+            </NavLink>
+            <NavLink href={NOTEBOOK_PATH} className={styles.navLink}>
+              <BookmarkIcon size={22} />
+              <span className={styles.navLabel}>Sổ địa điểm</span>
+            </NavLink>
+            <NavLink href={TRIPS_PATH} exclude={['/trips/new']} className={styles.navLink}>
+              <FlagIcon size={22} />
+              <span className={styles.navLabel}>Nhóm</span>
+            </NavLink>
+          </div>
+          <div role="group" aria-labelledby="nav-social" className={styles.navGroup}>
+            <span id="nav-social" className={styles.navSection}>
+              Kết nối
+            </span>
+            <NavLink href="/community" className={styles.navLink}>
+              <UsersIcon size={22} />
+              <span className={styles.navLabel}>Cộng đồng</span>
+            </NavLink>
+            <NavLink href={COMPANIONS_PATH} className={styles.navLink}>
+              <UserPlusIcon size={22} />
+              <span className={styles.navLabel}>Bạn đồng hành</span>
+            </NavLink>
+            <NavLink href={MESSAGES_PATH} className={styles.navLink}>
+              <ChatIcon size={22} />
+              <span className={styles.navLabel}>Tin nhắn</span>
+            </NavLink>
+            {user && (
+              <Suspense fallback={null}>
+                <AdminNavLink />
+              </Suspense>
+            )}
+          </div>
         </nav>
-        {/* Tranh trang trí (ChatGPT vẽ); nửa trên của tranh trùng màu kem của thẻ. */}
-        <div className={styles.sideArt} aria-hidden="true">
-          <Image src="/images/sidebar-alley.webp" alt="" fill sizes="272px" />
+        {/* Tấm bưu thiếp cuối thanh bên: tranh hẻm Sài Gòn (ChatGPT vẽ; nửa trên trùng màu kem của
+            tấm) và lối tắt tạo lịch trình. Nằm riêng dưới các mục, không đè lên chữ. */}
+        <div className={styles.sideCard}>
+          <div className={styles.sideArt} aria-hidden="true">
+            <Image src="/images/sidebar-alley.webp" alt="" fill sizes="260px" />
+          </div>
+          <p className={styles.sideCardTitle}>Cuối tuần này đi đâu?</p>
+          <Link href={ITINERARY_PATH} className={styles.sideCardButton}>
+            Tạo lịch trình
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </Link>
         </div>
       </aside>
       <div className={styles.content}>

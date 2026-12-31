@@ -3,12 +3,11 @@ import Image from 'next/image';
 import { Suspense } from 'react';
 import { BuildingIcon } from '@/components/icons/BuildingIcon';
 import { ChevronDownIcon } from '@/components/icons/ChevronDownIcon';
+import { ClockIcon } from '@/components/icons/ClockIcon';
 import { FilterIcon } from '@/components/icons/FilterIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
-import { PinIcon } from '@/components/icons/PinIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
 import { WeatherStrip, WeatherStripFallback } from '@/components/WeatherStrip';
-import { lora } from '@/lib/fonts';
 import { fetchNotebook } from '@/lib/notebook/api';
 import { PRICE_FILTER_LABEL, filterPlaces, parseFilters, priceLabel } from '@/lib/places/filter';
 import { dayLabel, formatClock, openLabel, openStatus, saigonNow } from '@/lib/places/hours';
@@ -57,6 +56,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
     filters.openAt;
   // Nhãn mở/đóng của mỗi điểm tính tại giờ đã chọn ("Mở lúc"), không thì lúc này.
   const at = filters.openAt ?? now;
+  const atValue = filters.openAt ? formatClock(filters.openAt.minutes) : '';
   const view = params.view === 'map' ? 'map' : 'list';
   // Khung bản đồ chỉ khớp lại khi bộ lọc đổi; ExploreResults ghép thêm từ khoá.
   const fitKey = JSON.stringify({ ...filters, q: '' });
@@ -89,149 +89,170 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   }));
 
   return (
-    <main className={styles.main}>
-      <header className={styles.exploreHero}>
-        <Image
-          src="/images/explore-hero.webp"
-          alt=""
-          fill
-          priority
-          sizes="(max-width: 900px) 100vw, calc(100vw - 240px)"
-          className={styles.exploreHeroImage}
-        />
-        <div className={styles.exploreHeroText}>
-          <h1 className={`${styles.exploreTitle} ${lora.className}`}>
-            Khám phá <span className={styles.exploreTitleCity}>Sài Gòn</span>
-          </h1>
-          <p className={styles.exploreChip}>
-            <PinIcon size={18} />
-            Thời tiết 7 ngày tới · TP. Hồ Chí Minh
-          </p>
+    <main className={`${styles.main} ${styles.exploreMain}`}>
+      {/* Một form GET gồm ô tìm và hàng bộ lọc; tấm của form nổi đè lên mép dưới banner. */}
+      <form method="get" action="/explore" className={styles.exploreForm} role="search">
+        <header className={styles.exploreHero}>
+          <div className={styles.exploreHeroArt} aria-hidden="true">
+            <Image
+              src="/images/explore-hero.webp"
+              alt=""
+              fill
+              priority
+              sizes="(max-width: 900px) 100vw, calc(100vw - 240px)"
+              className={styles.exploreHeroImage}
+            />
+          </div>
+          <div className={styles.exploreHeroText}>
+            <p className={styles.exploreKicker}>
+              {all.length} địa điểm đã kiểm tra giờ mở cửa và giá
+            </p>
+            <h1 className={styles.exploreTitle}>
+              Khám phá <span className={styles.exploreTitleCity}>Sài Gòn</span>
+            </h1>
+          </div>
+        </header>
+
+        <div className={styles.searchPanel}>
+          <div className={styles.searchRow}>
+            <SearchBox places={searchPlaces} />
+            <button type="submit" className={`${styles.primaryButton} ${styles.searchSubmit}`}>
+              <FilterIcon size={18} />
+              Lọc
+            </button>
+            {hasFilters && (
+              // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
+              // điều hướng mềm giữ nguyên giá trị cũ trong ô.
+              <a
+                href={`/explore?view=${view}`}
+                className={`${styles.ghostButton} ${styles.searchClearAll}`}
+              >
+                Xoá lọc
+              </a>
+            )}
+          </div>
+
+          <div className={styles.filters}>
+            <label className={styles.toggle}>
+              <input type="checkbox" name="open" value="1" defaultChecked={filters.openNow} />
+              Đang mở
+            </label>
+
+            <fieldset className={styles.openAt}>
+              <legend className={styles.sr}>Mở cửa lúc</legend>
+              <label htmlFor="explore-day" className={styles.openAtLabel}>
+                Mở lúc
+              </label>
+              <span className={styles.selectWrap}>
+                <select
+                  id="explore-day"
+                  name="day"
+                  defaultValue={filters.openAt?.day ?? ''}
+                  className={`${styles.select} ${styles.selectPlain}`}
+                >
+                  <option value="">Thứ…</option>
+                  {DAYS.map((d) => (
+                    <option key={d} value={d}>
+                      {dayLabel(d)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDownIcon size={18} className={styles.selectChevron} />
+              </span>
+              <label htmlFor="explore-at" className={styles.sr}>
+                Giờ
+              </label>
+              <span className={styles.selectWrap}>
+                <ClockIcon size={18} className={styles.selectIcon} />
+                <select
+                  id="explore-at"
+                  name="at"
+                  defaultValue={atValue}
+                  className={`${styles.select} ${styles.selectTime}`}
+                >
+                  <option value="">Giờ…</option>
+                  {timeOptions(atValue).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDownIcon size={18} className={styles.selectChevron} />
+              </span>
+            </fieldset>
+
+            <label htmlFor="explore-category" className={styles.sr}>
+              Loại
+            </label>
+            <span className={styles.selectWrap}>
+              <GridIcon size={18} className={styles.selectIcon} />
+              <select
+                id="explore-category"
+                name="category"
+                defaultValue={filters.category}
+                className={styles.select}
+              >
+                <option value="">Mọi loại</option>
+                {(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABEL[c]}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon size={18} className={styles.selectChevron} />
+            </span>
+
+            <label htmlFor="explore-district" className={styles.sr}>
+              Quận
+            </label>
+            <span className={styles.selectWrap}>
+              <BuildingIcon size={18} className={styles.selectIcon} />
+              <select
+                id="explore-district"
+                name="district"
+                defaultValue={filters.district}
+                className={styles.select}
+              >
+                <option value="">Mọi quận</option>
+                {districts.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon size={18} className={styles.selectChevron} />
+            </span>
+
+            <label htmlFor="explore-price" className={styles.sr}>
+              Mức giá
+            </label>
+            <span className={styles.selectWrap}>
+              <TagIcon size={18} className={styles.selectIcon} />
+              <select
+                id="explore-price"
+                name="price"
+                defaultValue={filters.priceLevel ?? ''}
+                className={styles.select}
+              >
+                <option value="">Mọi mức giá</option>
+                {/* Mức chi tối đa mỗi người: điểm rẻ hơn cũng hợp (PlaceFilters.priceLevel). */}
+                {Object.entries(PRICE_FILTER_LABEL).map(([l, label]) => (
+                  <option key={l} value={l}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon size={18} className={styles.selectChevron} />
+            </span>
+
+            <input type="hidden" name="view" value={view} />
+          </div>
         </div>
-      </header>
+      </form>
+
       <Suspense fallback={<WeatherStripFallback />}>
         <WeatherStrip />
       </Suspense>
-
-      <form method="get" action="/explore" className={styles.filters} role="search">
-        <SearchBox places={searchPlaces} />
-
-        <label className={styles.toggle}>
-          <input type="checkbox" name="open" value="1" defaultChecked={filters.openNow} />
-          Đang mở
-        </label>
-
-        <fieldset className={styles.openAt}>
-          <legend className={styles.sr}>Mở cửa lúc</legend>
-          <label htmlFor="explore-day" className={styles.openAtLabel}>
-            Mở lúc
-          </label>
-          <span className={styles.selectWrap}>
-            <select
-              id="explore-day"
-              name="day"
-              defaultValue={filters.openAt?.day ?? ''}
-              className={`${styles.select} ${styles.selectPlain}`}
-            >
-              <option value="">Thứ…</option>
-              {DAYS.map((d) => (
-                <option key={d} value={d}>
-                  {dayLabel(d)}
-                </option>
-              ))}
-            </select>
-            <ChevronDownIcon size={18} className={styles.selectChevron} />
-          </span>
-          <label htmlFor="explore-at" className={styles.sr}>
-            Giờ
-          </label>
-          <input
-            id="explore-at"
-            type="time"
-            name="at"
-            step={60}
-            defaultValue={filters.openAt ? formatClock(filters.openAt.minutes) : ''}
-            className={styles.timeInput}
-          />
-        </fieldset>
-
-        <label htmlFor="explore-category" className={styles.sr}>
-          Loại
-        </label>
-        <span className={styles.selectWrap}>
-          <GridIcon size={18} className={styles.selectIcon} />
-          <select
-            id="explore-category"
-            name="category"
-            defaultValue={filters.category}
-            className={styles.select}
-          >
-            <option value="">Mọi loại</option>
-            {(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => (
-              <option key={c} value={c}>
-                {CATEGORY_LABEL[c]}
-              </option>
-            ))}
-          </select>
-          <ChevronDownIcon size={18} className={styles.selectChevron} />
-        </span>
-
-        <label htmlFor="explore-district" className={styles.sr}>
-          Quận
-        </label>
-        <span className={styles.selectWrap}>
-          <BuildingIcon size={18} className={styles.selectIcon} />
-          <select
-            id="explore-district"
-            name="district"
-            defaultValue={filters.district}
-            className={styles.select}
-          >
-            <option value="">Mọi quận</option>
-            {districts.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <ChevronDownIcon size={18} className={styles.selectChevron} />
-        </span>
-
-        <label htmlFor="explore-price" className={styles.sr}>
-          Mức giá
-        </label>
-        <span className={styles.selectWrap}>
-          <TagIcon size={18} className={styles.selectIcon} />
-          <select
-            id="explore-price"
-            name="price"
-            defaultValue={filters.priceLevel ?? ''}
-            className={styles.select}
-          >
-            <option value="">Mọi mức giá</option>
-            {/* Mức chi tối đa mỗi người: điểm rẻ hơn cũng hợp (PlaceFilters.priceLevel). */}
-            {Object.entries(PRICE_FILTER_LABEL).map(([l, label]) => (
-              <option key={l} value={l}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <ChevronDownIcon size={18} className={styles.selectChevron} />
-        </span>
-
-        <button type="submit" className={styles.primaryButton}>
-          <FilterIcon size={18} />
-          Lọc
-        </button>
-        <input type="hidden" name="view" value={view} />
-        {hasFilters && (
-          // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
-          // điều hướng mềm giữ nguyên giá trị cũ trong ô.
-          <a href={`/explore?view=${view}`} className={styles.ghostButton}>
-            Xoá lọc
-          </a>
-        )}
-      </form>
 
       <ViewToggle view={view} />
 
@@ -252,6 +273,16 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
       </div>
     </main>
   );
+}
+
+/**
+ * Giờ cho ô "Mở lúc": mỗi 30 phút trong ngày. Giờ lẻ đang có trong URL (vd. 17:45 từ một link cũ)
+ * được chèn vào đúng chỗ để ô vẫn hiện nó.
+ */
+function timeOptions(current: string): string[] {
+  const times = Array.from({ length: 48 }, (_, i) => formatClock(i * 30));
+  if (current && !times.includes(current)) times.push(current);
+  return times.sort();
 }
 
 /** Quận nhiều điểm lên trước. */

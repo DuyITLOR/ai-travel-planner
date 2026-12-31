@@ -84,7 +84,9 @@ function Day({ day, isToday }: { day: WeatherDay; isToday: boolean }) {
         <span className={styles.date}>{date}</span>
       </p>
       <SkyIcon sky={skyOf(day.weatherCode)} />
-      <p className={styles.summary}>{day.summary}</p>
+      <p className={styles.summary} title={day.summary}>
+        {day.summary}
+      </p>
       <p className={styles.temp}>
         <span className={appStyles.sr}>Cao nhất </span>
         {degrees(day.tempMaxC)}
@@ -115,9 +117,8 @@ export async function WeatherStrip() {
   }
   return (
     <section className={styles.strip} aria-labelledby="weather-heading">
-      {/* Banner phía trên đã ghi dòng này cho mắt nhìn; tiêu đề ở đây dành cho trình đọc màn hình. */}
-      <h2 id="weather-heading" className={appStyles.sr}>
-        Thời tiết 7 ngày tới · {weather.location.name}
+      <h2 id="weather-heading" className={styles.heading}>
+        Thời tiết 7 ngày tới <span className={styles.location}>· {weather.location.name}</span>
       </h2>
       <ol className={styles.days} aria-label="Dự báo theo ngày" tabIndex={0}>
         {days.map((d) => (

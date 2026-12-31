@@ -170,7 +170,7 @@ export function ExploreResults({
             Không có điểm nào trong khu vực này. Kéo hoặc thu nhỏ bản đồ.
           </p>
         ) : (
-          <ol className={styles.list}>
+          <ol className={styles.cardGrid}>
             {shown.map((r) => (
               <li key={r.id} className={styles.cardItem}>
                 <Link
@@ -192,8 +192,13 @@ export function ExploreResults({
                         className={styles.thumbPhoto}
                       />
                     ) : (
-                      <CategoryIcon category={r.category} size={36} />
+                      <CategoryIcon category={r.category} size={44} />
                     )}
+                    {/* Nhãn mở/đóng nổi trên góc ảnh; góc bên kia là nút lưu (SaveCardButton). */}
+                    <span className={`${styles.badge} ${r.open ? '' : styles.badgeClosed}`}>
+                      <ClockIcon size={16} />
+                      {r.openLabel}
+                    </span>
                   </span>
                   <span className={styles.cardBody}>
                     <span className={styles.cardName}>{r.name}</span>
@@ -201,15 +206,9 @@ export function ExploreResults({
                       <PinIcon size={16} className={styles.cardMetaIcon} />
                       {r.categoryLabel} · {r.district} · {r.setting}
                     </span>
-                    <span className={styles.row}>
-                      <span className={`${styles.badge} ${r.open ? '' : styles.badgeClosed}`}>
-                        <ClockIcon size={16} />
-                        {r.openLabel}
-                      </span>
-                      <span className={styles.price}>
-                        <TicketIcon size={16} />
-                        {r.priceLabel}
-                      </span>
+                    <span className={styles.price}>
+                      <TicketIcon size={16} />
+                      {r.priceLabel}
                     </span>
                   </span>
                 </Link>
