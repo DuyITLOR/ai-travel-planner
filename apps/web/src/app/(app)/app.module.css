@@ -105,34 +105,210 @@
   z-index: 2;
 }
 
-/* Tranh hẻm Sài Gòn nền trong suốt (512×761), sát đáy thanh bên, rộng bằng thanh bên. Màn thấp
-   thì tranh thu lại (giữ tỉ lệ) để không đè lên các mục điều hướng phía trên. */
+/* ---------- Thanh bên nổi (trang người dùng) ----------
+   Khu quản trị dùng `.sidebar` với giao diện tối riêng (admin.module.css); kiểu dưới đây chỉ áp cho
+   `.floatSidebar` của layout người dùng. */
+
+/* Nhóm mục có nhãn ("Du lịch", "Kết nối"). */
+.navGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.navSection {
+  padding: 0 14px 6px;
+  color: rgba(23, 70, 52, 0.55);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Tấm bưu thiếp cuối thanh bên: tranh hẻm lấp đầy tấm, chữ và nút nằm trên phần kem phía trên. */
+.sideCard {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  height: 236px;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 22px;
+  background: linear-gradient(180deg, #fffdf8 0%, #fbf3e2 100%);
+  isolation: isolate;
+}
+
 .sideArt {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  aspect-ratio: 512 / 761;
-  max-height: calc(100% - 280px);
-  z-index: 0;
+  inset: 34px 0 0;
+  z-index: -1;
   pointer-events: none;
 }
 
 .sideArt img {
-  object-fit: contain;
-  object-position: center bottom;
+  object-fit: cover;
+  object-position: center 78%;
+  transition: transform 900ms var(--ease-out);
 }
 
-/* Màn thấp: tranh đè lên các mục điều hướng thì ẩn đi. */
-@media (max-height: 560px) {
+.sideCard:hover .sideArt img {
+  transform: scale(1.04);
+}
+
+.sideCardTitle {
+  margin: 0;
+  color: var(--brand-dark);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.sideCardButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  color: var(--on-brand) !important;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 8px 18px -10px rgba(31, 90, 67, 0.7);
+  transition: background-color 160ms var(--ease-out);
+}
+
+.sideCardButton svg {
+  transition: transform 200ms var(--ease-out);
+}
+
+.sideCardButton:hover {
+  background: var(--brand-dark);
+}
+
+.sideCardButton:hover svg {
+  transform: translateX(2px);
+}
+
+.sideCardButton:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Máy tính: thanh bên là tấm bo góc nổi cách mép, mục đang chọn là viên trắng nhẹ. */
+@media (min-width: 901px) {
+  .floatSidebar {
+    top: 12px;
+    height: calc(100dvh - 24px);
+    margin: 12px 0 12px 12px;
+    gap: 22px;
+    padding: 22px 12px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    border-radius: 28px;
+    background: linear-gradient(180deg, #edf4ea 0%, #e5eee1 100%);
+    box-shadow:
+      0 1px 2px rgba(31, 58, 45, 0.05),
+      0 24px 48px -28px rgba(31, 58, 45, 0.35);
+  }
+
+  .floatSidebar .sideHead {
+    margin-inline: 0;
+    padding-left: 6px;
+  }
+
+  /* Tấm hẹp hơn thanh bên cũ 12px: chữ nhỏ lại một chút để tên app vừa một hàng với nút đóng/mở. */
+  .floatSidebar .sideHead .brand {
+    gap: 8px;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+  }
+
+  /* Các mục chiếm phần giữa và tự cuộn nếu màn thấp; tấm bưu thiếp luôn ở đáy. */
+  .floatSidebar .nav {
+    flex: 1;
+    min-height: 0;
+    gap: 20px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .floatSidebar .navLink {
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 14px;
+    font-size: 15px;
+    transition:
+      background-color 200ms var(--ease-out),
+      box-shadow 200ms var(--ease-out),
+      color 200ms var(--ease-out);
+  }
+
+  .floatSidebar .navLink svg {
+    width: 20px;
+    height: 20px;
+    opacity: 0.85;
+  }
+
+  .floatSidebar .navLink:hover {
+    background: rgba(255, 253, 248, 0.6);
+  }
+
+  .floatSidebar .navLink[aria-current='page'] {
+    background: var(--surface);
+    color: var(--brand-dark) !important;
+    font-weight: 600;
+    box-shadow:
+      0 1px 2px rgba(31, 58, 45, 0.06),
+      0 10px 24px -14px rgba(31, 58, 45, 0.45);
+  }
+
+  .floatSidebar .navLink[aria-current='page'] svg {
+    color: var(--brand);
+    opacity: 1;
+  }
+
+  .shell[data-sidebar='collapsed'] .floatSidebar {
+    padding-inline: 8px;
+  }
+
+  .shell[data-sidebar='collapsed'] .floatSidebar .sideHead {
+    padding-left: 0;
+  }
+
+  .shell[data-sidebar='collapsed'] .navSection {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shell[data-sidebar='collapsed'] .sideCard {
+    display: none;
+  }
+}
+
+/* Màn thấp: tấm bưu thiếp chỉ còn chữ và nút; thấp hơn nữa thì bỏ hẳn để các mục không phải cuộn. */
+@media (max-height: 760px) {
+  .sideCard {
+    height: auto;
+  }
   .sideArt {
     display: none;
   }
 }
 
-.sidebar > :not(.sideArt) {
-  position: relative;
-  z-index: 1;
+@media (max-height: 560px) {
+  .sideCard {
+    display: none;
+  }
 }
 
 .brand {
@@ -278,10 +454,6 @@
   .shell[data-sidebar='collapsed'] .navLink {
     justify-content: center;
     padding: 0;
-  }
-
-  .shell[data-sidebar='collapsed'] .sideArt {
-    display: none;
   }
 }
 
@@ -1592,9 +1764,23 @@
     height: 20px;
   }
 
-  .sideArt,
+  .sideCard,
   .sideToggle {
     display: none;
+  }
+
+  /* Thanh trên cùng: các nhóm trải phẳng thành một hàng, nhãn nhóm chỉ còn cho trình đọc màn hình. */
+  .navGroup {
+    display: contents;
+  }
+
+  .navSection {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .content {
