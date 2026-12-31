@@ -1709,3 +1709,28 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   hiding the weather summary entirely to make the cards smaller.
 - **Not checked:** widths between 720 and 1300 px, other browsers, and the Cộng đồng page, which shares the `.filters`
   class (only its gap changed, 12 → 10 px).
+
+## 2026-12-31 — After PA#5: the app sidebar (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** "remember to refactor the sidebar", after the landing page and Khám phá changes; done in the same
+  branch (`feat/explore-redesign`).
+- **Found:** the alley picture was positioned at the bottom of the full-height sidebar and drew over the last item
+  ("Nhóm"), and the sidebar was a flat full-height panel with a heavy active pill, unlike the rounded floating sheets
+  of the new pages.
+- **Built:** on desktop the user sidebar is a rounded sheet inset 12 px with a soft shadow. Items are in two labelled
+  groups ("Du lịch": Khám phá, Lịch trình, Sổ địa điểm, Nhóm; "Kết nối": Cộng đồng, Bạn đồng hành, Tin nhắn, then
+  Quản trị). Each group is `role="group"` named by its label. The active item is a white pill with a soft shadow. The
+  picture moved into its own postcard at the bottom with "Cuối tuần này đi đâu?" and a "Tạo lịch trình" link to
+  `/itinerary`, so it no longer covers an item; below 760 px of height the postcard keeps only the text and button,
+  below 560 px it is hidden. Collapsed: icons only, group labels kept for screen readers, postcard hidden. Phones: the
+  groups flatten into the existing top bar.
+- **Changed after looking at it:** the brand name was cut to "AI Travel Pla…" in the narrower sheet (16 px font
+  now), and at 674 px of height the hidden postcard left the bottom empty, hence the text-only postcard.
+- **Kept apart:** the admin layout reuses `.sidebar`/`.navLink` with its own dark theme, so the new look is on a
+  separate `.floatSidebar` class used only by the user layout.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome: expanded at 674
+  and 900 px of height, collapsed, and 390 px wide (no horizontal overflow).
+- **Not checked:** the admin sidebar on screen (this account is not an admin, `/admin` answers 404); its markup and
+  dark-theme rules are untouched, only the removed picture rules of the old sidebar no longer apply to it.
