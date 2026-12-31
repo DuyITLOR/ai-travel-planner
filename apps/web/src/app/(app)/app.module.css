@@ -887,9 +887,10 @@
   font-size: 16px;
 }
 
-/* Xoá lọc dồn về cuối hàng bộ lọc. */
-.searchPanel .filters > .ghostButton {
-  margin-left: auto;
+.searchClearAll {
+  flex: none;
+  height: 56px;
+  padding: 0 20px;
 }
 
 .search {
@@ -1074,6 +1075,151 @@
   border-color: var(--brand);
 }
 
+.selectTime {
+  width: 124px;
+}
+
+.selectChevron {
+  transition: transform 200ms var(--ease-out);
+}
+
+/* Danh sách thả xuống tự tạo kiểu (select tuỳ biến, Chrome/Edge 135+) cho mọi `<select>` trong app:
+   vẫn là `<select>` gốc nên form GET, bàn phím, trình đọc màn hình và bộ chọn trên điện thoại giữ
+   nguyên; trình duyệt chưa hỗ trợ thì hiện danh sách mặc định. `:where()` giữ độ ưu tiên bằng 0 để
+   kiểu nút riêng của từng trang (`.select` ở đây, community, travel…) vẫn thắng. */
+@supports (appearance: base-select) {
+  :where(.shell) select,
+  :where(.shell) select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* Nhãn giữa ô theo chiều dọc, mũi tên ở cuối. */
+  :where(.shell) select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition:
+      border-color 160ms var(--ease-out),
+      box-shadow 160ms var(--ease-out);
+  }
+
+  /* Mũi tên chevron cùng nét với icon của app, thay hình tam giác mặc định. */
+  :where(.shell) select::picker-icon {
+    content: '';
+    flex: none;
+    width: 16px;
+    height: 16px;
+    background-color: var(--ink-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: rotate 200ms var(--ease-out);
+  }
+
+  :where(.shell) select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  :where(.shell) select:open {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 4px var(--brand-soft);
+  }
+
+  :where(.shell) select::picker(select) {
+    min-width: anchor-size(width);
+    max-height: min(340px, 50dvh);
+    margin-block: 8px;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--line-soft);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow:
+      0 2px 6px rgba(31, 58, 45, 0.06),
+      0 24px 48px -20px rgba(31, 58, 45, 0.4);
+    scrollbar-width: thin;
+    opacity: 0;
+    translate: 0 -6px;
+    transition:
+      opacity 180ms var(--ease-out),
+      translate 220ms var(--ease-out),
+      overlay 220ms allow-discrete,
+      display 220ms allow-discrete;
+  }
+
+  :where(.shell) select:open::picker(select) {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  @starting-style {
+    :where(.shell) select:open::picker(select) {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
+
+  :where(.shell) select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 12px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-out);
+  }
+
+  :where(.shell) select option:hover,
+  :where(.shell) select option:focus-visible {
+    outline: none;
+    background: var(--panel);
+  }
+
+  :where(.shell) select option:checked {
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+    font-weight: 600;
+  }
+
+  /* Dấu tích của mục đang chọn ở cuối dòng. */
+  :where(.shell) select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--brand);
+  }
+
+  /* Mục trống ("Mọi loại", "Thứ…", "Chưa chọn"): chữ nhạt hơn trong danh sách. */
+  :where(.shell) select option[value=''] {
+    color: var(--ink-muted);
+  }
+
+  /* Ô lọc của Khám phá: đã có mũi tên riêng (`.selectChevron`); rộng theo nhãn đang chọn trong
+     khoảng cho trước, nhãn dài ("Chùa, nhà thờ, đền") giữ một dòng. */
+  .select {
+    display: block;
+    field-sizing: content;
+    width: auto;
+    min-width: 132px;
+    max-width: 240px;
+    line-height: 42px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .select::picker-icon {
+    display: none;
+  }
+
+  .selectWrap:has(.select:open) .selectChevron {
+    transform: rotate(180deg);
+  }
+}
+
 /* "Mở lúc": thứ + giờ chọn trước, cạnh nút "Đang mở". */
 .openAt {
   display: inline-flex;
@@ -1095,18 +1241,6 @@
 .selectPlain {
   width: 140px;
   padding-left: 16px;
-}
-
-.timeInput {
-  height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-pill);
-  background: var(--surface);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink);
 }
 
 .toggle {
@@ -1850,9 +1984,6 @@
   .searchPanel .filters > * {
     flex-shrink: 0;
   }
-  .searchPanel .filters > .ghostButton {
-    margin-left: 0;
-  }
   .searchSubmit {
     padding: 0 18px;
   }
@@ -1894,7 +2025,15 @@
   .card,
   .thumb,
   .thumbPhoto,
-  .searchInput {
+  .searchInput,
+  .selectChevron,
+  :where(.shell) select,
+  :where(.shell) select option {
+    transition: none;
+  }
+  /* Riêng một quy tắc: trình duyệt không biết `::picker` sẽ bỏ cả danh sách selector chứa nó. */
+  :where(.shell) select::picker(select),
+  :where(.shell) select::picker-icon {
     transition: none;
   }
   .exploreHeroImage,

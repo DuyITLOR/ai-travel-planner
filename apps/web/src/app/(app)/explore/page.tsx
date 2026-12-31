@@ -3,6 +3,7 @@ import Image from 'next/image';
 import { Suspense } from 'react';
 import { BuildingIcon } from '@/components/icons/BuildingIcon';
 import { ChevronDownIcon } from '@/components/icons/ChevronDownIcon';
+import { ClockIcon } from '@/components/icons/ClockIcon';
 import { FilterIcon } from '@/components/icons/FilterIcon';
 import { GridIcon } from '@/components/icons/GridIcon';
 import { TagIcon } from '@/components/icons/TagIcon';
@@ -55,6 +56,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
     filters.openAt;
   // Nhãn mở/đóng của mỗi điểm tính tại giờ đã chọn ("Mở lúc"), không thì lúc này.
   const at = filters.openAt ?? now;
+  const atValue = filters.openAt ? formatClock(filters.openAt.minutes) : '';
   const view = params.view === 'map' ? 'map' : 'list';
   // Khung bản đồ chỉ khớp lại khi bộ lọc đổi; ExploreResults ghép thêm từ khoá.
   const fitKey = JSON.stringify({ ...filters, q: '' });
@@ -118,6 +120,16 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
               <FilterIcon size={18} />
               Lọc
             </button>
+            {hasFilters && (
+              // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
+              // điều hướng mềm giữ nguyên giá trị cũ trong ô.
+              <a
+                href={`/explore?view=${view}`}
+                className={`${styles.ghostButton} ${styles.searchClearAll}`}
+              >
+                Xoá lọc
+              </a>
+            )}
           </div>
 
           <div className={styles.filters}>
@@ -150,14 +162,23 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
               <label htmlFor="explore-at" className={styles.sr}>
                 Giờ
               </label>
-              <input
-                id="explore-at"
-                type="time"
-                name="at"
-                step={60}
-                defaultValue={filters.openAt ? formatClock(filters.openAt.minutes) : ''}
-                className={styles.timeInput}
-              />
+              <span className={styles.selectWrap}>
+                <ClockIcon size={18} className={styles.selectIcon} />
+                <select
+                  id="explore-at"
+                  name="at"
+                  defaultValue={atValue}
+                  className={`${styles.select} ${styles.selectTime}`}
+                >
+                  <option value="">Giờ…</option>
+                  {timeOptions(atValue).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDownIcon size={18} className={styles.selectChevron} />
+              </span>
             </fieldset>
 
             <label htmlFor="explore-category" className={styles.sr}>
@@ -225,13 +246,6 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
             </span>
 
             <input type="hidden" name="view" value={view} />
-            {hasFilters && (
-              // `<a>` thay `<Link>`: tải lại trang để các ô của form (defaultValue) và ô tìm về trống;
-              // điều hướng mềm giữ nguyên giá trị cũ trong ô.
-              <a href={`/explore?view=${view}`} className={styles.ghostButton}>
-                Xoá lọc
-              </a>
-            )}
           </div>
         </div>
       </form>
@@ -259,6 +273,16 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
       </div>
     </main>
   );
+}
+
+/**
+ * Giờ cho ô "Mở lúc": mỗi 30 phút trong ngày. Giờ lẻ đang có trong URL (vd. 17:45 từ một link cũ)
+ * được chèn vào đúng chỗ để ô vẫn hiện nó.
+ */
+function timeOptions(current: string): string[] {
+  const times = Array.from({ length: 48 }, (_, i) => formatClock(i * 30));
+  if (current && !times.includes(current)) times.push(current);
+  return times.sort();
 }
 
 /** Quận nhiều điểm lên trước. */
