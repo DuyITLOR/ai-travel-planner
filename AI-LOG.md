@@ -1751,6 +1751,14 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
 - **Changed after looking at it:** "Chùa, nhà thờ, đền" wrapped onto two lines (now one line, sized to the label);
   "Xoá lọc" wrapped alone, so it moved next to "Lọc"; on `/profile/travel` the label sat top-left with the default
   triangle at the bottom right (now centred with the chevron at the end).
+- **Scrollbar, asked next ("mờ mờ mềm hơn"):** the open list's scrollbar was Chrome's grey thin bar with arrow
+  buttons. It is now a thin pill in a very light green (12 % opacity, 24 % while the pointer is over the list), no
+  arrow buttons, a transparent track kept 14 px clear of the rounded corners. It uses `::-webkit-scrollbar` on
+  `::picker(select)`, so `scrollbar-width`/`scrollbar-color` were removed (Chrome ignores the pseudo-elements when
+  those are set). While checking it, the Thứ list opened downward past the bottom of a 674 px window; the list now
+  sets `position-area` with `flip-block` and `position-try-order: most-block-size`, and its `max-height` is
+  `min(340px, 100% - 24px)` of the space on that side, so it opens toward the larger space and never runs off the
+  screen (checked: upward from the panel at the first view, downward after scrolling).
 - **Fallback:** browsers without `base-select` (Firefox and Safari today) keep their own list; the closed field keeps
   the page's styling.
 - **Reported back:** Đạt's screenshot still showed the browser's own list on Khám phá. The page's `.select` class sets
