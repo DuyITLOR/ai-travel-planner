@@ -1199,7 +1199,9 @@
 
   /* Ô lọc của Khám phá: đã có mũi tên riêng (`.selectChevron`); rộng theo nhãn đang chọn trong
      khoảng cho trước, nhãn dài ("Chùa, nhà thờ, đền") giữ một dòng. */
+  /* .select đặt appearance: none ở trên; lớp thắng :where(), nên phải bật lại ở đây. */
   .select {
+    appearance: base-select;
     display: block;
     field-sizing: content;
     width: auto;
