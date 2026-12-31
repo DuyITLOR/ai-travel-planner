@@ -1665,5 +1665,18 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
 - **Rejected:** the testimonials carousel of the shot (we have no real quotes, and invented reviews would mislead);
   the title passing behind the landmark (needs a cut-out image, not in the bucket); next/image (needs the Supabase
   domain in `next.config.ts`; the app already uses `<img>` for bucket photos).
-- **Not checked:** narrow screens (the CSS has breakpoints at 1024, 860 and 640 px, not looked at) and the cargo
-  half of the CI commands (no Rust change).
+- **Second round, "still a bit dull, not airy and soft enough":** the causes seen on the screenshots were the hero
+  word fading to 15 % white on its lower half, dark overlays dimming the photos, the grey weight-200 second half of
+  the headings, and square corners. Changed: the word stays solid white (to 72 %) with a soft drop shadow; overlays
+  are lighter and only behind text; photos get `saturate(1.12) contrast(1.05)` (the hazy aerial photo more); the
+  hero is a rounded sheet inset 12 px with a frosted pill header (the nav was hard to read over white clouds); 24–32 px
+  corners, soft lifted shadows and a hover lift on cards; faint sky-blue and mint washes behind the sections; the
+  weekend cards staggered. Motion: hero letters drift slowly after rising, the plan card bobs, the hero photo moves
+  slower than the page and the hero text lifts away while scrolling past it, sections float up 56 px in a stagger.
+  All of it is CSS (scroll-driven animation, individual `translate`/`scale` so the effects do not overwrite each
+  other), off under reduced motion.
+- **Mobile, caught in the browser:** at 390 px (checked in an iframe, Chrome would not shrink its window) the header
+  wrapped into a large box over "Một ngày ở"; the nav links are hidden below 640 px (they are in the footer) and the
+  pill was 4 px too wide until the gap went from 24 to 8 px. No horizontal overflow at 390 px.
+- **Not checked:** widths between 640 and 1024 px, browsers other than Chrome (without scroll-driven animation the
+  sections simply show), and the cargo half of the CI commands (no Rust change).
