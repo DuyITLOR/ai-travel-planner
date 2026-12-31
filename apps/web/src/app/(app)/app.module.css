@@ -1127,7 +1127,12 @@
 
   :where(.shell) select::picker(select) {
     min-width: anchor-size(width);
-    max-height: min(340px, 50dvh);
+    /* Mở về phía còn nhiều chỗ hơn (dưới hoặc trên) và không bao giờ cao quá phần chỗ đó:
+       với position-area, 100% là khoảng từ ô chọn tới mép màn hình. */
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block;
+    position-try-order: most-block-size;
+    max-height: min(340px, calc(100% - 24px));
     margin-block: 8px;
     padding: 6px;
     overflow-y: auto;
@@ -1137,7 +1142,6 @@
     box-shadow:
       0 2px 6px rgba(31, 58, 45, 0.06),
       0 24px 48px -20px rgba(31, 58, 45, 0.4);
-    scrollbar-width: thin;
     opacity: 0;
     translate: 0 -6px;
     transition:
@@ -1145,6 +1149,32 @@
       translate 220ms var(--ease-out),
       overlay 220ms allow-discrete,
       display 220ms allow-discrete;
+  }
+
+  /* Thanh cuộn mềm: không nút mũi tên, rãnh trong suốt, tay cầm là viên thuốc mảnh xanh rất nhạt,
+     cách mép và hai góc bo; đậm lên khi rê chuột vào danh sách. Không đặt scrollbar-width/-color
+     ở đây: Chrome bỏ qua ::-webkit-scrollbar khi có hai thuộc tính đó. */
+  :where(.shell) select::picker(select)::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  :where(.shell) select::picker(select)::-webkit-scrollbar-track {
+    margin-block: 14px;
+    background: transparent;
+  }
+
+  :where(.shell) select::picker(select)::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 999px;
+    background: rgba(31, 58, 45, 0.12) padding-box;
+  }
+
+  :where(.shell) select:open:hover::picker(select)::-webkit-scrollbar-thumb {
+    background-color: rgba(31, 58, 45, 0.24);
+  }
+
+  :where(.shell) select::picker(select)::-webkit-scrollbar-button {
+    display: none;
   }
 
   :where(.shell) select:open::picker(select) {
