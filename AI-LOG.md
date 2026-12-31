@@ -19,6 +19,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code (Opus 5.5) | PA#5 (Đạt): logs, dashboard, SLO and alert, the remaining scope, stored logs and `/admin/logs`, the observer account, the post-mortem, the comparison script |
 | Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
 | Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                            |
+| Claude Code (Opus 5.5) | After PA#5 (Đạt): landing page restyled after a Dribbble travel shot, with place photos from the Supabase bucket                                             |
 
 ## Data that leaves our system
 
@@ -1638,3 +1639,44 @@ Requests` for most requests (run 51526890976, 5 attempts; the tag run 5153289536
 - **Left open, needs people:** a walkthrough recorded on `pa5`, editing together with two accounts on production, a
   second runner who has not seen the requests, the webhook message of a fired alert, and a CI key in a separate
   Google Cloud project.
+
+## 2026-12-31 — After PA#5: landing page in the style of a travel shot (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to watch the Dribbble shot "Awsy – Travel Web Animation" (a video).
+Dribbble showed a human check first; Đạt passed it, the assistant did not.
+
+- **Asked for:** the landing page in the style of that shot, using the images already in Supabase storage.
+- **Built:** `apps/web/src/app/page.tsx` and `home.module.css` rewritten on `feat/landing-awsy-style`: a full-bleed
+  hero (Nhà hát Thành phố, `p016_1`) with a giant thin "SÀI GÒN" fading into the photo, letters rising one by one and
+  the photo settling from 1.15×; a two-weight heading ("sài gòn _trong một ngày_") with the three features and a tall
+  photo; a row of four place cards; the sample Saturday plan card over an aerial photo; four overlay cards with a
+  district pill and a round "Thêm vào lịch" badge that turns in on hover; a photo banner and a footer. Sections fade
+  in on scroll with CSS scroll-driven animation (no JS; other browsers show them at once); reduced motion turns all
+  of it off. Photos come from the public `place-images` bucket through `placeImageUrl`; names and blurbs are from
+  `data/places.json`; each card links to `/places/<id>`; the photo authors and licenses are listed in the footer.
+  `beVietnamPro` gained weights 200 and 300 for the thin headings.
+- **Changed after looking at it in the browser:** the first hero crop put the title over the busy facade, so it was
+  hard to read; the crop moved up to the sky as in the shot. The first banner photo (`p022_1`) was mostly an
+  unfinished tower; it is now Bạch Đằng riverside (`p043_1`). The credit line first said "via Wikimedia Commons",
+  which was not checked for every photo; it was removed.
+- **Checked:** eslint, Prettier (failed once on the two rewritten files, fixed with `--write`), `tsc --noEmit`, and
+  the web Vitest run (61 files, 446 tests) pass; every page section seen at 1536 px wide in Chrome, every bucket photo
+  answering 200.
+- **Rejected:** the testimonials carousel of the shot (we have no real quotes, and invented reviews would mislead);
+  the title passing behind the landmark (needs a cut-out image, not in the bucket); next/image (needs the Supabase
+  domain in `next.config.ts`; the app already uses `<img>` for bucket photos).
+- **Second round, "still a bit dull, not airy and soft enough":** the causes seen on the screenshots were the hero
+  word fading to 15 % white on its lower half, dark overlays dimming the photos, the grey weight-200 second half of
+  the headings, and square corners. Changed: the word stays solid white (to 72 %) with a soft drop shadow; overlays
+  are lighter and only behind text; photos get `saturate(1.12) contrast(1.05)` (the hazy aerial photo more); the
+  hero is a rounded sheet inset 12 px with a frosted pill header (the nav was hard to read over white clouds); 24–32 px
+  corners, soft lifted shadows and a hover lift on cards; faint sky-blue and mint washes behind the sections; the
+  weekend cards staggered. Motion: hero letters drift slowly after rising, the plan card bobs, the hero photo moves
+  slower than the page and the hero text lifts away while scrolling past it, sections float up 56 px in a stagger.
+  All of it is CSS (scroll-driven animation, individual `translate`/`scale` so the effects do not overwrite each
+  other), off under reduced motion.
+- **Mobile, caught in the browser:** at 390 px (checked in an iframe, Chrome would not shrink its window) the header
+  wrapped into a large box over "Một ngày ở"; the nav links are hidden below 640 px (they are in the footer) and the
+  pill was 4 px too wide until the gap went from 24 to 8 px. No horizontal overflow at 390 px.
+- **Not checked:** widths between 640 and 1024 px, browsers other than Chrome (without scroll-driven animation the
+  sections simply show), and the cargo half of the CI commands (no Rust change).

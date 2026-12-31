@@ -7,10 +7,10 @@ export const inter = Inter({
   display: 'swap',
 });
 
-/** Font của bản thiết kế UI; đủ dấu tiếng Việt. */
+/** Font của bản thiết kế UI; đủ dấu tiếng Việt. 200 và 300 cho tiêu đề lớn nét mảnh của trang chủ. */
 export const beVietnamPro = Be_Vietnam_Pro({
   subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['200', '300', '400', '500', '600', '700'],
   display: 'swap',
 });
 
