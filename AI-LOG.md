@@ -1771,3 +1771,20 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   `/profile/travel` list opens styled.
 - **Not checked:** the price list open on screen (automated clicks stopped keeping the list open in that session; it
   uses the same rules as the others); the itinerary, business application and composer selects were not opened.
+
+## 2026-12-31 — After PA#5: Khám phá, more air (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** a screenshot of the weather and results of `/explore` with "chưa ưng UI này lắm … nhìn nó hơi rối
+  và chật, cảm giác thoáng hơn" (cluttered and cramped, make it airier).
+- **Built:** the weather strip is one soft panel with seven borderless day columns (weekday, icon, high / low, rain)
+  instead of seven bordered, shadowed cards; today is a light green tile instead of a solid dark one. The one-line
+  summary is kept for screen readers and the `title`, not shown. A holiday is a small pink dot before "Lễ: …" (the
+  pink stays decoration, the text is in the brand ink). The page blocks are 48 px apart (was 20), the cards 40 × 28 px,
+  the result count reads as the list's heading (20 px), and the map lost its border for a soft shadow. All of it is
+  scoped to a new `.exploreMain` class, so other pages using `.main`, `.count` or `.list` are unchanged.
+- **Changed after looking at it:** the holiday first had a pink bar on top of its column, which drew as an arc on
+  the rounded tile; it is the dot now.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px and
+  in a 400 px frame (the strip scrolls sideways inside its panel, the page does not).
