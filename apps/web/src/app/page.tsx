@@ -1,12 +1,99 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { LogoMark } from '@/components/LogoMark';
 import { SIGN_IN_PATH } from '@/lib/auth/routes';
 import { beVietnamPro } from '@/lib/fonts';
+import { placeImageUrl } from '@/lib/places/images';
+import { SUPABASE_URL } from '@/lib/supabase/config';
 import { currentUser } from '@/lib/supabase/server';
 import styles from './home.module.css';
 
-/** Ví dụ minh hoạ trên hero: địa điểm, giờ mở cửa và giá vé lấy từ data/places.json. */
+/** Ảnh trong bucket `place-images`; tên file, tên, quận và mô tả lấy từ data/places.json. */
+type Photo = { file: string; credit: string };
+
+const HERO: Photo = { file: 'images/p016_1.jpg', credit: 'Kwozyn, CC BY-SA 4.0' };
+const INTRO: Photo = { file: 'images/p015_1.jpg', credit: 'Diego Delso, CC BY-SA 3.0' };
+const AERIAL: Photo = { file: 'images/p021_1.jpg', credit: 'Allan Henderson, CC BY 2.0' };
+const CTA: Photo = { file: 'images/p043_1.jpg', credit: 'Kevin Rutherford, CC BY-SA 2.0' };
+
+type Place = Photo & { id: string; name: string; district: string; blurb: string };
+
+const HIGHLIGHTS: Place[] = [
+  {
+    id: 'p013',
+    name: 'Dinh Độc Lập',
+    district: 'Quận 1',
+    blurb:
+      'Di tích lịch sử quốc gia đặc biệt, công trình kiến trúc hiện đại tiêu biểu của KTS Ngô Viết Thụ.',
+    file: 'images/p013_1.jpg',
+    credit: 'Balon Greyjoy, CC0',
+  },
+  {
+    id: 'p079',
+    name: 'Chợ Bến Thành',
+    district: 'Quận 1',
+    blurb:
+      'Ngôi chợ biểu tượng với tháp đồng hồ, đặc sản, quà lưu niệm và khu ăn uống bánh bèo, bún riêu.',
+    file: 'images/p079_1.jpg',
+    credit: 'MrTMan, CC BY-SA 2.0',
+  },
+  {
+    id: 'p037',
+    name: 'Thảo Cầm Viên Sài Gòn',
+    district: 'Quận 1',
+    blurb:
+      'Vườn thú và vườn bách thảo lâu đời nhất Việt Nam, thành lập năm 1864, hợp cho cả gia đình.',
+    file: 'images/p037_1.jpg',
+    credit: 'Hoangvantoanajc, CC BY-SA 3.0',
+  },
+  {
+    id: 'p022',
+    name: 'Saigon Skydeck',
+    district: 'Quận 1',
+    blurb:
+      'Đài quan sát tầng 49 của tháp Bitexco hình búp sen, ngắm toàn cảnh trung tâm và sông Sài Gòn.',
+    file: 'images/p022_2.jpg',
+    credit: 'Werner Bayer, CC0',
+  },
+];
+
+const ESCAPES: Place[] = [
+  {
+    id: 'p055',
+    name: 'Rừng ngập mặn Vàm Sát',
+    district: 'Cần Giờ',
+    blurb:
+      'Đi xuồng xuyên rừng đước, đầm cá sấu, Đầm Dơi và tháp quan sát trong khu dự trữ sinh quyển.',
+    file: 'images/p055_1.jpg',
+    credit: 'Tho nau, CC BY-SA 3.0',
+  },
+  {
+    id: 'p045',
+    name: 'Làng du lịch Bình Quới',
+    district: 'Bình Thạnh',
+    blurb: 'Không gian miệt vườn Nam Bộ ven sông Sài Gòn, buffet đồng quê cuối tuần và câu cá.',
+    file: 'images/p045_1.jpg',
+    credit: 'Christophe95, CC BY-SA 4.0',
+  },
+  {
+    id: 'p014',
+    name: 'Bưu điện Trung tâm',
+    district: 'Quận 1',
+    blurb: 'Bưu điện kiến trúc Pháp cuối thế kỷ 19 vẫn hoạt động, mái vòm thép và bản đồ cổ.',
+    file: 'images/p014_1.jpg',
+    credit: 'Steffen Schmitz, CC BY-SA 4.0',
+  },
+  {
+    id: 'p025',
+    name: 'Chùa Ngọc Hoàng',
+    district: 'Quận 1',
+    blurb: 'Ngôi chùa cổ của cộng đồng người Hoa, nổi tiếng với tượng gỗ và đất nung.',
+    file: 'images/p025_1.jpg',
+    credit: 'Ymblanter, CC BY-SA 4.0',
+  },
+];
+
+/** Ví dụ minh hoạ: địa điểm, giờ mở cửa và giá vé lấy từ data/places.json. */
 const SAMPLE_DAY = [
   { time: '08:00', name: 'Dinh Độc Lập', area: 'Quận 1', costVnd: 80_000, tag: null },
   {
@@ -29,18 +116,12 @@ const SAMPLE_DAY = [
 const SAMPLE_CAP_VND = 600_000;
 const sampleTotalVnd = SAMPLE_DAY.reduce((sum, stop) => sum + stop.costVnd, 0);
 
-const PROMISES = [
-  'Không đến nơi đang đóng cửa',
-  'Không chạy vòng giữa các quận',
-  'Không vượt trần chi của ai',
-];
-
 type Feature = { title: string; body: string; icon: ReactNode };
 
 const FEATURES: Feature[] = [
   {
     title: 'Lịch trình theo ngày',
-    body: 'Nhập ngày đi, khung giờ và ngân sách. Agent chọn điểm từ 150 địa điểm đã được kiểm tra giờ mở cửa và giá.',
+    body: 'Chọn từ 150 địa điểm đã kiểm tra giờ mở cửa và giá.',
     icon: (
       <>
         <rect x="3" y="4.5" width="18" height="16" rx="2.5" />
@@ -49,8 +130,8 @@ const FEATURES: Feature[] = [
     ),
   },
   {
-    title: 'Chi tiêu cho cả nhóm',
-    body: 'Đặt tổng tiền nhóm và trần chi riêng từng người. Kế hoạch không bao giờ vượt mức của người ít tiền nhất.',
+    title: 'Chi tiêu cả nhóm',
+    body: 'Không vượt trần chi của người ít tiền nhất.',
     icon: (
       <>
         <circle cx="9" cy="8" r="3.5" />
@@ -61,7 +142,7 @@ const FEATURES: Feature[] = [
   },
   {
     title: 'Kiểm tra bằng code',
-    body: 'Giờ mở cửa, đường đi xe máy, ngân sách và dự báo mưa được validator kiểm tra trước khi lịch được lưu.',
+    body: 'Giờ mở cửa, đường xe máy, ngân sách và dự báo mưa.',
     icon: (
       <>
         <path d="M12 2.5 4 5.5v6c0 4.8 3.4 8.6 8 10 4.6-1.4 8-5.2 8-10v-6z" />
@@ -69,18 +150,12 @@ const FEATURES: Feature[] = [
       </>
     ),
   },
-  {
-    title: 'Sổ địa điểm & review',
-    body: 'Lưu điểm muốn đi, check-in nơi đã đến, review và chia sẻ khoảnh khắc với bạn bè.',
-    icon: (
-      <>
-        <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" />
-      </>
-    ),
-  },
 ];
 
+const HERO_WORD = 'SÀI GÒN';
 const vnd = new Intl.NumberFormat('vi-VN');
+const photo = (p: Photo) => placeImageUrl(SUPABASE_URL, p.file) ?? undefined;
+const CREDITS = [HERO, INTRO, ...HIGHLIGHTS, AERIAL, ...ESCAPES, CTA];
 
 function Icon({ children, size = 20 }: { children: ReactNode; size?: number }) {
   return (
@@ -100,14 +175,18 @@ function Icon({ children, size = 20 }: { children: ReactNode; size?: number }) {
   );
 }
 
+const Arrow = () => (
+  <Icon size={18}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+);
+
 export default async function Home() {
   const user = await currentUser();
   const usedPercent = Math.round((sampleTotalVnd * 100) / SAMPLE_CAP_VND);
 
   return (
     <div className={`${styles.page} ${beVietnamPro.className}`}>
-      <div className={styles.backdrop} aria-hidden="true" />
-
       <header className={styles.header}>
         <Link href="/" className={styles.brand}>
           <LogoMark className={styles.brandMark} />
@@ -116,6 +195,9 @@ export default async function Home() {
         <nav aria-label="Điều hướng chính" className={styles.nav}>
           <Link href="/explore" className={styles.navLink}>
             Khám phá
+          </Link>
+          <Link href="/itinerary" className={styles.navLink}>
+            Lịch trình
           </Link>
           <Link href="/community" className={styles.navLink}>
             Cộng đồng
@@ -136,68 +218,120 @@ export default async function Home() {
       </header>
 
       <main>
+        {/* ---------- Hero: ảnh tràn viền, chữ lớn nét mảnh mờ dần ---------- */}
         <section className={styles.hero}>
-          <div className={styles.copy}>
-            <p className={styles.eyebrow}>
-              <span className={styles.pulse} aria-hidden="true" />
-              TP.HCM · cuối tuần · nhóm bạn
-            </p>
-            <h1 className={styles.title}>
-              Lên lịch đi chơi Sài Gòn trong vài phút,{' '}
-              <span className={styles.highlight}>không phải cả buổi tối.</span>
+          {/* Ảnh từ bucket public của Supabase; next/image cần cấu hình domain nên dùng <img>. */}
+          <img className={styles.heroPhoto} src={photo(HERO)} alt="Nhà hát Thành phố Hồ Chí Minh" />
+          <div className={styles.heroShade} aria-hidden="true" />
+          <div className={styles.heroInner}>
+            <p className={styles.heroKicker}>Một ngày ở</p>
+            <h1 className={styles.heroWord} aria-label={HERO_WORD}>
+              {[...HERO_WORD].map((ch, i) => (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  style={{ '--i': i } as CSSProperties}
+                  className={ch === ' ' ? styles.space : undefined}
+                >
+                  {ch}
+                </span>
+              ))}
             </h1>
-            <p className={styles.lead}>
-              AI Travel Planner dựng lịch trình và kế hoạch chi tiêu theo ngày cho bạn hoặc cả nhóm,
-              từ 150 địa điểm đã được kiểm tra giờ mở cửa và giá.
+            <p className={styles.heroLead}>
+              Bảo tàng, chợ, món ngon và hoàng hôn trên sông, xếp thành một lịch trình trong vài
+              phút.
             </p>
-            <div className={styles.actions}>
-              <Link className={styles.primaryButton} href="/explore">
-                Khám phá 150 địa điểm
-                <Icon size={18}>
-                  <path d="M5 12h14M13 6l6 6-6 6" />
-                </Icon>
+            <div className={styles.heroActions}>
+              <Link className={styles.primaryButton} href="/itinerary">
+                Lên lịch trình
+                <Arrow />
               </Link>
-              <a
-                className={styles.secondaryButton}
-                href="https://github.com/DuyITLOR/ai-travel-planner"
-              >
-                <Icon size={18}>
-                  <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />
-                </Icon>
-                Xem trên GitHub
-              </a>
+              <Link className={styles.glassButton} href="/explore">
+                Khám phá 150 địa điểm
+              </Link>
             </div>
-            <ul className={styles.promises}>
-              {PROMISES.map((p) => (
-                <li key={p}>
-                  <Icon size={16}>
-                    <path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </Icon>
-                  {p}
+          </div>
+        </section>
+
+        {/* ---------- Giới thiệu: tiêu đề hai độ đậm + ảnh dọc ---------- */}
+        <section className={`${styles.section} ${styles.intro}`}>
+          <div className={styles.introCopy}>
+            <h2 className={styles.display}>
+              sài gòn <span>trong một ngày</span>
+            </h2>
+            <p className={styles.body}>
+              AI Travel Planner dựng lịch trình và kế hoạch chi tiêu theo ngày cho bạn hoặc cả nhóm.
+              Không đến nơi đang đóng cửa, không chạy vòng giữa các quận, không vượt trần chi của
+              ai.
+            </p>
+            <ul className={styles.featureList}>
+              {FEATURES.map((f) => (
+                <li key={f.title} className={`${styles.feature} ${styles.reveal}`}>
+                  <span className={styles.featureIcon}>
+                    <Icon>{f.icon}</Icon>
+                  </span>
+                  <strong>{f.title}</strong>
+                  <span>{f.body}</span>
                 </li>
               ))}
             </ul>
           </div>
+          <img
+            className={`${styles.introPhoto} ${styles.reveal}`}
+            src={photo(INTRO)}
+            alt="Nhà thờ Đức Bà Sài Gòn"
+            loading="lazy"
+            decoding="async"
+          />
+        </section>
 
-          <figure className={styles.preview}>
-            <figcaption className={styles.srOnly}>
-              Ví dụ một lịch trình thứ Bảy do agent dựng
-            </figcaption>
-            <div className={styles.planCard}>
-              <div className={styles.planHead}>
-                <div>
-                  <p className={styles.planKicker}>Ví dụ · Thứ Bảy</p>
-                  <p className={styles.planTitle}>Một ngày ở trung tâm</p>
-                </div>
-                <span className={styles.weather}>
-                  <Icon size={16}>
-                    <path d="M7 17a4.5 4.5 0 1 1 1-8.9A6 6 0 0 1 19.5 10 3.5 3.5 0 0 1 18 17z" />
-                    <path d="M9 20l-.5 1.5M13 20l-.5 1.5M17 20l-.5 1.5" />
-                  </Icon>
-                  Mưa 15:00
+        {/* ---------- Hàng thẻ điểm đến ---------- */}
+        <section className={styles.section} aria-labelledby="highlights-heading">
+          <p className={styles.kicker}>Những nơi khiến bạn muốn đi ngay</p>
+          <h2 id="highlights-heading" className={styles.srOnly}>
+            Điểm đến nổi bật
+          </h2>
+          <ul className={styles.rail}>
+            {HIGHLIGHTS.map((p) => (
+              <li key={p.id} className={styles.reveal}>
+                <Link href={`/places/${p.id}`} className={styles.railCard}>
+                  <span className={styles.railPhoto}>
+                    <img src={photo(p)} alt="" loading="lazy" decoding="async" />
+                  </span>
+                  <strong>{p.name}</strong>
+                  <span>{p.blurb}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* ---------- Ảnh toàn cảnh + lịch mẫu ---------- */}
+        <section className={styles.section} aria-labelledby="sample-heading">
+          <div className={`${styles.wide} ${styles.reveal}`}>
+            <img
+              className={styles.widePhoto}
+              src={photo(AERIAL)}
+              alt="Toàn cảnh TP.HCM và sông Sài Gòn"
+              loading="lazy"
+              decoding="async"
+            />
+            <div className={styles.wideText}>
+              <h2 id="sample-heading">Một lịch trình, kiểm tra từng điểm</h2>
+              <p>
+                Agent chọn điểm, validator kiểm giờ mở cửa, chặng xe máy, ngân sách và dự báo mưa
+                trước khi lịch được lưu.
+              </p>
+            </div>
+
+            <figure className={styles.planCard}>
+              <figcaption className={styles.planHead}>
+                <span>
+                  <span className={styles.planKicker}>Ví dụ · Thứ Bảy</span>
+                  <span className={styles.planTitle}>Một ngày ở trung tâm</span>
                 </span>
-              </div>
-
+                <span className={styles.weather}>Mưa 15:00</span>
+              </figcaption>
               <ol className={styles.timeline}>
                 {SAMPLE_DAY.map((stop) => (
                   <li key={stop.time} className={styles.stop}>
@@ -210,13 +344,10 @@ export default async function Home() {
                         {stop.tag ? <span className={styles.tag}>{stop.tag}</span> : null}
                       </span>
                     </span>
-                    <span className={styles.cost}>
-                      {stop.costVnd === 0 ? 'Miễn phí' : `${vnd.format(stop.costVnd)}đ`}
-                    </span>
+                    <span className={styles.cost}>{vnd.format(stop.costVnd)}đ</span>
                   </li>
                 ))}
               </ol>
-
               <div className={styles.budget}>
                 <div className={styles.budgetRow}>
                   <span>Chi mỗi người</span>
@@ -228,47 +359,66 @@ export default async function Home() {
                   <span style={{ width: `${usedPercent}%` }} />
                 </div>
               </div>
-            </div>
-
-            <div className={`${styles.chip} ${styles.chipTop}`} aria-hidden="true">
-              <span className={styles.chipIcon}>
-                <Icon size={16}>
-                  <path d="m5 12.5 4.5 4.5L19 7.5" />
-                </Icon>
-              </span>
-              Validator: 5/5 điểm đang mở cửa
-            </div>
-            <div className={`${styles.chip} ${styles.chipBottom}`} aria-hidden="true">
-              <span className={`${styles.chipIcon} ${styles.chipIconWarm}`}>
-                <Icon size={16}>
-                  <circle cx="6" cy="17" r="3" />
-                  <circle cx="18" cy="17" r="3" />
-                  <path d="M6 17h4l3-6h4l1 6M13 11l-2-4H8" />
-                </Icon>
-              </span>
-              Chặng xe máy gần nhau, không chạy vòng
-            </div>
-          </figure>
+            </figure>
+          </div>
         </section>
 
-        <section className={styles.features} aria-labelledby="features-heading">
-          <h2 id="features-heading" className={styles.srOnly}>
-            Tính năng
+        {/* ---------- Thẻ ảnh phủ chữ, nhãn quận, huy hiệu tròn ---------- */}
+        <section className={styles.section} aria-labelledby="escapes-heading">
+          <h2 id="escapes-heading" className={styles.display}>
+            đổi gió <span>cuối tuần</span>
           </h2>
-          {FEATURES.map((f) => (
-            <article key={f.title} className={styles.card}>
-              <span className={styles.cardIcon}>
-                <Icon>{f.icon}</Icon>
-              </span>
-              <h3>{f.title}</h3>
-              <p>{f.body}</p>
-            </article>
-          ))}
+          <ul className={styles.escapes}>
+            {ESCAPES.map((p) => (
+              <li key={p.id} className={styles.reveal}>
+                <Link href={`/places/${p.id}`} className={styles.escape}>
+                  <img src={photo(p)} alt="" loading="lazy" decoding="async" />
+                  <span className={styles.badge} aria-hidden="true">
+                    Thêm vào lịch
+                  </span>
+                  <span className={styles.escapeText}>
+                    <span className={styles.pill}>{p.district}</span>
+                    <strong>{p.name}</strong>
+                    <span>{p.blurb}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* ---------- Banner kêu gọi ---------- */}
+        <section className={`${styles.section} ${styles.ctaWrap}`}>
+          <div className={`${styles.cta} ${styles.reveal}`}>
+            <img src={photo(CTA)} alt="" loading="lazy" decoding="async" />
+            <h2>Lên lịch cho cuối tuần này</h2>
+            <Link className={styles.whiteButton} href="/itinerary">
+              Bắt đầu ngay
+              <Arrow />
+            </Link>
+          </div>
         </section>
       </main>
 
       <footer className={styles.footer}>
-        Đồ án CSC13114 · Lê Nhựt Duy · Nguyễn Thành Dâng · Trương Thành Đạt
+        <div className={styles.footerTop}>
+          <div>
+            <p className={styles.footerBrand}>
+              <LogoMark className={styles.brandMark} />
+              AI Travel Planner
+            </p>
+            <p>Đồ án CSC13114 · Lê Nhựt Duy · Nguyễn Thành Dâng · Trương Thành Đạt</p>
+          </div>
+          <nav aria-label="Liên kết cuối trang" className={styles.footerLinks}>
+            <Link href="/explore">Khám phá</Link>
+            <Link href="/itinerary">Lịch trình</Link>
+            <Link href="/community">Cộng đồng</Link>
+            <a href="https://github.com/DuyITLOR/ai-travel-planner">GitHub</a>
+          </nav>
+        </div>
+        <p className={styles.credits}>
+          Ảnh: {[...new Set(CREDITS.map((c) => c.credit))].join(' · ')}.
+        </p>
       </footer>
     </div>
   );
