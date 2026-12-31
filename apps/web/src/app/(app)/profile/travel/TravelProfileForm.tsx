@@ -146,90 +146,94 @@ export function TravelProfileForm({
 
       <IdentityFields value={identity} onChange={onIdentityChange} onBusyChange={setAvatarBusy} />
 
-      <div className={styles.sectionHead}>
-        <h2 className={styles.sectionTitle}>Gu đi chơi</h2>
-        <p className={styles.sectionHint}>Agent dùng phần này để chấm độ phù hợp của địa điểm.</p>
-      </div>
+      <section className={styles.section} aria-labelledby="taste-heading">
+        <div className={styles.sectionHead}>
+          <h2 id="taste-heading" className={styles.sectionTitle}>
+            Gu đi chơi
+          </h2>
+          <p className={styles.sectionHint}>Agent dùng phần này để chấm độ phù hợp của địa điểm.</p>
+        </div>
 
-      {/* React đặt lại form về giá trị mặc định sau mỗi action. Key theo lựa chọn action trả về
+        {/* React đặt lại form về giá trị mặc định sau mỗi action. Key theo lựa chọn action trả về
           để các ô được dựng lại với `defaultChecked` mới, kể cả khi lưu không thành. */}
-      <div key={JSON.stringify(values)} className={styles.groups}>
-        <InterestGroup selected={values.interests} />
+        <div key={JSON.stringify(values)} className={styles.groups}>
+          <InterestGroup selected={values.interests} />
 
-        <div className={styles.pair}>
-          <fieldset className={styles.group}>
-            <legend className={styles.legend}>Nhịp đi</legend>
-            <div className={styles.paceGrid}>
-              {PACES.map((code) => (
-                <label key={code} className={styles.card}>
+          <div className={styles.pair}>
+            <fieldset className={styles.group}>
+              <legend className={styles.legend}>Nhịp đi</legend>
+              <div className={styles.paceGrid}>
+                {PACES.map((code) => (
+                  <label key={code} className={styles.card}>
+                    <input
+                      type="radio"
+                      name="pace"
+                      value={code}
+                      defaultChecked={values.pace === code}
+                      className={styles.native}
+                    />
+                    <span className={styles.optionName}>{PACE_LABEL[code].name}</span>
+                    <span className={styles.optionHint}>{PACE_LABEL[code].hint}</span>
+                  </label>
+                ))}
+                <label className={`${styles.card} ${styles.none}`}>
                   <input
                     type="radio"
                     name="pace"
-                    value={code}
-                    defaultChecked={values.pace === code}
+                    value=""
+                    defaultChecked={!knownPace}
                     className={styles.native}
                   />
-                  <span className={styles.optionName}>{PACE_LABEL[code].name}</span>
-                  <span className={styles.optionHint}>{PACE_LABEL[code].hint}</span>
+                  Chưa chọn
                 </label>
-              ))}
-              <label className={`${styles.card} ${styles.none}`}>
-                <input
-                  type="radio"
-                  name="pace"
-                  value=""
-                  defaultChecked={!knownPace}
-                  className={styles.native}
-                />
-                Chưa chọn
-              </label>
-            </div>
-          </fieldset>
+              </div>
+            </fieldset>
 
-          <fieldset className={styles.group}>
-            <legend className={styles.legend}>Mức chi thường cho một ngày</legend>
-            <div className={styles.budgetGrid}>
-              {DAILY_BUDGETS.map((code) => (
-                <label key={code} className={`${styles.card} ${styles.plain}`}>
+            <fieldset className={styles.group}>
+              <legend className={styles.legend}>Mức chi thường cho một ngày</legend>
+              <div className={styles.budgetGrid}>
+                {DAILY_BUDGETS.map((code) => (
+                  <label key={code} className={`${styles.card} ${styles.plain}`}>
+                    <input
+                      type="radio"
+                      name="dailyBudget"
+                      value={code}
+                      defaultChecked={values.dailyBudget === code}
+                      className={styles.native}
+                    />
+                    {DAILY_BUDGET_LABEL[code]}
+                  </label>
+                ))}
+                <label className={`${styles.card} ${styles.none}`}>
                   <input
                     type="radio"
                     name="dailyBudget"
-                    value={code}
-                    defaultChecked={values.dailyBudget === code}
+                    value=""
+                    defaultChecked={!knownBudget}
                     className={styles.native}
                   />
-                  {DAILY_BUDGET_LABEL[code]}
+                  Chưa chọn
                 </label>
-              ))}
-              <label className={`${styles.card} ${styles.none}`}>
-                <input
-                  type="radio"
-                  name="dailyBudget"
-                  value=""
-                  defaultChecked={!knownBudget}
-                  className={styles.native}
+              </div>
+            </fieldset>
+          </div>
+
+          <fieldset className={styles.group}>
+            <legend className={styles.legend}>Thường rảnh vào</legend>
+            <div className={styles.chips}>
+              {FREE_TIMES.map((code) => (
+                <Chip
+                  key={code}
+                  name="freeTimes"
+                  value={code}
+                  label={FREE_TIME_LABEL[code]}
+                  defaultChecked={values.freeTimes.includes(code)}
                 />
-                Chưa chọn
-              </label>
+              ))}
             </div>
           </fieldset>
         </div>
-
-        <fieldset className={styles.group}>
-          <legend className={styles.legend}>Thường rảnh vào</legend>
-          <div className={styles.chips}>
-            {FREE_TIMES.map((code) => (
-              <Chip
-                key={code}
-                name="freeTimes"
-                value={code}
-                label={FREE_TIME_LABEL[code]}
-                defaultChecked={values.freeTimes.includes(code)}
-              />
-            ))}
-          </div>
-        </fieldset>
-      </div>
+      </section>
 
       <TravelPreferencesFields value={prefs} onChange={onPrefsChange} />
 
