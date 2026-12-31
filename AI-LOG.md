@@ -20,6 +20,7 @@ Team: Lê Nhựt Duy (23127178) · Nguyễn Thành Dâng (23127334) · Trương 
 | Claude Code (Opus 5.6) | PA#5 (Dâng): reporting wrong information of a place, its admin review                                                                                        |
 | Claude Code (Opus 5.6) | PA#5 (Duy): search public companions by name; its plan, reviews, fixes and checks                                                                            |
 | Claude Code (Opus 5.5) | After PA#5 (Đạt): landing page restyled after a Dribbble travel shot, with place photos from the Supabase bucket                                             |
+| Claude Code (Opus 5.5) | After PA#5 (Đạt): the Khám phá page laid out in the style of the new landing page                                                                            |
 
 ## Data that leaves our system
 
@@ -1680,3 +1681,31 @@ Dribbble showed a human check first; Đạt passed it, the assistant did not.
   pill was 4 px too wide until the gap went from 24 to 8 px. No horizontal overflow at 390 px.
 - **Not checked:** widths between 640 and 1024 px, browsers other than Chrome (without scroll-driven animation the
   sections simply show), and the cargo half of the CI commands (no Rust change).
+
+## 2026-12-31 — After PA#5: Khám phá page in the landing page's style (Đạt)
+
+**Tool:** Claude Code (Opus 5.5); Claude in Chrome to check it.
+
+- **Asked for:** "refactor this too, I do not like the layout much", with a screenshot of `/explore`: the banner, seven
+  tall weather cards and a filter row that wrapped took the whole first screen, so no place was visible.
+- **Built** (`feat/explore-redesign`): the banner is a rounded sheet with the landing page's two-weight title ("Khám
+  phá" light, "Sài Gòn" in brand green) and a kicker with the place count. Search and filters became one floating
+  panel over the banner's lower edge: a large search box with the Lọc button beside it, then one row of pill filters
+  (on phones it scrolls sideways instead of stacking). The weather strip has a visible heading and compact cards (icon
+  beside the day, summary on one line with the full text in `title`). Results are a grid of photo cards (4:3 photo,
+  open/closed badge and the save button floating on it, lift and brand ring on hover or when its pin is hovered) next
+  to a sticky rounded map as tall as the window. Search, suggestions, filters, the map-area list, paging and the
+  list/map toggle are unchanged in logic.
+- **Changed after looking at it in the browser:** the search box sat in a column-flex panel and kept its row
+  `flex-basis: 260px` as a height, so the panel was 400 px tall with the icon in the middle; and Lọc wrapped alone
+  onto a third line, so it moved next to the search box. On a 390 px screen the page was 1040 px wide. Hiding parts in
+  turn pointed to the weather strip, and `contain: paint` fixing it pointed to absolutely positioned screen-reader
+  text (`.sr`) in each day card with no positioned ancestor, so it escaped the scrolling row. `main` has the same
+  `.day` without `position`, so it was not introduced here; `.day` is now `position: relative`.
+- **Checked:** eslint, Prettier, `tsc --noEmit`, the web Vitest run (61 files, 446 tests); in Chrome at 1536 px:
+  typing "chợ", the suggestion list over the panel, picking Chợ Bến Thành (the map flies there and opens it), hovering
+  a card lights its pin; at 390 px (in an iframe): no horizontal overflow, the list/map toggle and the map view.
+- **Rejected:** dropping the team's watercolor banner for a photo (it matches the sidebar art of the app shell);
+  hiding the weather summary entirely to make the cards smaller.
+- **Not checked:** widths between 720 and 1300 px, other browsers, and the Cộng đồng page, which shares the `.filters`
+  class (only its gap changed, 12 → 10 px).
