@@ -723,6 +723,40 @@
   padding: 24px var(--gutter) 40px;
 }
 
+/* Khám phá: các khối (banner, thời tiết, kết quả) cách nhau rộng hơn để trang thở. */
+.exploreMain {
+  gap: 48px;
+  padding-bottom: 72px;
+}
+
+.exploreMain .split {
+  gap: 48px;
+}
+
+.exploreMain .list {
+  gap: 24px;
+}
+
+.exploreMain .cardGrid {
+  gap: 40px 28px;
+}
+
+/* Dòng đếm kết quả thành tiêu đề của danh sách. */
+.exploreMain .count {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.exploreMain .count strong {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.exploreMain .map {
+  border: 0;
+  box-shadow: 0 24px 48px -32px rgba(31, 58, 45, 0.45);
+}
+
 .narrow {
   max-width: 1200px;
   padding-top: 16px;

@@ -89,7 +89,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Sear
   }));
 
   return (
-    <main className={styles.main}>
+    <main className={`${styles.main} ${styles.exploreMain}`}>
       {/* Một form GET gồm ô tìm và hàng bộ lọc; tấm của form nổi đè lên mép dưới banner. */}
       <form method="get" action="/explore" className={styles.exploreForm} role="search">
         <header className={styles.exploreHero}>
