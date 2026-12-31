@@ -1,14 +1,24 @@
-/* Dải thời tiết ở trang Khám phá (artboard WebExplore, bản mockup "Khám phá Sài Gòn"): bảy thẻ
-   kem nổi lên mép dưới banner, thẻ hôm nay tô xanh đậm. Màu lấy từ biến của `.shell` trong
+/* Dải thời tiết ở trang Khám phá: tiêu đề và nguồn trên một hàng, bảy thẻ gọn bên dưới (biểu tượng
+   cạnh ngày, nhiệt độ, khả năng mưa), thẻ hôm nay tô xanh đậm. Màu lấy từ biến của `.shell` trong
    app/(app)/app.module.css. */
 .strip {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  /* Kéo thẻ lên đè mép dưới banner (banner nằm ngay trên, cách `gap` của `.main`). */
-  margin-top: -56px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px 16px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.location {
+  color: var(--ink-muted);
+  font-weight: 400;
 }
 
 .credit,
@@ -21,22 +31,26 @@
 }
 
 .credit {
-  align-self: flex-end;
   font-size: 12px;
 }
 
+.note {
+  grid-column: 1 / -1;
+}
+
 .days {
+  grid-column: 1 / -1;
   list-style: none;
   /* Chừa chỗ cho bóng đổ: `overflow-x: auto` cắt cả hai chiều. */
-  margin: 0 -8px;
-  padding: 8px 8px 12px;
+  margin: -8px -10px 0;
+  padding: 8px 10px 14px;
   display: grid;
-  /* Dưới ~1150px bảy thẻ không đủ chỗ: cuộn ngang thay vì bóp chữ xuống dòng. */
-  grid-template-columns: repeat(7, minmax(132px, 1fr));
+  /* Màn hẹp: cuộn ngang thay vì bóp chữ xuống dòng. */
+  grid-template-columns: repeat(7, minmax(148px, 1fr));
   gap: 12px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: 8px;
+  scroll-padding-inline: 10px;
 }
 
 .days:focus-visible {
@@ -46,20 +60,46 @@
 }
 
 .day {
+  /* Giữ các chữ `.sr` (position: absolute) trong thẻ: không có thì chúng neo vào khung ngoài vùng
+     cuộn và kéo cả trang rộng ra trên điện thoại. */
+  position: relative;
   scroll-snap-align: start;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 14px 14px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  column-gap: 10px;
+  row-gap: 2px;
+  padding: 12px 14px;
   border: 1px solid var(--line-soft);
   border-radius: var(--r-card);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 10px 28px -18px rgba(31, 58, 45, 0.35);
 }
 
 .day p {
   margin: 0;
+  min-width: 0;
+}
+
+/* Biểu tượng chiếm hai hàng đầu, bên trái ngày và mô tả. */
+.icon {
+  grid-row: span 2;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  color: var(--ink-muted);
+}
+
+.when,
+.summary {
+  grid-column: 2;
+}
+
+.temp,
+.rain,
+.rainyTag,
+.holiday {
+  grid-column: 1 / -1;
 }
 
 .today {
@@ -88,11 +128,6 @@
 
 .today .date {
   color: var(--on-brand);
-}
-
-.icon {
-  margin: 4px 0 2px;
-  color: var(--ink-muted);
 }
 
 .icon [data-part='sun'] {
@@ -125,21 +160,31 @@
   stroke: var(--on-brand);
 }
 
+/* Một dòng; đủ chữ ở `title` khi rê chuột và vẫn đọc đủ bằng trình đọc màn hình. */
 .summary {
-  font-size: 14px;
-  line-height: 20px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.temp {
+.today .summary {
+  color: var(--on-brand);
+}
+
+.day .temp {
+  margin-top: 8px;
   white-space: nowrap;
-  font-size: 22px;
-  line-height: 30px;
+  font-size: 20px;
+  line-height: 26px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .tempMin {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 500;
   color: var(--ink-muted);
 }
@@ -160,7 +205,8 @@
 
 /* Ngày dễ mưa: có nhãn chữ "Dễ mưa", không chỉ đổi màu. */
 .day .rainyTag {
-  margin-top: 4px;
+  justify-self: start;
+  margin-top: 6px;
   padding: 0 8px;
   border-radius: var(--r-pill);
   background: var(--note-bg);
@@ -170,14 +216,16 @@
   font-weight: 600;
 }
 
-.holiday {
+.day .holiday {
+  margin-top: 4px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--brand-dark);
 }
 
-.today .holiday {
+.today .holiday,
+.today.day .holiday {
   color: var(--on-brand);
 }
 
@@ -188,16 +236,21 @@
 .holidayDay {
   box-shadow:
     inset 0 3px 0 var(--accent-pink),
-    var(--shadow-card);
+    0 10px 28px -18px rgba(31, 58, 45, 0.35);
 }
 
 @media (max-width: 900px) {
-  .strip {
-    margin-top: -40px;
-  }
-
   .days {
-    grid-template-columns: repeat(7, 132px);
+    grid-template-columns: repeat(7, 148px);
     gap: 10px;
+  }
+}
+
+@media (max-width: 560px) {
+  .strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .location {
+    display: block;
   }
 }
